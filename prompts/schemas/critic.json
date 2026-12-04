@@ -1,0 +1,81 @@
+{
+  "$defs": {
+    "CriticReviewLine": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "score": {
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Score",
+          "type": "integer"
+        },
+        "naturalness": {
+          "default": 8,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Naturalness",
+          "type": "integer"
+        },
+        "accuracy": {
+          "default": 8,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Accuracy",
+          "type": "integer"
+        },
+        "tone": {
+          "default": 8,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Tone",
+          "type": "integer"
+        },
+        "consistency": {
+          "default": 8,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Consistency",
+          "type": "integer"
+        },
+        "issues": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Issues",
+          "type": "array"
+        },
+        "fix_hint": {
+          "default": "",
+          "title": "Fix Hint",
+          "type": "string"
+        },
+        "suggested_kh": {
+          "default": "",
+          "description": "Improved spoken Khmer if score < 8",
+          "title": "Suggested Kh",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "score"
+      ],
+      "title": "CriticReviewLine",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "reviews": {
+      "items": {
+        "$ref": "#/$defs/CriticReviewLine"
+      },
+      "title": "Reviews",
+      "type": "array"
+    }
+  },
+  "title": "CriticBatchOutput",
+  "type": "object"
+}

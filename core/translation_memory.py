@@ -52,12 +52,20 @@ class TranslationMemory:
                         speaker_role TEXT DEFAULT '',
                         notes TEXT DEFAULT '',
                         source TEXT DEFAULT 'human_edit',
+                        category TEXT DEFAULT 'example',
+                        lang TEXT DEFAULT 'auto',
                         usage_count INTEGER DEFAULT 1,
                         updated_at REAL DEFAULT 0
                     );
                     CREATE UNIQUE INDEX IF NOT EXISTS idx_tm_src_norm ON translation_memory(src_norm);
                     """
                 )
+                # Safe online migration for existing DB files created before `category`/`lang`
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(translation_memory)").fetchall()}
+                if "category" not in cols:
+                    conn.execute("ALTER TABLE translation_memory ADD COLUMN category TEXT DEFAULT 'example'")
+                if "lang" not in cols:
+                    conn.execute("ALTER TABLE translation_memory ADD COLUMN lang TEXT DEFAULT 'auto'")
                 conn.commit()
             finally:
                 conn.close()
@@ -81,6 +89,8 @@ class TranslationMemory:
         speaker_role: str = "",
         notes: str = "",
         source: str = "human_edit",
+        category: str = "example",
+        lang: str = "auto",
     ) -> bool:
         """Upserts a verified or human-edited translation into local Translation Memory."""
         src = str(src_text or "").strip()
@@ -88,6 +98,12 @@ class TranslationMemory:
         src_norm = self._normalize_src(src)
         if not src_norm or not kh:
             return False
+        cat = str(category or "example").strip().lower()
+        if cat not in ("example", "slang", "glossary"):
+            cat = "example"
+        detected_lang = str(lang or "auto").strip().lower()
+        if detected_lang == "auto":
+            detected_lang = "zh" if re.search(r"[\u4e00-\u9fff]", src) else ("en" if re.search(r"[A-Za-z]", src) else "auto")
 
         now = time.time()
         with self._lock:
@@ -96,8 +112,8 @@ class TranslationMemory:
                 conn.execute(
                     """
                     INSERT INTO translation_memory
-                        (src_text, src_norm, literal_text, natural_kh, speaker_role, notes, source, usage_count, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+                        (src_text, src_norm, literal_text, natural_kh, speaker_role, notes, source, category, lang, usage_count, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
                     ON CONFLICT(src_norm) DO UPDATE SET
                         src_text=excluded.src_text,
                         literal_text=CASE WHEN excluded.literal_text != '' THEN excluded.literal_text ELSE translation_memory.literal_text END,
@@ -105,16 +121,56 @@ class TranslationMemory:
                         speaker_role=CASE WHEN excluded.speaker_role != '' THEN excluded.speaker_role ELSE translation_memory.speaker_role END,
                         notes=CASE WHEN excluded.notes != '' THEN excluded.notes ELSE translation_memory.notes END,
                         source=excluded.source,
+                        category=excluded.category,
+                        lang=excluded.lang,
                         usage_count=translation_memory.usage_count + 1,
                         updated_at=excluded.updated_at
                     """,
-                    (src, src_norm, str(literal_text or ""), kh, str(speaker_role or ""), str(notes or ""), source, now),
+                    (src, src_norm, str(literal_text or ""), kh, str(speaker_role or ""), str(notes or ""), source, cat, detected_lang, now),
                 )
                 conn.commit()
             finally:
                 conn.close()
         self.export_json()
         return True
+
+    def save_human_edit(
+        self,
+        src_text: str,
+        natural_kh: str,
+        *,
+        previous_kh: str = "",
+        intent_en: str = "",
+        speaker_role: str = "",
+        category: str = "example",
+    ) -> bool:
+        """Immediately record a native Khmer speaker's UI edit for future TM retrieval."""
+        note_parts = []
+        if intent_en:
+            note_parts.append(f"Intent: {intent_en}")
+        if previous_kh and previous_kh.strip() != natural_kh.strip():
+            note_parts.append(f"Replaced: {previous_kh.strip()}")
+        return self.save_correction(
+            src_text=src_text,
+            natural_kh=natural_kh,
+            literal_text=previous_kh,
+            speaker_role=speaker_role,
+            notes=" | ".join(note_parts),
+            source="human_edit",
+            category=category,
+        )
+
+    def get_by_category(self, category: str, limit: int = 100) -> List[Dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT * FROM translation_memory WHERE category=? ORDER BY updated_at DESC LIMIT ?",
+                    (str(category), int(limit)),
+                ).fetchall()
+                return [dict(r) for r in rows]
+            finally:
+                conn.close()
 
     def get_all_entries(self, limit: int = 500) -> List[Dict[str, Any]]:
         with self._lock:

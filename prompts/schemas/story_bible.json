@@ -1,0 +1,297 @@
+{
+  "$defs": {
+    "BibleCharacter": {
+      "properties": {
+        "name": {
+          "description": "Canonical character label or name (e.g. SPEAKER_01, Lin Mei)",
+          "title": "Name",
+          "type": "string"
+        },
+        "gender": {
+          "default": "unknown",
+          "enum": [
+            "male",
+            "female",
+            "unknown"
+          ],
+          "title": "Gender",
+          "type": "string"
+        },
+        "age_group": {
+          "default": "young_adult",
+          "enum": [
+            "child",
+            "young_adult",
+            "middle_aged",
+            "elder"
+          ],
+          "title": "Age Group",
+          "type": "string"
+        },
+        "role": {
+          "default": "",
+          "description": "Dramatic role (e.g. CEO, sister, detective, villain)",
+          "title": "Role",
+          "type": "string"
+        },
+        "personality": {
+          "default": "",
+          "description": "Voice & attitude traits (e.g. sarcastic, gentle, sharp)",
+          "title": "Personality",
+          "type": "string"
+        },
+        "default_register": {
+          "default": "casual",
+          "enum": [
+            "intimate",
+            "casual",
+            "warm",
+            "formal",
+            "cold",
+            "aggressive"
+          ],
+          "title": "Default Register",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "BibleCharacter",
+      "type": "object"
+    },
+    "GlossaryEntry": {
+      "properties": {
+        "source": {
+          "description": "Original character name, title, or fixed term in ZH or EN",
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "description": "Consistent spoken Khmer phonetic or natural rendering",
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "target"
+      ],
+      "title": "GlossaryEntry",
+      "type": "object"
+    },
+    "HonorificRule": {
+      "properties": {
+        "source_term": {
+          "description": "Source honorific or kinship term (e.g. 哥, 师父, 老板, Sir, Chief)",
+          "title": "Source Term",
+          "type": "string"
+        },
+        "khmer_rendering": {
+          "description": "Spoken Khmer equivalent (e.g. បង, លោកគ្រូ, មេ, លោក)",
+          "title": "Khmer Rendering",
+          "type": "string"
+        },
+        "context_note": {
+          "default": "",
+          "description": "When to apply or override based on addressee",
+          "title": "Context Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_term",
+        "khmer_rendering"
+      ],
+      "title": "HonorificRule",
+      "type": "object"
+    },
+    "RelationshipRule": {
+      "properties": {
+        "speaker_a": {
+          "description": "Character A name/label",
+          "title": "Speaker A",
+          "type": "string"
+        },
+        "speaker_b": {
+          "description": "Character B name/label",
+          "title": "Speaker B",
+          "type": "string"
+        },
+        "relation_type": {
+          "default": "friends_peers",
+          "enum": [
+            "romance_couple",
+            "friends_peers",
+            "family_parent_child",
+            "siblings",
+            "boss_subordinate",
+            "hostile_stranger_rivals",
+            "period_royalty",
+            "inner_thought"
+          ],
+          "title": "Relation Type",
+          "type": "string"
+        },
+        "a_to_b_register": {
+          "default": "casual",
+          "enum": [
+            "intimate",
+            "casual",
+            "warm",
+            "respectful",
+            "hostile",
+            "royalty"
+          ],
+          "title": "A To B Register",
+          "type": "string"
+        },
+        "b_to_a_register": {
+          "default": "casual",
+          "enum": [
+            "intimate",
+            "casual",
+            "warm",
+            "respectful",
+            "hostile",
+            "royalty"
+          ],
+          "title": "B To A Register",
+          "type": "string"
+        },
+        "pronouns_a_to_b": {
+          "default": "",
+          "description": "How A addresses self/B in Khmer (e.g. ខ្ញុំ/បង)",
+          "title": "Pronouns A To B",
+          "type": "string"
+        },
+        "pronouns_b_to_a": {
+          "default": "",
+          "description": "How B addresses self/A in Khmer (e.g. បង/អូន)",
+          "title": "Pronouns B To A",
+          "type": "string"
+        }
+      },
+      "required": [
+        "speaker_a",
+        "speaker_b"
+      ],
+      "title": "RelationshipRule",
+      "type": "object"
+    },
+    "SceneTone": {
+      "properties": {
+        "start_id": {
+          "title": "Start Id",
+          "type": "integer"
+        },
+        "end_id": {
+          "title": "End Id",
+          "type": "integer"
+        },
+        "tone": {
+          "description": "Mood/pacing of this scene range (e.g. tense argument, comedic teasing)",
+          "title": "Tone",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start_id",
+        "end_id",
+        "tone"
+      ],
+      "title": "SceneTone",
+      "type": "object"
+    },
+    "SegmentSpeakerAssignment": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "speaker": {
+          "default": "SPEAKER_01",
+          "title": "Speaker",
+          "type": "string"
+        },
+        "addressee": {
+          "default": "LISTENER",
+          "title": "Addressee",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "SegmentSpeakerAssignment",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "genre": {
+      "default": "modern drama",
+      "title": "Genre",
+      "type": "string"
+    },
+    "setting": {
+      "default": "",
+      "title": "Setting",
+      "type": "string"
+    },
+    "era": {
+      "default": "modern",
+      "enum": [
+        "modern",
+        "historical",
+        "fantasy",
+        "republic"
+      ],
+      "title": "Era",
+      "type": "string"
+    },
+    "characters": {
+      "items": {
+        "$ref": "#/$defs/BibleCharacter"
+      },
+      "title": "Characters",
+      "type": "array"
+    },
+    "relationships": {
+      "items": {
+        "$ref": "#/$defs/RelationshipRule"
+      },
+      "title": "Relationships",
+      "type": "array"
+    },
+    "honorifics": {
+      "items": {
+        "$ref": "#/$defs/HonorificRule"
+      },
+      "title": "Honorifics",
+      "type": "array"
+    },
+    "scene_tones": {
+      "items": {
+        "$ref": "#/$defs/SceneTone"
+      },
+      "title": "Scene Tones",
+      "type": "array"
+    },
+    "glossary": {
+      "items": {
+        "$ref": "#/$defs/GlossaryEntry"
+      },
+      "title": "Glossary",
+      "type": "array"
+    },
+    "line_speakers": {
+      "items": {
+        "$ref": "#/$defs/SegmentSpeakerAssignment"
+      },
+      "title": "Line Speakers",
+      "type": "array"
+    }
+  },
+  "title": "StoryBible",
+  "type": "object"
+}

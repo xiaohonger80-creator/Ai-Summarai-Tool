@@ -141,6 +141,87 @@
       "natural_kh": "មានរឿងអីហ្នឹង?",
       "note": "Natural spoken inquiry about what happened",
       "category": "greeting"
+    },
+    {
+      "zh": "你是认真的吗",
+      "literal_bad": "តើអ្នកកំពុងម៉ឺងម៉ាត់ឬ",
+      "natural_kh": "និយាយមែនហ្នឹង?",
+      "note": "Asking if someone is serious",
+      "category": "casual"
+    },
+    {
+      "zh": "杀了他",
+      "literal_bad": "សម្លាប់គាត់",
+      "natural_kh": "ចាត់ការវាភ្លាម!",
+      "note": "Action thriller context: take him out / deal with him; if comedic rage hyperbole use ទ្រាំលែងបានហើយ",
+      "category": "action"
     }
+  ],
+  "en_entries": [
+    {
+      "en": "I could kill him!",
+      "literal_bad": "ខ្ញុំអាចសម្លាប់គាត់បាន!",
+      "natural_kh": "ខឹងឡើងចង់ផ្ទុះហើយវ៉ើយ!",
+      "note": "Hyperbolic frustration/anger — NOT literal murder",
+      "category": "anger"
+    },
+    {
+      "en": "Are you kidding me?",
+      "literal_bad": "តើអ្នកកំពុងលេងសើចខ្ញុំឬ?",
+      "natural_kh": "និយាយលេងមែនទេហ្នឹង?",
+      "note": "Disbelief / exasperation",
+      "category": "joking"
+    },
+    {
+      "en": "Cut it out!",
+      "literal_bad": "កាត់វាចេញ!",
+      "natural_kh": "ឈប់ធ្វើចឹងភ្លាមទៅ!",
+      "note": "Phrasal verb: stop doing something annoying",
+      "category": "anger"
+    },
+    {
+      "en": "He blew me off again.",
+      "literal_bad": "គាត់បានផ្លុំខ្ញុំចេញម្តងទៀត។",
+      "natural_kh": "គាត់បោះដៃចោលខ្ញុំទៀតហើយ!",
+      "note": "Idiomatic dismissal / stood someone up",
+      "category": "drama"
+    },
+    {
+      "en": "Pull yourself together!",
+      "literal_bad": "ទាញខ្លួនឯងចូលគ្នា!",
+      "natural_kh": "តាំងស្មារតីឡើងវិញមក!",
+      "note": "Regain composure under stress",
+      "category": "drama"
+    },
+    {
+      "en": "Don't push your luck.",
+      "literal_bad": "កុំរុញសំណាងរបស់អ្នក។",
+      "natural_kh": "កុំបានចិត្តពេកណា!",
+      "note": "Warning against testing patience",
+      "category": "anger"
+    },
+    {
+      "en": "What's going on here?",
+      "literal_bad": "តើមានអ្វីកំពុងកើតឡើងនៅទីនេះ?",
+      "natural_kh": "មានរឿងអីហ្នឹង?",
+      "note": "Casual spoken inquiry",
+      "category": "greeting"
+    },
+    {
+      "en": "I didn't see that coming.",
+      "literal_bad": "ខ្ញុំមិនបានឃើញរឿងនោះមកទេ។",
+      "natural_kh": "ស្មានមិនដល់សោះ!",
+      "note": "Surprise / plot twist",
+      "category": "drama"
+    }
+  ],
+  "avoid_written_style": [
+    "តើអ្នក",
+    "យ៉ាងដូចម្តេច",
+    "សូមអភ័យទោស",
+    "ដូច្នេះហើយ",
+    "ប្រសិនបើ",
+    "សូមមេត្តា",
+    "ពិតជាគួរឲ្យភ្ញាក់ផ្អើល"
   ]
 }

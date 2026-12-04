@@ -19,6 +19,7 @@ class MediaEngine:
     _cached_v_encoder: List[str] = None
     _active_procs: set = set()
     _proc_lock = threading.Lock()
+    last_export_v2_result: Dict[str, Any] = {}
 
     ENCODER_NAMES = {
         "h264_nvenc": "🎮 GPU: NVIDIA NVENC",
@@ -1872,19 +1873,30 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         out_p.parent.mkdir(parents=True, exist_ok=True)
         mixed_wav = str(out_p.parent / "_preview_mixed_track.wav")
 
-        cls._mix_audio_in_chunks(
-            video_path=video_path,
-            valid_segments=valid,
-            out_mixed_wav=mixed_wav,
-            bgm_volume=bgm_volume,
-            voice_gain=voice_gain,
-            custom_bgm_path=edits.get("custom_bgm_path", ""),
-            custom_bgm_vol=float(edits.get("custom_bgm_vol", 0.18)),
-            chunk_size=50,
-            auto_ducking=bool(edits.get("auto_ducking", 1)),
-            sfx_events=valid_sfx,
-            edits=edits,
-        )
+        from core.export_v2.capabilities import resolve_export_engine
+        if resolve_export_engine() == "v2" and not valid_sfx and not keep_bgm_only:
+            cls.build_preview_audio_v2(
+                video_path=video_path,
+                segments=valid,
+                edits=edits,
+                out_wav=mixed_wav,
+                bgm_volume=bgm_volume,
+                voice_gain=voice_gain if abs(voice_gain - 2.2) > 0.01 else 1.9,
+            )
+        else:
+            cls._mix_audio_in_chunks(
+                video_path=video_path,
+                valid_segments=valid,
+                out_mixed_wav=mixed_wav,
+                bgm_volume=bgm_volume,
+                voice_gain=voice_gain,
+                custom_bgm_path=edits.get("custom_bgm_path", ""),
+                custom_bgm_vol=float(edits.get("custom_bgm_vol", 0.18)),
+                chunk_size=50,
+                auto_ducking=bool(edits.get("auto_ducking", 1)),
+                sfx_events=valid_sfx,
+                edits=edits,
+            )
 
         hw = get_hardware_profile()
         ff_threads = str(min(2, hw["ffmpeg_threads"]))
@@ -1893,7 +1905,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             "-i", video_path,
             "-i", mixed_wav,
             "-map", "0:v", "-c:v", "copy",
-            "-map", "1:a", "-c:a", "aac", "-b:a", "160k", "-ar", "44100",
+            "-map", "1:a", "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
             "-max_muxing_queue_size", "1024",
             "-shortest",
             "-movflags", "+faststart",
@@ -2116,6 +2128,58 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         return output_mp4
 
     @classmethod
+    def build_preview_audio_v2(
+        cls,
+        video_path: str,
+        segments: List[Dict],
+        edits: Optional[Dict],
+        out_wav: str,
+        bgm_volume: float = 0.25,
+        voice_gain: float = 1.9,
+    ) -> str:
+        """
+        Render preview audio using the EXACT same `RenderSpec` audio graph (`48 kHz`,
+        `adelay`, chained `atempo`, `sidechaincompress` ducking, `loudnorm`) used by Export v2.
+        """
+        from core.export_v2.render_spec import build_render_spec_from_project
+        from core.export_v2.audio_graph import render_preview_audio_mix
+
+        spec = build_render_spec_from_project(
+            video_path=video_path,
+            segments=segments or [],
+            edits=edits or {},
+            bgm_volume=bgm_volume,
+            voice_gain=voice_gain,
+        )
+        render_preview_audio_mix(spec, out_wav)
+        return str(out_wav)
+
+    @classmethod
+    def render_exact_preview_frame(
+        cls,
+        video_path: str,
+        segments: List[Dict],
+        edits: Optional[Dict],
+        timestamp_ms: int,
+        out_image_path: str,
+        *,
+        resolution: str = "original",
+        max_height: int = 0,
+    ) -> str:
+        """Render exact preview frame via FFmpeg + libass + HarfBuzz using `RenderSpec`."""
+        from core.export_v2.render_spec import build_render_spec_from_project
+        from core.export_v2.video_graph import render_preview_frame
+
+        spec = build_render_spec_from_project(
+            video_path=video_path,
+            segments=segments or [],
+            edits=edits or {},
+            resolution=resolution,
+        )
+        render_preview_frame(spec, timestamp_ms, out_image_path, max_height=max_height)
+        return str(out_image_path)
+
+    @classmethod
     def render_final_video(
         cls,
         video_path: str,
@@ -2132,8 +2196,70 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         encoder_choice: str = "auto",
         cancel_event: Any = None,
         progress_cb: Any = None,
+        engine_mode: Optional[str] = None,
+        profile: Optional[str] = None,
+        run_parity_check: bool = False,
     ):
         edits = dict(edits or {})
+        from core.export_v2.capabilities import load_export_config, resolve_export_engine, resolve_export_profile
+
+        eff_engine = resolve_export_engine(engine_mode)
+        has_legacy_only_fx = bool(
+            (edits.get("logo_path") and Path(str(edits.get("logo_path"))).exists())
+            or (edits.get("hook_enabled") and str(edits.get("hook_text") or "").strip())
+            or (edits.get("intro_enabled") and edits.get("intro_path"))
+            or (edits.get("outro_enabled") and edits.get("outro_path"))
+            or bool(edits.get("anti_copyright_flip", 0))
+            or bool(edits.get("anti_copyright_border", 0))
+            or bool(edits.get("hd_upscale_enabled", 0))
+            or bool(sfx_events)
+            or (ass_sub_path and Path(str(ass_sub_path)).exists())
+        )
+        if eff_engine == "v2" and not has_legacy_only_fx:
+            from core.export_v2.render_spec import build_render_spec_from_project
+            from core.export_v2.exporter_v2 import export_video_v2
+            from core.export_v2.parity_checker import verify_parity
+
+            cfg = load_export_config()
+            prof_name = profile or str(cfg.get("profile") or "auto")
+            if prof_name == "auto" and str(quality_preset).lower() in ("ultrafast", "speed", "small"):
+                prof_name = "fast_lowend"
+            elif prof_name == "auto" and str(quality_preset).lower() == "high":
+                prof_name = "quality"
+            prof_resolved = resolve_export_profile(prof_name, cfg)
+
+            eff_vgain = voice_gain if abs(voice_gain - 2.2) > 0.01 else 1.9
+            spec = build_render_spec_from_project(
+                video_path=video_path,
+                segments=segments or [],
+                edits=edits,
+                output_path=output_mp4,
+                resolution=resolution,
+                fps=fps,
+                bgm_volume=bgm_volume,
+                voice_gain=eff_vgain,
+                profile=prof_name,
+                encoder=encoder_choice,
+                max_height_cap=int(prof_resolved.get("max_height") or 0),
+                fonts_dir=str(cfg.get("fonts_dir") or "assets/fonts"),
+            )
+            res = export_video_v2(
+                spec,
+                cancel_event=cancel_event,
+                progress_cb=progress_cb,
+            )
+            parity_rep = {}
+            if run_parity_check:
+                if progress_cb:
+                    progress_cb(99, "🔍 Verifying Preview vs Export Parity (SSIM >= 0.98)...")
+                parity_rep = verify_parity(
+                    spec,
+                    output_mp4,
+                    ssim_threshold=float(cfg.get("parity_threshold", 0.98)),
+                )
+            cls.last_export_v2_result = {"export_info": res, "parity_report": parity_rep}
+            return output_mp4
+
         keep_bgm_only = bool(edits.get("keep_bgm_only", 0))
         if keep_bgm_only:
             edits["mute_original_audio"] = 0

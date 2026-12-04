@@ -1064,12 +1064,13 @@ class MainWindow(QMainWindow):
             "QComboBox::drop-down { border: none; } "
             "QComboBox QAbstractItemView { background: #181B21; color: #F1F5F9; selection-background-color: #3B82F6; }"
         )
-        self.combo_trans_style.addItem("✨ Multi-Pass Natural KH", "multi_pass")
+        self.combo_trans_style.addItem("✨ Spoken Khmer v2 (Intent + Bible)", "multi_pass")
+        self.combo_trans_style.addItem("🧪 Legacy Multi-Pass (A/B Compare)", "legacy_multi_pass")
         self.combo_trans_style.addItem("🎭 Literal Dub", "literal")
         self.combo_trans_style.addItem("🔥 AI Recap", "recap")
         self.combo_trans_style.setCurrentIndex(0)
         self.combo_trans_style.setToolTip(
-            "រចនាប័ទ្មបកប្រែ៖ Multi-Pass (Story Bible + 5prev/3next Context + Critic >= 8), Literal, ឬ AI Recap Narration"
+            "រចនាប័ទ្មបកប្រែ៖ Spoken Khmer v2 (Story Bible + EN Intent + AutoChecks + Critic + Grapheme Fit), Legacy Multi-Pass, Literal, ឬ AI Recap"
         )
         step_layout.addWidget(self.combo_trans_style)
 
@@ -1404,6 +1405,18 @@ class MainWindow(QMainWindow):
         self.btn_review_qa.setToolTip("បើកផ្ទាំង Human Review, Translation Memory, HTML Preview និង JSON/CSV Reports")
         self.btn_review_qa.clicked.connect(self._open_review_dialog)
         script_toolbar.addWidget(self.btn_review_qa)
+
+        self.btn_story_bible = QPushButton("📖 Story Bible")
+        self.btn_story_bible.setObjectName("BtnGlass")
+        self.btn_story_bible.setFixedHeight(27)
+        self.btn_story_bible.setStyleSheet(
+            "QPushButton { background: #161922; border: 1px solid #2A3142; border-radius: 5px; "
+            "padding: 2px 8px; color: #F1F5F9; font-size: 11px; font-weight: 600; } "
+            "QPushButton:hover { border-color: #2563EB; color: #FFFFFF; }"
+        )
+        self.btn_story_bible.setToolTip("ពិនិត្យ/កែតម្រូវ Story Bible (តួអង្គ, សព្វនាមបង/អូន/ខ្ញុំ/ឯង, Glossary) មុន ឬក្រោយបកប្រែ")
+        self.btn_story_bible.clicked.connect(self._open_story_bible_dialog)
+        script_toolbar.addWidget(self.btn_story_bible)
 
         self.btn_toggle_inline_batch = QPushButton("📦 Batch Split")
         self.btn_toggle_inline_batch.setCheckable(True)
@@ -3108,6 +3121,20 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Review QA Error", f"មិនអាចបើកផ្ទាំង Review QA បានទេ: {e}")
 
+    def _open_story_bible_dialog(self):
+        """បើកផ្ទាំងពិនិត្យ និងចាក់សោ Story Bible (តួអង្គ, សព្វនាម, Glossary)"""
+        if not self.project_id:
+            QMessageBox.information(self, "Ai Summarai", "សូមបើកវីដេអូ ឬគម្រោងជាមុនសិន!")
+            return
+        try:
+            from ui.dialogs.story_bible_dialog import StoryBibleDialog
+            bible_path = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json")
+            dlg = StoryBibleDialog(bible_path=bible_path, parent=self)
+            if dlg.exec():
+                self.status_lbl.setText("📖 បានរក្សាទុក & ចាក់សោ Story Bible រួចរាល់!")
+        except Exception as e:
+            QMessageBox.critical(self, "Story Bible Error", f"មិនអាចបើកផ្ទាំង Story Bible បានទេ: {e}")
+
     def _on_voice_cloned_or_selected(self, voice_key: str):
         """ពេលរក្សាទុកសំឡេងក្លូនថ្មី ឬជ្រើសរើសសំឡេង -> Refresh តារាង Subtitle ភ្លាមៗ"""
         self._refresh_table()
@@ -3304,12 +3331,13 @@ class MainWindow(QMainWindow):
             from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
             glossary = self.db.get_glossary()
             dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "multi_pass"
+            is_multipass_mode = dub_style in ("multi_pass", "legacy_multi_pass")
             translator = ZHtoKHTranslator(
                 api_key=api_key,
                 base_url=api_url,
                 model=model,
                 glossary=glossary,
-                dub_style="literal" if dub_style == "multi_pass" else dub_style,
+                dub_style="literal" if is_multipass_mode else dub_style,
             )
 
             def _save_chunk_to_db(chunk_map: dict):
@@ -3329,26 +3357,37 @@ class MainWindow(QMainWindow):
                 if ckpt_file.exists():
                     ckpt_file.unlink(missing_ok=True)
 
-            if dub_style == "multi_pass":
+            if is_multipass_mode:
+                engine_override = "legacy" if dub_style == "legacy_multi_pass" else None
                 enriched = translator.translate_segments_multipass(
                     target_segs,
                     target_lang="Khmer (ភាសាខ្មែរ)",
-                    progress_cb=lambda p, m="": emit(int(p), m or f"Multi-Pass ចិន → ខ្មែរ... {p}%"),
+                    progress_cb=lambda p, m="": emit(int(p), m or f"Spoken Khmer... {p}%"),
                     batch_done_cb=_save_chunk_to_db,
                     stop_event=self._cancel_event,
                     checkpoint_dir=f"data/workspace/proj_{self.project_id}/checkpoints",
+                    engine_mode=engine_override,
+                    export_dir=f"data/workspace/proj_{self.project_id}/reports",
                 )
                 for row in enriched:
                     sid = int(row.get("id") or 0)
                     clean_kh = strip_chinese_from_khmer(row.get("kh_text") or "")
                     if sid and is_valid_khmer(clean_kh):
-                        rev_st = str(row.get("review_status") or "OK")
+                        rev_st = "NEEDS REVIEW" if row.get("needs_review") else str(row.get("review_status") or "OK")
+                        notes = str(row.get("critic_notes") or "").strip()
+                        if not notes and (row.get("intent_en") or row.get("qa_flags")):
+                            parts = []
+                            if row.get("intent_en"):
+                                parts.append(f"Intent: {row['intent_en']}")
+                            if row.get("qa_flags"):
+                                parts.append(f"Flags: {', '.join(row['qa_flags'])}")
+                            notes = " | ".join(parts)
                         self.db.update_segment(
                             sid,
                             kh_text=clean_kh,
-                            literal_kh_text=str(row.get("literal_kh_text") or ""),
+                            literal_kh_text=str(row.get("literal_kh_text") or row.get("intent_en") or ""),
                             critic_score=float(row.get("critic_score") or 8.0),
-                            critic_notes=str(row.get("critic_notes") or ""),
+                            critic_notes=notes,
                             review_status=rev_st,
                             status="Ready" if rev_st == "OK" else rev_st,
                             tts_audio_path="",
@@ -4556,10 +4595,11 @@ class MainWindow(QMainWindow):
             if pending_tr:
                 _sub_emit(32, f"[Step 3/5] កំពុងបកប្រែ ចិន → ខ្មែរធម្មជាតិ ({len(pending_tr)} ជួរ)...")
                 from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
+                is_mp_oneclick = dub_style in ("multi_pass", "legacy_multi_pass")
                 translator = ZHtoKHTranslator(
                     api_key=api_key, base_url=api_url, model=model,
                     glossary=self.db.get_glossary(),
-                    dub_style="literal" if dub_style == "multi_pass" else dub_style,
+                    dub_style="literal" if is_mp_oneclick else dub_style,
                 )
 
                 def _save_chunk(chunk_map: dict):
@@ -4568,25 +4608,36 @@ class MainWindow(QMainWindow):
                         if ck and re.search(r"[\u1780-\u17ff]", ck):
                             self.db.update_segment(sid, kh_text=ck, status="Ready", tts_audio_path="")
 
-                if dub_style == "multi_pass":
+                if is_mp_oneclick:
+                    eng_ovr = "legacy" if dub_style == "legacy_multi_pass" else None
                     enriched_tr = translator.translate_segments_multipass(
                         pending_tr,
                         progress_cb=lambda p, m="": _sub_emit(32 + int(p * 0.22), f"[Step 3/5] {m or f'Multi-Pass... {p}%'}"),
                         batch_done_cb=_save_chunk,
                         stop_event=self._cancel_event,
                         checkpoint_dir=str(work_dir / "checkpoints"),
+                        engine_mode=eng_ovr,
+                        export_dir=str(work_dir / "reports"),
                     )
                     for row in enriched_tr:
                         sid = int(row.get("id") or 0)
                         ck = strip_chinese_from_khmer(row.get("kh_text") or "")
                         if sid and ck and re.search(r"[\u1780-\u17ff]", ck):
-                            rev_st = str(row.get("review_status") or "OK")
+                            rev_st = "NEEDS REVIEW" if row.get("needs_review") else str(row.get("review_status") or "OK")
+                            notes = str(row.get("critic_notes") or "").strip()
+                            if not notes and (row.get("intent_en") or row.get("qa_flags")):
+                                parts = []
+                                if row.get("intent_en"):
+                                    parts.append(f"Intent: {row['intent_en']}")
+                                if row.get("qa_flags"):
+                                    parts.append(f"Flags: {', '.join(row['qa_flags'])}")
+                                notes = " | ".join(parts)
                             self.db.update_segment(
                                 sid,
                                 kh_text=ck,
-                                literal_kh_text=str(row.get("literal_kh_text") or ""),
+                                literal_kh_text=str(row.get("literal_kh_text") or row.get("intent_en") or ""),
                                 critic_score=float(row.get("critic_score") or 8.0),
-                                critic_notes=str(row.get("critic_notes") or ""),
+                                critic_notes=notes,
                                 review_status=rev_st,
                                 status="Ready" if rev_st == "OK" else rev_st,
                                 tts_audio_path="",
@@ -6060,9 +6111,11 @@ class MainWindow(QMainWindow):
             try:
                 zh_it = self.table.item(row, 2)
                 zh_src = zh_it.text().strip() if zh_it else ""
+                vb = self.table.cellWidget(row, 4)
+                sp_role = vb.currentText() if isinstance(vb, QComboBox) else ""
                 if zh_src and new_kh:
                     from core.translation_memory import TranslationMemory
-                    TranslationMemory().save_correction(src_text=zh_src, natural_kh=new_kh, source="human_edit")
+                    TranslationMemory().save_human_edit(src_text=zh_src, natural_kh=new_kh, speaker_role=sp_role)
             except Exception:
                 pass
             state_item = self.table.item(row, 6)

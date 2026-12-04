@@ -113,23 +113,28 @@ class ExportPreviewOverlay(QWidget):
             if current_seg:
                 kh_text = (current_seg.get("kh_text") or "").strip()
                 if kh_text:
-                    font_size = max(13, int(h * 0.038))
-                    font = QFont("Khmer OS Battambang", font_size, QFont.Bold)
+                    raw_fs = float(edits.get("sub_font_size") if edits.get("sub_font_size") is not None else 24.0)
+                    fs_pct = max(2.2, min(14.0, (raw_fs / 480.0) * 100.0))
+                    font_size = max(11, int(round((fs_pct / 100.0) * h * 0.72)))
+                    f_fam = str(edits.get("sub_font_family") or "").strip() or "Noto Sans Khmer"
+                    font = QFont(f_fam, font_size, QFont.Bold)
                     painter.setFont(font)
 
-                    # Subtitle bounding rect at bottom center
-                    sub_y = int(h * 0.81)
-                    sub_rect = QRect(int(w * 0.04), sub_y, int(w * 0.92), int(h * 0.15))
+                    sub_y = max(0.08, min(0.95, float(edits.get("sub_y") if edits.get("sub_y") is not None else 0.85)))
+                    margin_v = int(round((1.0 - sub_y) * h))
+                    box_h = max(32, int(h * 0.20))
+                    top_y = max(4, min(h - box_h - 4, h - margin_v - box_h))
+                    sub_rect = QRect(int(w * 0.065), top_y, int(w * 0.87), box_h)
 
                     # 4A. Text shadow / glow outline
                     painter.setPen(QColor(0, 0, 0, 240))
                     for dx, dy in [(-2, 0), (2, 0), (0, -2), (0, 2), (-2, -2), (2, 2), (-2, 2), (2, -2)]:
-                        painter.drawText(sub_rect.translated(dx, dy), Qt.AlignHCenter | Qt.AlignVCenter | Qt.TextWordWrap, kh_text)
+                        painter.drawText(sub_rect.translated(dx, dy), Qt.AlignHCenter | Qt.AlignBottom | Qt.TextWordWrap, kh_text)
 
-                    # 4B. High-contrast primary subtitle color (Gold / Yellow / White)
-                    sub_color = QColor(edits.get("sub_primary_color", "#FFD700"))
+                    # 4B. Subtitle fill color matching RenderSpec
+                    sub_color = QColor(edits.get("sub_color") or edits.get("sub_primary_color") or "#FFFFFF")
                     painter.setPen(sub_color)
-                    painter.drawText(sub_rect, Qt.AlignHCenter | Qt.AlignVCenter | Qt.TextWordWrap, kh_text)
+                    painter.drawText(sub_rect, Qt.AlignHCenter | Qt.AlignBottom | Qt.TextWordWrap, kh_text)
 
         # 5. 🔁 Looping Text Watermark (Left-Right / Top-Bottom + Opacity + Movable)
         if bool(edits.get("text_wm_enabled", 0)) and (edits.get("text_wm_text") or "").strip():
@@ -559,6 +564,29 @@ class ExportVideoDialog(QDialog):
         self.cb_encoder.addItem("CPU: Multi-Core libx264 (Universal Compatibility)", "cpu")
         s_v.addWidget(self.cb_encoder)
 
+        # 4.0 EXPORT ENGINE V2 / LEGACY + HARDWARE PROFILE + PARITY CHECK
+        eng_row = QHBoxLayout()
+        eng_row.setSpacing(6)
+        self.cb_export_engine = QComboBox()
+        self.cb_export_engine.setFixedHeight(30)
+        self.cb_export_engine.addItem("⚡ Engine v2 (Preview = Export)", "v2")
+        self.cb_export_engine.addItem("🧱 Legacy Engine (A/B Compare)", "legacy")
+        eng_row.addWidget(self.cb_export_engine, 1)
+
+        self.cb_export_profile = QComboBox()
+        self.cb_export_profile.setFixedHeight(30)
+        self.cb_export_profile.addItem("Auto Profile (psutil)", "auto")
+        self.cb_export_profile.addItem("🟢 fast_lowend (720p, Low-RAM)", "fast_lowend")
+        self.cb_export_profile.addItem("🔵 balanced (1080p)", "balanced")
+        self.cb_export_profile.addItem("💎 quality (Original)", "quality")
+        eng_row.addWidget(self.cb_export_profile, 1)
+        s_v.addLayout(eng_row)
+
+        self.chk_verify_parity = QCheckBox("🔍 Auto Verify Parity (SSIM >= 0.98 + Export Report)")
+        self.chk_verify_parity.setChecked(True)
+        self.chk_verify_parity.setStyleSheet("font-size: 10.5px; color: #94A3B8; font-weight: 600;")
+        s_v.addWidget(self.chk_verify_parity)
+
         # 4A. 20+ ADJUSTMENT & LUT PRESET SELECTOR
         lbl_lut = QLabel("🎨 Adjustments & LUT Preset (ការកែសម្រួលពណ៌ ២០+ ប្រភេទ):")
         lbl_lut.setStyleSheet("font-weight: 600; font-size: 11px;")
@@ -711,6 +739,13 @@ class ExportVideoDialog(QDialog):
         )
         self.btn_play_output.clicked.connect(self._play_output_file)
         box_res_l.addWidget(self.btn_play_output)
+
+        self.btn_export_report = QPushButton("📊 Report")
+        self.btn_export_report.setStyleSheet(
+            "background: #20242C; border: 1px solid #2C323C; border-radius: 6px; padding: 7px 10px; color: #F1F5F9; font-weight: bold; font-size: 11px;"
+        )
+        self.btn_export_report.clicked.connect(self._open_export_report)
+        box_res_l.addWidget(self.btn_export_report)
 
         self.box_results.setVisible(False)
         right_v.addWidget(self.box_results)
@@ -1003,8 +1038,14 @@ class ExportVideoDialog(QDialog):
             edits["mute_original_audio"] = 0
             bgm_vol = 1.0
         else:
-            edits["mute_original_audio"] = 1
-            bgm_vol = 0.0
+            # Respect user's saved preview BGM volume/mute setting so Export Audio matches Preview Audio!
+            try:
+                raw_bgm_s = self.db.get_setting("bgm_volume_pct", "20") if self.db else "20"
+                saved_pct = float(edits.get("orig_volume") if edits.get("orig_volume") is not None else (float(raw_bgm_s or 20) / 100.0))
+            except Exception:
+                saved_pct = 0.20
+            bgm_vol = max(0.0, min(1.0, float(saved_pct)))
+            edits["mute_original_audio"] = 1 if bgm_vol <= 0.001 else 0
         if self.db and self.project_id:
             self.db.update_project_edits(self.project_id, edits)
         export_social = bool(hasattr(self, "chk_export_social_pack") and self.chk_export_social_pack.isChecked())
@@ -1013,9 +1054,12 @@ class ExportVideoDialog(QDialog):
         model = self.db.get_setting("model", "gemini-3.1-flash-lite") if self.db else "google-free"
         glossary = self.db.get_glossary() if self.db else []
         cancel_ev = self._cancel_event
+        sel_engine = self.cb_export_engine.currentData() if hasattr(self, "cb_export_engine") else "v2"
+        sel_profile = self.cb_export_profile.currentData() if hasattr(self, "cb_export_profile") else "auto"
+        do_parity = bool(hasattr(self, "chk_verify_parity") and self.chk_verify_parity.isChecked())
 
         def task(emit):
-            emit(10, f"កំពុង Render វីដេអូចេញជាកម្រិត {resolution.upper()}...")
+            emit(10, f"កំពុង Render វីដេអូចេញជាកម្រិត {resolution.upper()} ({sel_engine})...")
             MediaEngine.render_final_video(
                 video_path=self.video_path,
                 segments=segments,
@@ -1028,6 +1072,9 @@ class ExportVideoDialog(QDialog):
                 encoder_choice=encoder,
                 cancel_event=cancel_ev,
                 progress_cb=emit,
+                engine_mode=sel_engine,
+                profile=sel_profile,
+                run_parity_check=do_parity,
             )
             if export_social and segments:
                 try:
@@ -1062,6 +1109,22 @@ class ExportVideoDialog(QDialog):
 
         self.box_results.setVisible(True)
         self.workflow_finished.emit(f"Exported: {Path(out_file).name}")
+        v2_res = getattr(MediaEngine, "last_export_v2_result", None) or {}
+        if v2_res.get("parity_report"):
+            self._open_export_report()
+
+    def _open_export_report(self):
+        v2_res = getattr(MediaEngine, "last_export_v2_result", None) or {}
+        if not v2_res:
+            QMessageBox.information(self, "Export Report", "No v2 telemetry available for this run (legacy mode or not run yet).")
+            return
+        from ui.dialogs.export_report_dialog import ExportReportDialog
+        dlg = ExportReportDialog(
+            export_info=v2_res.get("export_info", {}),
+            parity_report=v2_res.get("parity_report", {}),
+            parent=self,
+        )
+        dlg.exec()
 
     def _on_export_failed(self, err_msg: str):
         self.progress_bar.setVisible(False)

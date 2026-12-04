@@ -1,0 +1,46 @@
+{
+  "$defs": {
+    "RewrittenLine": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "kh_spoken": {
+          "description": "Natural spoken Cambodian dialogue matching intent, register, and emotion",
+          "title": "Kh Spoken",
+          "type": "string"
+        },
+        "pronoun_choice": {
+          "default": "",
+          "description": "Pronoun pair used (e.g. អូន->បង, ខ្ញុំ->លោក)",
+          "title": "Pronoun Choice",
+          "type": "string"
+        },
+        "particles_used": {
+          "default": "",
+          "description": "End particles / conversational markers used",
+          "title": "Particles Used",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kh_spoken"
+      ],
+      "title": "RewrittenLine",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/RewrittenLine"
+      },
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "title": "RewriteBatchOutput",
+  "type": "object"
+}

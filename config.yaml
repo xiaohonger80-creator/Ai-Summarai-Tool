@@ -1,0 +1,90 @@
+# =============================================================================
+# Ai Summarai - Spoken Khmer Dubbing Pipeline Configuration (v2)
+# Switch `translation.engine` between "legacy" and "v2" for A/B comparison.
+# =============================================================================
+
+translation:
+  engine: "v2"                  # "legacy" | "v2"
+  source_lang: "auto"           # "auto" | "zh" | "en"
+  target_lang: "km"
+  model_bible: "gemini-2.5-flash"
+  model_translate: "gemini-2.5-flash"
+  model_critic: "gemini-2.5-flash"
+  model_fit: "gemini-2.5-flash-lite"
+  temperature_story_bible: 0.20
+  temperature_understand: 0.20
+  temperature_rewrite: 0.65
+  temperature_critic: 0.15
+  temperature_fit: 0.20
+  batch_size: 10
+  context_window_prev: 5
+  context_window_next: 3
+  cache_dir: "data/cache/translation_v2"
+  max_retries: 3
+  timeout_sec: 45
+
+critic:
+  score_threshold: 8
+  max_loops: 2
+  sample_clean_check_pct: 0.10  # Also spot-check 10% of lines in case Stage 4 had 0 flags
+
+dubbing:
+  tolerance_pct: 12
+  default_voice: "km-KH-SreymomNeural"
+  # Calibrated in TRUE Khmer grapheme clusters/sec (not raw UTF-16 len())
+  voices:
+    km-KH-SreymomNeural:
+      target_cps: 8.5
+      min_cps: 4.5
+      max_cps: 11.5
+    km-KH-PisethNeural:
+      target_cps: 8.2
+      min_cps: 4.2
+      max_cps: 11.0
+    female:
+      target_cps: 8.5
+      min_cps: 4.5
+      max_cps: 11.5
+    male:
+      target_cps: 8.2
+      min_cps: 4.2
+      max_cps: 11.0
+    narrator:
+      target_cps: 7.8
+      min_cps: 4.0
+      max_cps: 10.5
+
+memory:
+  db_path: "data/translation_memory.db"
+  top_k: 4
+  use_embeddings: false
+
+ui:
+  khmer_fonts:
+    - "Kantumruy Pro"
+    - "Noto Sans Khmer"
+    - "Khmer OS Battambang"
+    - "Leelawadee UI"
+  font_size: 10
+
+export:
+  engine: "v2"                  # "legacy" | "v2"
+  profile: "auto"               # "auto" | "fast_lowend" | "balanced" | "quality"
+  encoder: "auto"               # "auto" | "nvenc" | "qsv" | "amf" | "videotoolbox" | "x264"
+  max_height: 0                 # 0 = use profile cap (720 for fast_lowend, 1080 for balanced)
+  threads: 0                    # 0 = auto (max(1, cpu//2) on low-end)
+  filter_threads: 1
+  filter_complex_threads: 1
+  crf: 0                        # 0 = profile default (24 low-end, 22 balanced, 19 quality)
+  preset: "auto"                # "auto" | "veryfast" | "faster" | "medium"
+  chunk_seconds: 180            # Keyframe chunk duration for crash-resumable export (0 = single chunk)
+  low_priority: true
+  cool_mode: false              # Adds inter-chunk cooldown pause & stricter threads
+  cool_pause_ms: 350
+  temp_dir: "data/cache/export_v2"
+  fonts_dir: "assets/fonts"
+  parity_threshold: 0.98
+  audio_sample_rate: 48000
+  audio_bitrate: "auto"         # "auto" -> 128k (lowend), 160k (balanced), 192k (quality)
+  loudnorm_target_i: -16.0
+  scale_flags: "bicubic"

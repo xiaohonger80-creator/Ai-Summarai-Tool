@@ -409,3 +409,9 @@ class KhmerTextPreparator:
         # Combined score penalizes missing endings explicitly
         score = seq_ratio if ending_intact else min(seq_ratio, 0.78)
         return round(float(score), 4), bool(ending_intact)
+
+    @staticmethod
+    def count_graphemes(text: str, strip_whitespace: bool = True) -> int:
+        """Count Khmer Unicode grapheme clusters (`\\X`) accurately instead of raw `len()`."""
+        from core.translators.auto_checks import count_khmer_graphemes
+        return count_khmer_graphemes(text, strip_whitespace=strip_whitespace)

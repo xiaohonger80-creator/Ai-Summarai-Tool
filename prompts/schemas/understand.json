@@ -1,0 +1,92 @@
+{
+  "$defs": {
+    "UnderstoodLine": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "speaker": {
+          "default": "SPEAKER_01",
+          "title": "Speaker",
+          "type": "string"
+        },
+        "addressee": {
+          "default": "LISTENER",
+          "title": "Addressee",
+          "type": "string"
+        },
+        "intent_en": {
+          "description": "Plain, vivid English explanation of true meaning & subtext (no word-for-word calque)",
+          "title": "Intent En",
+          "type": "string"
+        },
+        "figurative_note": {
+          "default": "",
+          "description": "Idioms/slang/sarcasm/particles unpacked (or 'literal' if straightforward)",
+          "title": "Figurative Note",
+          "type": "string"
+        },
+        "emotion": {
+          "default": "neutral",
+          "enum": [
+            "neutral",
+            "angry",
+            "furious",
+            "teasing",
+            "tender",
+            "sad",
+            "shocked",
+            "scared",
+            "sarcastic",
+            "urgent",
+            "pleading"
+          ],
+          "title": "Emotion",
+          "type": "string"
+        },
+        "speech_register": {
+          "default": "casual",
+          "enum": [
+            "intimate",
+            "casual",
+            "warm",
+            "respectful",
+            "hostile",
+            "royalty",
+            "self_talk"
+          ],
+          "title": "Speech Register",
+          "type": "string"
+        },
+        "is_question": {
+          "default": false,
+          "title": "Is Question",
+          "type": "boolean"
+        },
+        "needs_pause_after": {
+          "default": false,
+          "title": "Needs Pause After",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "intent_en"
+      ],
+      "title": "UnderstoodLine",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/UnderstoodLine"
+      },
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "title": "UnderstandBatchOutput",
+  "type": "object"
+}

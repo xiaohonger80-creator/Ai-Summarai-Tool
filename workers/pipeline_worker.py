@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
@@ -64,10 +65,12 @@ class StudioPipelineWorker(QThread):
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.batch_queue = list(batch_queue or [])
         self._is_cancelled = False
+        self._cancel_event = threading.Event()
         self._active_proc: Optional[subprocess.Popen] = None
 
     def cancel(self) -> None:
         self._is_cancelled = True
+        self._cancel_event.set()
         if self._active_proc is not None:
             try:
                 self._active_proc.terminate()
@@ -213,6 +216,7 @@ class StudioPipelineWorker(QThread):
                         segments=segs,
                         target_lang=target_lang,
                         progress_cb=lambda p, m: self.progress_updated.emit(30 + int(p * 0.25), f"[2/4] {m}"),
+                        cancel_event=self._cancel_event,
                     )
                     segs = normalize_segments(trans_segs)
                 finally:

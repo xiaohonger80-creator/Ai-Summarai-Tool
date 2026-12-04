@@ -21,6 +21,7 @@ from core.translators.base import BaseTranslator
 from core.translators.providers import UnifiedLLMClient
 from core.translators.fast_batch import FastBatchTranslator
 from core.translators.story_context import StoryContextTranslator
+from core.translators.translation_v2_adapter import V2TranslationStrategy, resolve_translation_engine
 
 from core.recap_dubbing.scene_cutter import SceneCutter
 from core.recap_dubbing.recap_writer import RecapWriter
@@ -92,8 +93,16 @@ class EngineFactory:
         client = cls.create_llm_client(provider_name, model_name, s)
         batch_size = int(s.get("batch_size", 8))
 
+        engine_mode = resolve_translation_engine(settings=s)
         strat_low = (strategy_name or "").lower()
-        if "story" in strat_low or "multi" in strat_low:
+        if "story" in strat_low or "multi" in strat_low or "v2" in strat_low:
+            if engine_mode == "v2":
+                return V2TranslationStrategy(
+                    api_key=s.get("cloud_api_key", ""),
+                    base_url=s.get("cloud_api_url", "") if "ollama" not in (provider_name or "").lower() else s.get("ollama_url", "http://localhost:11434"),
+                    model_name=model_name,
+                    fallback_client=client,
+                )
             return StoryContextTranslator(client=client, batch_size=batch_size)
         else:
             return FastBatchTranslator(client=client, batch_size=batch_size)

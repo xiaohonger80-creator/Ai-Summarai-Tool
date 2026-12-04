@@ -248,15 +248,16 @@ class DubbingReviewDialog(QDialog):
         seg_id = int(self.table.item(row, 0).text())
         zh_text = self.table.item(row, 3).text().strip() if self.table.item(row, 3) else ""
         speaker = self.table.item(row, 2).text().strip() if self.table.item(row, 2) else ""
+        intent_hint = self.table.item(row, 3).toolTip() if self.table.item(row, 3) else ""
         new_kh = item.text().strip()
         if self.db:
             self.db.update_segment(seg_id, kh_text=new_kh, status="Edited", tts_audio_path="", review_status="OK")
         if zh_text and new_kh:
-            self.tm.save_correction(
+            self.tm.save_human_edit(
                 src_text=zh_text,
                 natural_kh=new_kh,
+                intent_en=intent_hint[:180],
                 speaker_role=speaker,
-                source="human_edit",
             )
         self._edited_ids.add(seg_id)
         if self.table.item(row, 8):

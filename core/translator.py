@@ -411,9 +411,13 @@ class ZHtoKHTranslator:
     @classmethod
     def _query_free_mirrors(cls, safe_text: str, retries: int = 3) -> str:
         encoded = urllib.parse.quote(safe_text)
+        has_cjk = bool(re.search(r"[\u4e00-\u9fff]", safe_text))
+        has_lat = bool(re.search(r"[A-Za-z]", safe_text))
+        sl_code = "zh-CN" if has_cjk else ("en" if has_lat else "auto")
+        mm_pair = "zh|km" if sl_code == "zh-CN" else "en|km"
 
         # Mirror 1: Google Translate GET (GTX Client)
-        url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=zh-CN&tl=km&dt=t&q={encoded}"
+        url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl={sl_code}&tl=km&dt=t&q={encoded}"
         for attempt in range(retries):
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": cls._USER_AGENT})
@@ -428,7 +432,7 @@ class ZHtoKHTranslator:
 
         # Mirror 2: Google clients5 endpoint (Separate rate-limit pool)
         try:
-            url_c5 = f"https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=zh-CN&tl=km&q={encoded}"
+            url_c5 = f"https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl={sl_code}&tl=km&q={encoded}"
             req = urllib.request.Request(url_c5, headers={"User-Agent": cls._USER_AGENT})
             with urllib.request.urlopen(req, timeout=8) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
@@ -441,9 +445,9 @@ class ZHtoKHTranslator:
         except Exception:
             pass
 
-        # Mirror 3: MyMemory API (ZH -> KM)
+        # Mirror 3: MyMemory API (ZH/EN -> KM)
         try:
-            mm_url = f"https://api.mymemory.translated.net/get?q={encoded}&langpair=zh|km"
+            mm_url = f"https://api.mymemory.translated.net/get?q={encoded}&langpair={mm_pair}"
             req = urllib.request.Request(mm_url, headers={"User-Agent": cls._USER_AGENT})
             with urllib.request.urlopen(req, timeout=8) as resp:
                 mm_data = json.loads(resp.read().decode("utf-8"))
@@ -458,7 +462,7 @@ class ZHtoKHTranslator:
         try:
             resp = requests.post(
                 "https://translate.google.com/translate_a/single",
-                params={"client": "gtx", "sl": "zh-CN", "tl": "km", "dt": "t"},
+                params={"client": "gtx", "sl": sl_code, "tl": "km", "dt": "t"},
                 data={"q": safe_text},
                 headers={
                     "User-Agent": cls._USER_AGENT,
@@ -1304,11 +1308,43 @@ class ZHtoKHTranslator:
         batch_done_cb: Optional[Callable[[Dict[int, str]], None]] = None,
         stop_event=None,
         checkpoint_dir: Optional[str] = None,
+        engine_mode: Optional[str] = None,
+        story_bible=None,
+        export_dir: Optional[str] = None,
     ) -> List[Dict]:
         """
-        Runs the Multi-Pass Natural Spoken Khmer Pipeline (Story Bible -> Pass 1 Meaning ->
-        Pass 2 Localization -> Critic >= 8 Loop + Translation Memory) and returns enriched segment dicts.
+        Runs the Spoken Khmer Pipeline:
+          - `v2` (default in config.yaml): Stage 0 ZH/EN Clean -> Stage 1 Whole-Script Story Bible ->
+            Stage 2 EN Intent -> Stage 3 Spoken Khmer -> Stage 4 Auto Checks -> Stage 5 Flagged Critic (2 loops) ->
+            Stage 6 Grapheme-Cluster Dub Fit.
+          - `legacy`: original 4-step MultiPassKhmerTranslator for A/B comparison.
         """
+        from core.translators.translation_v2_adapter import (
+            V2TranslationStrategy,
+            resolve_translation_engine,
+        )
+
+        active_engine = resolve_translation_engine(override=engine_mode)
+        t_low = (target_lang or "km").lower()
+        if active_engine == "v2" and ("khmer" in t_low or "ខ្មែរ" in t_low or t_low in ("km", "km-kh")):
+            strat = V2TranslationStrategy(
+                api_key=self.api_key,
+                base_url=self.base_url,
+                model_name=self.model,
+                legacy_translator=self,
+                glossary=self.glossary,
+                checkpoint_dir=checkpoint_dir,
+            )
+            return strat.translate(
+                segments=segments,
+                target_lang=target_lang,
+                progress_cb=progress_cb,
+                cancel_event=stop_event,
+                batch_done_cb=batch_done_cb,
+                story_bible=story_bible,
+                export_dir=export_dir,
+            )
+
         from core.translators.multi_pass_translator import MultiPassKhmerTranslator
         mp = MultiPassKhmerTranslator(
             legacy_translator=self,

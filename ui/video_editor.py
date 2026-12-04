@@ -873,12 +873,18 @@ class VideoPreviewEditor(QWidget):
         self.btn_next_line.setToolTip("ជួរបន្ទាប់ (Next Subtitle Line)")
         self.btn_next_line.clicked.connect(self.next_segment)
 
+        self.btn_exact_frame = QPushButton("🎯 Exact")
+        self.btn_exact_frame.setObjectName("TransportBtn")
+        self.btn_exact_frame.setFixedSize(68, 28)
+        self.btn_exact_frame.setToolTip("Render exact FFmpeg+libass Khmer preview frame matching Export")
+        self.btn_exact_frame.clicked.connect(self._on_render_exact_frame)
+
         self.transport_layout = QHBoxLayout()
         self.transport_layout.setContentsMargins(0, 0, 0, 0)
         self.transport_layout.setSpacing(8)
         for w in (
             self.btn_prev_line, self.btn_back, self.btn_play,
-            self.btn_forward, self.btn_next_line
+            self.btn_forward, self.btn_next_line, self.btn_exact_frame
         ):
             self.transport_layout.addWidget(w)
 
@@ -3452,8 +3458,10 @@ class VideoPreviewEditor(QWidget):
 
         raw_fs = self.edits.get("sub_font_size")
         raw_sy = self.edits.get("sub_y")
-        font_px = max(10, int(float(24 if raw_fs is None else raw_fs) * 0.65))
-        sub_y = float(0.85 if raw_sy is None else raw_sy)
+        fs_pct = max(2.2, min(14.0, (float(24 if raw_fs is None else raw_fs) / 480.0) * 100.0))
+        ref_h = min(self.canvas_h, int(round(self.canvas_w * 1.15))) if self.canvas_w < self.canvas_h else self.canvas_h
+        font_px = max(10, int(round((fs_pct / 100.0) * ref_h * 0.72)))
+        sub_y = max(0.08, min(0.95, float(0.85 if raw_sy is None else raw_sy)))
         sub_style = str(self.edits.get("sub_style") or "classic_box")
         sub_font_family = (self.edits.get("sub_font_family") or "").strip()
         sub_color = str(self.edits.get("sub_color") or "#FFFFFF")
@@ -3469,7 +3477,7 @@ class VideoPreviewEditor(QWidget):
         self._last_sub_cache_key = cache_key
 
         st = get_sub_style(sub_style)
-        font_family = sub_font_family if sub_font_family else st.get("font", "Khmer OS Battambang")
+        font_family = sub_font_family if sub_font_family else st.get("font", "Noto Sans Khmer")
         is_bold = bool(st.get("bold", 1))
         border_style = int(st.get("border_style", 1))
 
@@ -3494,8 +3502,8 @@ class VideoPreviewEditor(QWidget):
         bg_qcolor = QColor(br, bg, bb, ba)
         show_box = True if border_style == 3 else bool(sub_bg and sub_style == "classic_box")
 
-        # Safe-Zone Width: strictly <= 88% of canvas width, centered, auto-scaling font if > 2 lines
-        safe_max_w = max(110.0, self.canvas_w * 0.88)
+        # Safe-Zone Width matching RenderSpec margin_h_pct (~87% width), bottom-anchored like ASS Alignment=2
+        safe_max_w = max(110.0, self.canvas_w * 0.87)
         self.sub_live_item.setTextWidth(safe_max_w)
 
         font = QFont(font_family, font_px, QFont.Bold if is_bold else QFont.Normal)
@@ -3513,16 +3521,56 @@ class VideoPreviewEditor(QWidget):
         )
 
         rect = self.sub_live_item.boundingRect()
-        pad_edge = max(6.0, self.canvas_w * 0.06)
+        pad_edge = max(6.0, self.canvas_w * 0.065)
         x = (self.canvas_w - rect.width()) / 2.0
         x = max(pad_edge, min(max(pad_edge, self.canvas_w - rect.width() - pad_edge), x))
-        y = (sub_y * self.canvas_h) - (rect.height() / 2.0)
+        margin_v_px = ((1.0 - sub_y) * self.canvas_h)
+        y = (self.canvas_h - margin_v_px) - rect.height()
         y = max(6.0, min(self.canvas_h - rect.height() - 6.0, y))
 
         self.sub_live_item.setPos(x, y)
         self.sub_live_item.setVisible(True)
         if hasattr(self, "sub_bg_item"):
             self.sub_bg_item.setVisible(False)
+
+    def _on_render_exact_frame(self):
+        """Render the current frame via real FFmpeg+libass (`RenderSpec`) matching Export pixels."""
+        vpath = getattr(self, "video_path", "") or ""
+        if not vpath or not Path(vpath).exists():
+            src_u = self.player.source()
+            if src_u.isValid() and src_u.isLocalFile():
+                vpath = src_u.toLocalFile()
+        if not vpath or not Path(vpath).exists():
+            QMessageBox.information(self, "Exact Frame Preview", "សូមបើកវីដេអូជាមុនសិន (Open a video first)!")
+            return
+        try:
+            self._sync_ui_to_edits()
+            import tempfile
+            from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel
+            from core.media_engine import MediaEngine
+
+            tmp_png = str(Path(tempfile.gettempdir()) / "_aisum_exact_frame.png")
+            MediaEngine.render_exact_preview_frame(
+                video_path=vpath,
+                segments=list(getattr(self, "segments", []) or []),
+                edits=dict(self.edits),
+                timestamp_ms=int(self.player.position() or 0),
+                out_image_path=tmp_png,
+                max_height=720,
+            )
+            dlg = QDialog(self)
+            dlg.setWindowTitle(f"🎯 Exact Export Renderer Preview ({self.player.position()} ms)")
+            dlg.setStyleSheet("background:#0F1117; color:#F1F5F9;")
+            lay = QVBoxLayout(dlg)
+            pix = QPixmap(tmp_png)
+            lbl = QLabel()
+            lbl.setPixmap(pix.scaled(720, 720, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            lbl.setAlignment(Qt.AlignCenter)
+            lay.addWidget(lbl)
+            dlg.resize(min(800, pix.width() + 24), min(780, pix.height() + 24))
+            dlg.exec()
+        except Exception as exc:
+            QMessageBox.warning(self, "Exact Frame Error", f"Render exact frame failed:\n{exc}")
 
     def _on_logo_dragged(self, x: float, y: float):
         self.edits["logo_x"] = round(max(0.0, min(0.95, x / self.canvas_w)), 3)

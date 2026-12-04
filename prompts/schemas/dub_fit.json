@@ -1,0 +1,39 @@
+{
+  "$defs": {
+    "DubFitLine": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "kh_dub_fit": {
+          "description": "Duration-fitted spoken Khmer preserving meaning, pauses (...), and emotion",
+          "title": "Kh Dub Fit",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kh_dub_fit"
+      ],
+      "title": "DubFitLine",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/DubFitLine"
+      },
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "title": "DubFitBatchOutput",
+  "type": "object"
+}
