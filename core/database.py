@@ -164,6 +164,19 @@ class Database:
                     ("tts_audio_path", "TEXT DEFAULT ''"),
                     ("status", "TEXT DEFAULT 'pending'"),
                     ("bbox_json", "TEXT DEFAULT ''"),
+                    ("target_start_ms", "INTEGER DEFAULT 0"),
+                    ("target_end_ms", "INTEGER DEFAULT 0"),
+                    ("gap_before_ms", "INTEGER DEFAULT 0"),
+                    ("gap_after_ms", "INTEGER DEFAULT 0"),
+                    ("final_start_ms", "INTEGER DEFAULT 0"),
+                    ("final_end_ms", "INTEGER DEFAULT 0"),
+                    ("critic_score", "REAL DEFAULT 0.0"),
+                    ("critic_notes", "TEXT DEFAULT ''"),
+                    ("stt_similarity", "REAL DEFAULT 1.0"),
+                    ("fit_strategy", "TEXT DEFAULT ''"),
+                    ("stretch_ratio", "REAL DEFAULT 1.0"),
+                    ("review_status", "TEXT DEFAULT 'OK'"),
+                    ("literal_kh_text", "TEXT DEFAULT ''"),
                 ]
                 for sc_name, sc_def in seg_migrations:
                     if sc_name not in seg_cols:
@@ -518,9 +531,11 @@ class Database:
                 self.conn.executemany(
                     """INSERT INTO segments (
                            project_id, seq_index, start_ms, end_ms,
-                           zh_text, kh_text, voice_override, status, bbox_json
+                           zh_text, kh_text, voice_override, status, bbox_json,
+                           target_start_ms, target_end_ms, gap_before_ms, gap_after_ms,
+                           final_start_ms, final_end_ms
                        )
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     [
                         (
                             project_id,
@@ -532,6 +547,12 @@ class Database:
                             item.get("voice_override", ""),
                             item.get("status", "pending"),
                             item.get("bbox_json", ""),
+                            item.get("target_start_ms", item.get("start_ms", 0)),
+                            item.get("target_end_ms", item.get("end_ms", 0)),
+                            item.get("gap_before_ms", 0),
+                            item.get("gap_after_ms", 0),
+                            item.get("final_start_ms", item.get("target_start_ms", item.get("start_ms", 0))),
+                            item.get("final_end_ms", item.get("target_end_ms", item.get("end_ms", 0))),
                         )
                         for idx, item in enumerate(items, start=1)
                     ],

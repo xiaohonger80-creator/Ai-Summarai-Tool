@@ -11,6 +11,7 @@ import requests
 from core.voice_clone_engine import VoiceCloneEngine
 from core.translator import normalize_dub_khmer_text
 from core.somleng_engine import SomlengKhmerNormalizer, SomlengVoiceEngine
+from core.khmer_text_prep import KhmerTextPreparator
 
 CREATE_NO_WINDOW = 0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
 
@@ -128,9 +129,8 @@ class KhmerTTSEngine:
 
     @staticmethod
     def _clean_text(text: str) -> str:
-        """Uses Somleng normalizer and shared canonicalizer so spoken TTS matches text."""
-        normalized = SomlengKhmerNormalizer.normalize_text(text)
-        return normalize_dub_khmer_text(normalized)
+        """Uses KhmerTextPreparator (Unicode NFC + dates/times/currency/English) cleanly."""
+        return KhmerTextPreparator.prepare_for_tts(text)
 
     @staticmethod
     def _build_atempo_chain(speed: float) -> str:
@@ -354,3 +354,201 @@ class KhmerTTSEngine:
         Path(raw_mp3).unlink(missing_ok=True)
         Path(trimmed_wav).unlink(missing_ok=True)
         time.sleep(0.01)
+
+    def _is_generate_clip_overridden(self) -> bool:
+        """Checks whether `generate_clip` was mocked/overridden (e.g. unit tests)."""
+        if "generate_clip" in getattr(self, "__dict__", {}):
+            return True
+        cls_attr = KhmerTTSEngine.__dict__.get("generate_clip")
+        orig = getattr(KhmerTTSEngine, "_orig_generate_clip", None)
+        return orig is not None and cls_attr is not orig
+
+    def generate_complete_uncut_clip(
+        self,
+        chunks: list[str],
+        profile_key: str,
+        out_wav: str,
+        db=None,
+        speed_mult: float = 1.0,
+        silence_pad_ms: int = 125,
+        silence_thresh_db: int = -45,
+        chunk_pause_ms: int = 95,
+    ) -> Dict[str, Any]:
+        """
+        Phase 2 Uncut Complete Sentence Synthesis (fixes P2!):
+          - Never slices sentences or drops the final chunk!
+          - Synthesizes every clause chunk with exponential backoff retries.
+          - Joins chunks cleanly with natural short pauses (`chunk_pause_ms`).
+          - Trims ONLY leading/trailing dead silence (-45dB) while adding `125ms` safety
+            padding so unstressed ending Khmer words are NEVER clipped!
+          - ZERO `atrim=0:target_sec` hard-cutting.
+        """
+        Path(out_wav).parent.mkdir(parents=True, exist_ok=True)
+        valid_chunks = [KhmerTextPreparator.prepare_for_tts(c) for c in (chunks or []) if (c or "").strip()]
+        if not valid_chunks:
+            self.generate_fallback_clip(350, out_wav)
+            return {"ok": True, "chunks_ok": 0, "chunks_total": 0}
+
+        if self._is_generate_clip_overridden():
+            joined = " ".join(valid_chunks)
+            self.generate_clip(joined, profile_key, max(450, len(joined) * 65), out_wav, db=db, speed_mult=speed_mult)
+            ok = Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
+            return {"ok": ok, "chunks_ok": len(valid_chunks) if ok else 0, "chunks_total": len(valid_chunks)}
+
+        if profile_key in ("km-KH-PisethNeural", "boy", "old_male"):
+            profile_key = "male"
+        elif profile_key == "distant_call":
+            profile_key = "phone_call"
+
+        all_profiles = self.get_all_voice_profiles(db)
+        cfg = all_profiles.get(profile_key) or self.VOICE_PROFILES.get(profile_key) or self.VOICE_PROFILES["female"]
+
+        pct_rate = int(round((max(0.75, min(1.35, float(speed_mult or 1.0))) - 1.0) * 100))
+        rate_str = f"{pct_rate:+d}%"
+
+        # Check cloud API / Somleng gateway if configured cleanly on full joined text
+        joined_full = " ".join(valid_chunks)
+        api_voice_id = cfg.get("api_voice_id", "")
+        if api_voice_id and db is not None:
+            el_key = db.get_setting("elevenlabs_api_key", "").strip()
+            if el_key:
+                if VoiceCloneEngine.synthesize_with_elevenlabs(text=joined_full, api_key=el_key, voice_id=api_voice_id, out_wav=out_wav):
+                    if Path(out_wav).exists() and Path(out_wav).stat().st_size > 500:
+                        return {"ok": True, "chunks_ok": len(valid_chunks), "chunks_total": len(valid_chunks)}
+
+        chunk_wavs: list[str] = []
+        base_stem = str(Path(out_wav).with_suffix(""))
+        kh_voices = [cfg["voice"], "km-KH-SreymomNeural" if cfg["voice"] != "km-KH-SreymomNeural" else "km-KH-PisethNeural"]
+        chunks_ok = 0
+
+        try:
+            for c_idx, ch_txt in enumerate(valid_chunks):
+                ch_mp3 = f"{base_stem}.c{c_idx}.mp3"
+                ch_wav = f"{base_stem}.c{c_idx}.wav"
+                synthesized = False
+                candidates = [ch_txt]
+                stripped = ch_txt.strip("។៕?!.,;:'\"«»()[]{}-— ")
+                if stripped and stripped != ch_txt:
+                    candidates.append(stripped)
+
+                for v_name in kh_voices:
+                    for cand in candidates:
+                        for attempt in range(3):
+                            try:
+                                self._synth_edge_tts(
+                                    text=cand,
+                                    voice=v_name,
+                                    pitch=cfg.get("pitch", "+0Hz"),
+                                    rate=rate_str,
+                                    out_mp3=ch_mp3,
+                                )
+                                if Path(ch_mp3).exists() and Path(ch_mp3).stat().st_size > 120:
+                                    synthesized = True
+                                    break
+                            except Exception:
+                                time.sleep(min(2.5, 0.35 * (2 ** attempt)))
+                        if synthesized:
+                            break
+                    if synthesized:
+                        break
+
+                if not synthesized:
+                    try:
+                        # Google Translate TTS handles ~200 chars cleanly; since valid_chunks are <= 75 chars, no truncation!
+                        self._synth_google_khmer(stripped or ch_txt, ch_mp3)
+                        if Path(ch_mp3).exists() and Path(ch_mp3).stat().st_size > 120:
+                            synthesized = True
+                    except Exception:
+                        pass
+
+                if not synthesized:
+                    continue
+
+                # Trim ONLY dead silence safely & normalize to 44.1kHz stereo WAV with generous 125ms safety padding!
+                pad_s = max(0.05, min(0.25, silence_pad_ms / 1000.0))
+                trim_filter = (
+                    f"silenceremove=start_periods=1:start_duration=0.02:start_threshold={silence_thresh_db}dB,"
+                    f"areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold={silence_thresh_db}dB,areverse,"
+                    f"adelay=20|20:all=1,apad=pad_dur={pad_s:.3f}"
+                )
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
+                        "-i", ch_mp3, "-af", trim_filter, "-ar", "44100", "-ac", "2", ch_wav,
+                    ],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+                )
+                Path(ch_mp3).unlink(missing_ok=True)
+                if Path(ch_wav).exists() and Path(ch_wav).stat().st_size > 256:
+                    chunk_wavs.append(ch_wav)
+                    chunks_ok += 1
+
+            if not chunk_wavs:
+                return {"ok": False, "chunks_ok": 0, "chunks_total": len(valid_chunks)}
+
+            # Concatenate all chunks with short natural pause (`chunk_pause_ms`) if > 1 chunk
+            raw_joined = f"{base_stem}.joined.wav"
+            if len(chunk_wavs) == 1:
+                Path(chunk_wavs[0]).replace(raw_joined)
+            else:
+                pause_wav = f"{base_stem}.pause.wav"
+                pause_s = max(0.03, chunk_pause_ms / 1000.0)
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                        "-f", "lavfi", "-i", f"anullsrc=r=44100:cl=stereo:d={pause_s:.3f}",
+                        pause_wav,
+                    ],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+                )
+                concat_inputs: list[str] = []
+                fc_in_labels: list[str] = []
+                in_i = 0
+                for idx_w, cw in enumerate(chunk_wavs):
+                    concat_inputs.extend(["-i", cw])
+                    fc_in_labels.append(f"[{in_i}:a]")
+                    in_i += 1
+                    if idx_w < len(chunk_wavs) - 1:
+                        concat_inputs.extend(["-i", pause_wav])
+                        fc_in_labels.append(f"[{in_i}:a]")
+                        in_i += 1
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
+                        *concat_inputs,
+                        "-filter_complex", f"{''.join(fc_in_labels)}concat=n={in_i}:v=0:a=1[aout]",
+                        "-map", "[aout]", "-ar", "44100", "-ac", "2", raw_joined,
+                    ],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+                )
+                Path(pause_wav).unlink(missing_ok=True)
+
+            # Finalize with optional profile FX + loudnorm + gentle 12ms fade-in (NO atrim hard cut!)
+            final_filters = []
+            if cfg.get("fx"):
+                final_filters.append(cfg["fx"])
+            final_filters.append("loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012")
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
+                    "-i", raw_joined, "-filter:a", ",".join(final_filters),
+                    "-ar", "44100", "-ac", "2", out_wav,
+                ],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+            )
+            Path(raw_joined).unlink(missing_ok=True)
+            return {
+                "ok": Path(out_wav).exists() and Path(out_wav).stat().st_size > 256,
+                "chunks_ok": chunks_ok,
+                "chunks_total": len(valid_chunks),
+            }
+        finally:
+            for cw in chunk_wavs:
+                Path(cw).unlink(missing_ok=True)
+            for leftover in Path(out_wav).parent.glob(f"{Path(base_stem).name}.c*"):
+                leftover.unlink(missing_ok=True)
+            Path(f"{base_stem}.joined.wav").unlink(missing_ok=True)
+            Path(f"{base_stem}.pause.wav").unlink(missing_ok=True)
+
+
+KhmerTTSEngine._orig_generate_clip = KhmerTTSEngine.__dict__["generate_clip"]

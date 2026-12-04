@@ -1,0 +1,146 @@
+{
+  "_comment": "Editable Chinese-to-Spoken-Khmer Slang, Idiom & Conversational Mapping Dictionary",
+  "entries": [
+    {
+      "zh": "开什么玩笑",
+      "literal_bad": "បើកកំប្លែងអ្វី",
+      "natural_kh": "និយាយលេងមែនហ្នឹង!",
+      "note": "Shocked disbelief / joking objection",
+      "category": "joking"
+    },
+    {
+      "zh": "别闹了",
+      "literal_bad": "កុំធ្វើសំឡេងរំខាន",
+      "natural_kh": "កុំលេងសើចអី",
+      "note": "Casual plea to stop teasing or fooling around",
+      "category": "joking"
+    },
+    {
+      "zh": "算了吧",
+      "literal_bad": "គិតទៅចុះ",
+      "natural_kh": "ហ៊ឹម ចោលទៅ / ភ្លេចវាចោលទៅ",
+      "note": "Giving up gently or letting something slide",
+      "category": "casual"
+    },
+    {
+      "zh": "少废话",
+      "literal_bad": "កាត់បន្ថយពាក្យឥតប្រយោជន៍",
+      "natural_kh": "កុំនិយាយច្រើនពេក!",
+      "note": "Angry/blunt command to cut the nonsense",
+      "category": "anger"
+    },
+    {
+      "zh": "找死吗",
+      "literal_bad": "តើអ្នកកំពុងស្វែងរកសេចក្តីស្លាប់ឬ",
+      "natural_kh": "ចង់ងាប់មែនទេហ្អា៎!",
+      "note": "Action/fight confrontation threat",
+      "category": "anger"
+    },
+    {
+      "zh": "你给我等着",
+      "literal_bad": "អ្នកផ្តល់ឲ្យខ្ញុំរង់ចាំ",
+      "natural_kh": "ឯងចាំមើលណា!",
+      "note": "Warning before storming off",
+      "category": "anger"
+    },
+    {
+      "zh": "丢人现眼",
+      "literal_bad": "បាត់បង់មនុស្សបង្ហាញភ្នែក",
+      "natural_kh": "ខ្មាសគេណាស់!",
+      "note": "Embarrassing oneself in public",
+      "category": "street"
+    },
+    {
+      "zh": "装什么蒜",
+      "literal_bad": "ធ្វើពុតជាខ្ទឹមសអ្វី",
+      "natural_kh": "ធ្វើពុតស្អីហ្នឹង!",
+      "note": "Calling out someone acting innocent or pretentious",
+      "category": "street"
+    },
+    {
+      "zh": "拍马屁",
+      "literal_bad": "ទះគូទសេះ",
+      "natural_kh": "អែបអបយកមុខ",
+      "note": "Flattering the boss or powerful person",
+      "category": "workplace"
+    },
+    {
+      "zh": "想得美",
+      "literal_bad": "គិតបានស្អាត",
+      "natural_kh": "កុំសង្ឃឹមឲ្យសោះ!",
+      "note": "Mocking unrealistic wishful thinking",
+      "category": "joking"
+    },
+    {
+      "zh": "心里有鬼",
+      "literal_bad": "មានខ្មោចនៅក្នុងចិត្ត",
+      "natural_kh": "មានរឿងលាក់បាំងមែនទេ?",
+      "note": "Guilty conscience / hiding a secret",
+      "category": "drama"
+    },
+    {
+      "zh": "吃醋了",
+      "literal_bad": "ញ៉ាំទឹកខ្មេះហើយ",
+      "natural_kh": "ប្រច័ណ្ឌហើយមែនទេ?",
+      "note": "Romantic jealousy / teasing partner",
+      "category": "flirting"
+    },
+    {
+      "zh": "拿我当傻子",
+      "literal_bad": "យកខ្ញុំធ្វើជាមនុស្សល្ងង់",
+      "natural_kh": "គិតថាខ្ញុំភ្លើមែន?",
+      "note": "Indignant reaction to being deceived",
+      "category": "anger"
+    },
+    {
+      "zh": "走着瞧",
+      "literal_bad": "ដើរហើយមើល",
+      "natural_kh": "ចាំមើលលទ្ធផលទៅ!",
+      "note": "Wait and see who wins",
+      "category": "drama"
+    },
+    {
+      "zh": "没门儿",
+      "literal_bad": "គ្មានទ្វារទេ",
+      "natural_kh": "គ្មានផ្លូវទេ!",
+      "natural_alt": "អត់ផ្លូវទេ!",
+      "note": "Flat refusal: no way!",
+      "category": "casual"
+    },
+    {
+      "zh": "太狗血了",
+      "literal_bad": "ឈាមឆ្កែខ្លាំងពេកហើយ",
+      "natural_kh": "សាច់រឿងបែកឆ្វេងហួសហេតុពេកហើយ!",
+      "note": "Cheesy melodrama slang",
+      "category": "street"
+    },
+    {
+      "zh": "掉链子",
+      "literal_bad": "ជ្រុះច្រវាក់",
+      "natural_kh": "ធ្វើខូចការអស់រលីង",
+      "note": "Dropping the ball at a critical moment",
+      "category": "workplace"
+    },
+    {
+      "zh": "背黑锅",
+      "literal_bad": "ស្ពាយឆ្នាំងខ្មៅ",
+      "natural_kh": "រ៉ាប់រងកំហុសជំនួសគេ",
+      "note": "Becoming the scapegoat",
+      "category": "drama"
+    },
+    {
+      "zh": "放长线钓大鱼",
+      "literal_bad": "លែងខ្សែវែងស្ទូចត្រីធំ",
+      "natural_kh": "ទុកពេលសិន ដើម្បីចាប់ត្រីធំ",
+      "note": "Playing the long game to catch bigger prey",
+      "category": "strategy"
+    },
+    {
+      "zh": "怎么回事",
+      "literal_bad": "តើរឿងដូចម្តេច",
+      "natural_kh": "មានរឿងអីហ្នឹង?",
+      "note": "Natural spoken inquiry about what happened",
+      "category": "greeting"
+    }
+  ]
+}

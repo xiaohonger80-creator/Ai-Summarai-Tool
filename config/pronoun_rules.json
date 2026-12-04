@@ -1,0 +1,63 @@
+{
+  "_comment": "Relationship & Hierarchy Register Rules for Spoken Khmer Movie Dubbing",
+  "relationships": {
+    "romance_couple": {
+      "speaker_self": ["អូន (younger/female)", "បង (older/male)"],
+      "listener_you": ["បង", "អូន", "សម្លាញ់"],
+      "particles": ["ណា", "ណ៎ា", "អី", "អ្ហ៎", "ផង"],
+      "tone_note": "Tender, affectionate, intimate; avoid stiff អ្នក/ខ្ញុំ between lovers unless fighting coldly"
+    },
+    "friends_peers": {
+      "speaker_self": ["ខ្ញុំ", "គ្នា", "អញ (very close/casual)"],
+      "listener_you": ["ឯង", "មិត្តភក្តិ", "ហ្អែង (casual banter)"],
+      "particles": ["វ៉ើយ", "ហ្នឹង", "ណា", "ទេដឹង", "ហ្អេ"],
+      "tone_note": "Relaxed, conversational, quick humor"
+    },
+    "family_parent_child": {
+      "speaker_self": ["កូន", "ម៉ាក់", "ប៉ា", "ខ្ញុំ"],
+      "listener_you": ["ប៉ា", "ម៉ាក់", "កូន"],
+      "particles": ["ចាស", "បាទ", "ណា", "កូន", "លោកប៉ា", "អ្នកម៉ាក់"],
+      "tone_note": "Warm or emotionally strained depending on conflict; use kinship terms instead of អ្នក"
+    },
+    "siblings": {
+      "speaker_self": ["បង", "អូន", "ខ្ញុំ"],
+      "listener_you": ["បង", "អូន", "ឯង (when annoyed)"],
+      "particles": ["ណា", "អ្ហ៎", "មែនទេ"],
+      "tone_note": "Older uses បង/អូន or បង/ឯង when scolding; younger uses អូន/បង"
+    },
+    "boss_subordinate": {
+      "speaker_self": ["ខ្ញុំបាទ", "នាងខ្ញុំ", "ខ្ញុំ (boss speaking)"],
+      "listener_you": ["លោកប្រធាន", "អ្នកនាង", "លោក", "ឯង/នាង/លោក (boss -> staff)"],
+      "particles": ["បាទ", "ចាស", "លោកប្រធាន"],
+      "tone_note": "Subordinate shows deference; boss sounds brisk, authoritative, concise"
+    },
+    "hostile_stranger_rivals": {
+      "speaker_self": ["ខ្ញុំ", "អញ (intense fury/street)"],
+      "listener_you": ["ឯង", "នាង", "លោក", "អា... (only extreme street fight)"],
+      "particles": ["ហ្អា៎", "ទៅ!", "ណា!", "អ្ហេ!"],
+      "tone_note": "Short, sharp, confrontational; never polite textbook phrasing"
+    },
+    "period_royalty": {
+      "speaker_self": ["ទូលបង្គំ", "ខ្ញុំម្ចាស់", "យើង (monarch)"],
+      "listener_you": ["ព្រះអង្គ", "ព្រះមហេសី", "អ្នកនាង", "លោកម្ចាស់"],
+      "particles": ["ក្រាបទូល", "ព្រះពរ"],
+      "tone_note": "Historical gravitas without becoming unreadable tongue-twisters for TTS"
+    },
+    "inner_thought": {
+      "speaker_self": ["ខ្ញុំ", "អូន", "បង", "អញ"],
+      "listener_you": ["វា", "គាត់", "នាង", "ឯង"],
+      "particles": ["មែនទេ?", "ទេដឹង...", "អញ្ចឹងតើ!", "ហ៊ឹម..."],
+      "tone_note": "Soft introspective whisper rhythm; natural self-talk"
+    }
+  },
+  "stiff_to_spoken_replacements": [
+    {"bad": "តើអ្នកជានរណា", "good": "ឯងជាអ្នកណា"},
+    {"bad": "សូមអភ័យទោស", "good": "សុំទោស"},
+    {"bad": "ហេតុអ្វីបានជាអ្នក", "good": "ម៉េចបានឯង"},
+    {"bad": "យ៉ាងដូចម្តេច", "good": "យ៉ាងម៉េចដែរ"},
+    {"bad": "តើមានអ្វីកើតឡើង", "good": "មានរឿងអីកើតឡើង"},
+    {"bad": "មិនអាចទៅរួចទេ", "good": "ទៅមិនរួចទេ"},
+    {"bad": "កុំព្រួយបារម្ភអំពីវា", "good": "កុំបារម្ភអី"},
+    {"bad": "ខ្ញុំមិនយល់ស្របទេ", "good": "ខ្ញុំអត់ព្រមទេ"}
+  ]
+}

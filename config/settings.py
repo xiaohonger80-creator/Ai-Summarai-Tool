@@ -137,4 +137,56 @@ class SubtitleSettings:
         return cfg["recent_projects"]
 
 
+    @classmethod
+    def load_pipeline_config(cls) -> Dict[str, Any]:
+        """Loads unified dubbing pipeline tuning parameters from `config/dubbing_pipeline.json`."""
+        cfg_path = Path("config/dubbing_pipeline.json")
+        defaults: Dict[str, Any] = {
+            "target_language": "Khmer (ភាសាខ្មែរ)",
+            "critic_score_threshold": 8.0,
+            "max_critic_loops": 3,
+            "context_window_prev": 5,
+            "context_window_next": 3,
+            "translate_batch_size": 15,
+            "enable_multi_pass_translation": True,
+            "enable_stt_verify": True,
+            "stt_backend": "auto",
+            "stt_similarity_threshold": 0.90,
+            "stt_max_retries": 3,
+            "tts_max_chunk_chars": 75,
+            "tts_chunk_pause_ms": 95,
+            "tts_silence_thresh_db": -45,
+            "tts_silence_pad_ms": 125,
+            "tts_fade_ms": 15,
+            "stretch_min": 0.85,
+            "stretch_max": 1.25,
+            "fit_tolerance_pct": 0.05,
+            "use_rubberband_if_available": True,
+            "max_gap_borrow_before_ms": 200,
+            "max_gap_borrow_after_ms": 1400,
+            "speaker_safety_buffer_ms": 40,
+            "max_shorten_retries": 2,
+            "vad_sensitivity": 0.35,
+            "vad_min_silence_ms": 300,
+            "ducking_db": -18.0,
+            "long_video_chunk_min": 10,
+            "chunk_overlap_sec": 4,
+            "segment_min_duration_ms": 800,
+            "segment_max_duration_ms": 7000,
+            "segment_max_chars": 36,
+            "subtitle_max_lines": 2,
+            "subtitle_max_chars_per_line": 32,
+            "subtitle_font": "Noto Sans Khmer",
+            "translation_memory_top_k": 5,
+        }
+        if cfg_path.exists():
+            try:
+                loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    defaults.update(loaded)
+            except Exception:
+                pass
+        return defaults
+
+
 StudioSettings = SubtitleSettings

@@ -9,6 +9,8 @@ from pathlib import Path
 import numpy as np
 from core.api_pool import APIKeyPoolManager
 from core.sentence_splitter import split_all_segments, clean_chinese_text, is_junk_text
+from core.segment_cleaner import SegmentCleaner
+from core.vad_timing import RealSpeechTimingAligner
 
 VALID_PROFILES = {"female", "male", "inner_thought", "phone_call"}
 
@@ -244,16 +246,42 @@ class SpeechTranscriber:
 
         return segments
 
-    def transcribe_local(self, wav_path: str, model_size: str = "base"):
+    def transcribe_local(self, wav_path: str, model_size: str = "base", word_timestamps: bool = True, use_demucs: bool = False):
         if not wav_path or not Path(wav_path).exists() or Path(wav_path).stat().st_size < 44:
             return []
-        clean_wav = self.preprocess_speech_audio(wav_path)
+        asr_in_wav = wav_path
+        tmp_vocals_wav = ""
+        if use_demucs:
+            try:
+                from core.recap_dubbing.vocal_separator import VocalSeparator
+                import shutil, importlib.util
+                if shutil.which("demucs") is not None or importlib.util.find_spec("demucs") is not None:
+                    tmp_d = Path(wav_path).parent / "_demucs_asr"
+                    c_flags = 0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+                    res = subprocess.run(
+                        ["python", "-m", "demucs.separate", "--two-stems", "vocals", "-n", "htdemucs", "-o", str(tmp_d), wav_path],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=c_flags, timeout=300,
+                    )
+                    if res.returncode == 0:
+                        for cand in tmp_d.rglob("vocals.wav"):
+                            if cand.exists() and cand.stat().st_size > 1024:
+                                tmp_vocals_wav = str(Path(wav_path).with_suffix(".demucs_vocals.wav"))
+                                RealSpeechTimingAligner.ensure_16k_mono_wav(str(cand), tmp_vocals_wav)
+                                asr_in_wav = tmp_vocals_wav
+                                break
+            except Exception:
+                pass
+
+        clean_wav = self.preprocess_speech_audio(asr_in_wav)
         audio_array = self._load_wav_float32(clean_wav)
         if len(audio_array) < 160 or float(np.max(np.abs(audio_array))) < 1e-4:
-            if clean_wav != wav_path:
+            if clean_wav != asr_in_wav:
                 Path(clean_wav).unlink(missing_ok=True)
+            if tmp_vocals_wav:
+                Path(tmp_vocals_wav).unlink(missing_ok=True)
             return []
         model = self._get_whisper_model(model_size)
+        use_word_ts = bool(word_timestamps)
 
         segments, _ = model.transcribe(
             audio_array,
@@ -262,15 +290,16 @@ class SpeechTranscriber:
             best_of=1,
             vad_filter=True,
             vad_parameters=dict(
-                threshold=0.28,  # ចាប់សំឡេងនិយាយចំពេលតួហើបមាត់ កាត់បន្ថយ Dead-Air Delay
-                min_speech_duration_ms=60,
-                min_silence_duration_ms=180,
+                threshold=0.30,  # Silero VAD gate rejecting silent hallucination regions
+                min_speech_duration_ms=80,
+                min_silence_duration_ms=300,
                 speech_pad_ms=120,
             ),
-            word_timestamps=False, # កាត់បន្ថយការគណនា Attention Matrix ដែលនាំឱ្យយឺត
+            word_timestamps=use_word_ts,
             condition_on_previous_text=False,
-            no_speech_threshold=0.50,
+            no_speech_threshold=0.60,
             compression_ratio_threshold=2.4,
+            temperature=0.0,
             initial_prompt="以下是中国影视剧普通话对白、内心独白、电话交谈、悄悄话及旁白。请逐字准确转录，使用规范标点（，。！？）进行自然短句断句：",
         )
 
@@ -285,22 +314,41 @@ class SpeechTranscriber:
                 "zh_text": text,
                 "voice_override": "",
                 "words": getattr(seg, "words", None),
+                "avg_logprob": getattr(seg, "avg_logprob", None),
+                "no_speech_prob": getattr(seg, "no_speech_prob", None),
             })
 
         # Free audio arrays from memory immediately on low-spec PCs
         del audio_array
         gc.collect()
 
-        # សម្អាត temporary enhanced wav
-        if clean_wav != wav_path:
+        # Clean up temp audio artifacts
+        if clean_wav != asr_in_wav:
             try:
                 Path(clean_wav).unlink(missing_ok=True)
             except Exception:
                 pass
+        if tmp_vocals_wav:
+            try:
+                Path(tmp_vocals_wav).unlink(missing_ok=True)
+            except Exception:
+                pass
 
-        short_items = split_all_segments(items, max_chars=12, max_duration_ms=3800)
-        refined_items = self.refine_speech_boundaries(wav_path, short_items)
-        return self.detect_character_from_wav(wav_path, refined_items)
+        # Clean hallucinations, merge fragments < 0.8s, split long segments at punctuation/word gaps
+        cleaned_items = SegmentCleaner.clean_segments(
+            items,
+            min_duration_ms=800,
+            max_duration_ms=5200,
+            max_chars=24,
+        )
+        refined_items = self.refine_speech_boundaries(wav_path, cleaned_items)
+        aligned_items = RealSpeechTimingAligner.align_segments_to_speech_timing(
+            wav_path,
+            refined_items,
+            work_dir=str(Path(wav_path).parent),
+            use_demucs_vocals=False,
+        )
+        return self.detect_character_from_wav(wav_path, aligned_items)
 
     def transcribe_api(self, wav_path: str, api_key: str, base_url: str, model: str = "whisper-1"):
         pool = APIKeyPoolManager(api_key)

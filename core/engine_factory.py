@@ -92,7 +92,8 @@ class EngineFactory:
         client = cls.create_llm_client(provider_name, model_name, s)
         batch_size = int(s.get("batch_size", 8))
 
-        if "story" in (strategy_name or "").lower():
+        strat_low = (strategy_name or "").lower()
+        if "story" in strat_low or "multi" in strat_low:
             return StoryContextTranslator(client=client, batch_size=batch_size)
         else:
             return FastBatchTranslator(client=client, batch_size=batch_size)

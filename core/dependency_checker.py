@@ -204,7 +204,7 @@ class DependencyChecker:
 
             if progress_cb:
                 progress_cb(85, "Installing Ollama silently in the background...")
-            subprocess.run([str(installer_path), "/SILENT"], timeout=180)
+            subprocess.run([str(installer_path), "/SILENT"], timeout=180, creationflags=CREATE_NO_WINDOW)
             time.sleep(2.0)
             ok = cls.ensure_ollama_running()
             if progress_cb:

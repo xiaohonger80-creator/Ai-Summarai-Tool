@@ -23,6 +23,9 @@ from core.schema import normalize_segments
 from core.engine_factory import EngineFactory
 from core.hardware_profiler import HardwareProfiler
 from core.videofx.text_animator import TextAnimator
+from core.segment_cleaner import SegmentCleaner
+from core.vad_timing import RealSpeechTimingAligner
+from core.dubbing_reports import DubbingReporter
 
 CREATE_NO_WINDOW = 0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
 
@@ -143,12 +146,29 @@ class StudioPipelineWorker(QThread):
                 settings=self.settings,
             )
             try:
-                raw_segs = extractor.extract(
-                    media_path=video_path,
-                    progress_callback=lambda p, m: self.progress_updated.emit(5 + int(p * 0.20), f"[1/4] {m}"),
-                    is_cancelled=self.is_cancelled,
-                )
-                segs = normalize_segments(raw_segs)
+                import inspect
+                sig = inspect.signature(extractor.extract)
+                if "media_path" in sig.parameters:
+                    raw_segs = extractor.extract(
+                        media_path=video_path,
+                        progress_callback=lambda p, m: self.progress_updated.emit(5 + int(p * 0.20), f"[1/4] {m}"),
+                        is_cancelled=self.is_cancelled,
+                    )
+                else:
+                    raw_segs = extractor.extract(
+                        video_path,
+                        progress_cb=lambda p, m: self.progress_updated.emit(5 + int(p * 0.20), f"[1/4] {m}"),
+                    )
+                cleaned_segs = SegmentCleaner.clean_segments(raw_segs)
+                try:
+                    cleaned_segs = RealSpeechTimingAligner.align_segments_to_speech_timing(
+                        video_path,
+                        cleaned_segs,
+                        work_dir=str(self.output_dir / "checkpoints"),
+                    )
+                except Exception:
+                    pass
+                segs = normalize_segments(cleaned_segs)
             finally:
                 extractor.unload()
                 self._clear_vram()
@@ -192,8 +212,7 @@ class StudioPipelineWorker(QThread):
                     trans_segs = translator.translate(
                         segments=segs,
                         target_lang=target_lang,
-                        progress_callback=lambda p, m: self.progress_updated.emit(30 + int(p * 0.25), f"[2/4] {m}"),
-                        is_cancelled=self.is_cancelled,
+                        progress_cb=lambda p, m: self.progress_updated.emit(30 + int(p * 0.25), f"[2/4] {m}"),
                     )
                     segs = normalize_segments(trans_segs)
                 finally:
@@ -300,6 +319,15 @@ class StudioPipelineWorker(QThread):
         )
 
         self._run_ffmpeg_export(cmd)
+        try:
+            DubbingReporter.write_reports(
+                segments=segs,
+                out_dir=str(self.output_dir / "reports"),
+                original_video=video_path,
+                dubbed_video=final_mp4,
+            )
+        except Exception:
+            pass
         self._clear_vram()
         return final_mp4, segs
 

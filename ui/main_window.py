@@ -838,6 +838,7 @@ class MainWindow(QMainWindow):
         self.tools_menu.addMenu(self.srt_menu)
         self.act_tool_glossary = self.tools_menu.addAction("📖 វចនានុក្រម (Glossary)", self._open_glossary)
         self.act_tool_find_replace = self.tools_menu.addAction("🔍 កែពាក្យខុស (Find && Replace)", self._open_find_replace)
+        self.act_tool_review_qa = self.tools_menu.addAction("🧑‍🏫 ត្រួតពិនិត្យ && របាយការណ៍ (Human Review && QA)", self._open_review_dialog)
         self.act_tool_clean_zh = self.tools_menu.addAction("🧹 សម្អាតអក្សរចិនចេញពីតារាង (Clean Chinese in Script)", self._clean_chinese_from_khmer_script)
         self.act_tool_voice_clone = self.tools_menu.addAction("🎙️ ក្លូនសំឡេងមនុស្ស (Voice Clone)", self._open_voice_clone_studio)
         self.act_tool_speaker_map = self.tools_menu.addAction("🗣️ កំណត់សំឡេងតួអង្គ (Multi-Speaker Role Mapper)", self._open_speaker_mapper_dialog)
@@ -992,8 +993,8 @@ class MainWindow(QMainWindow):
 
         # Step 2: Mode + Scan
         self.extract_mode = QComboBox()
-        self.extract_mode.addItems(["", ""])
-        self.extract_mode.setMinimumWidth(138)
+        self.extract_mode.addItems(["", "", ""])
+        self.extract_mode.setMinimumWidth(148)
         self.extract_mode.setFixedHeight(28)
         self.extract_mode.setStyleSheet(
             "background: #181C24; border: 1px solid #252A36; border-radius: 6px; padding: 2px 8px; font-size: 11px;"
@@ -1027,9 +1028,13 @@ class MainWindow(QMainWindow):
             "QComboBox::drop-down { border: none; } "
             "QComboBox QAbstractItemView { background: #12151B; color: #F4F6FB; selection-background-color: #7C3AED; }"
         )
+        self.combo_trans_style.addItem("✨ Multi-Pass Natural KH", "multi_pass")
         self.combo_trans_style.addItem("🎭 Literal Dub", "literal")
         self.combo_trans_style.addItem("🔥 AI Recap", "recap")
-        self.combo_trans_style.setToolTip("រចនាប័ទ្មបកប្រែ៖ បញ្ចូលសំឡេងតាមតួ (Literal) ឬ សម្រាយសាច់រឿង (AI Recap Narration)")
+        self.combo_trans_style.setCurrentIndex(0)
+        self.combo_trans_style.setToolTip(
+            "រចនាប័ទ្មបកប្រែ៖ Multi-Pass (Story Bible + 5prev/3next Context + Critic >= 8), Literal, ឬ AI Recap Narration"
+        )
         step_layout.addWidget(self.combo_trans_style)
 
         lbl_sep3 = QLabel("›")
@@ -1349,6 +1354,18 @@ class MainWindow(QMainWindow):
         script_toolbar.addWidget(self.combo_tts_speed)
         script_toolbar.addWidget(self.btn_bottom_blur)
         script_toolbar.addWidget(self.btn_clean_chinese)
+
+        self.btn_review_qa = QPushButton("🧑‍🏫 Review QA")
+        self.btn_review_qa.setObjectName("BtnGlass")
+        self.btn_review_qa.setFixedHeight(27)
+        self.btn_review_qa.setStyleSheet(
+            "QPushButton { background: #181C24; border: 1px solid #2A3142; border-radius: 5px; "
+            "padding: 2px 8px; color: #F4F6FB; font-size: 11px; font-weight: 600; } "
+            "QPushButton:hover { background: #202634; border-color: #FBBF24; color: #FBBF24; }"
+        )
+        self.btn_review_qa.setToolTip("បើកផ្ទាំង Human Review, Translation Memory, HTML Preview និង JSON/CSV Reports")
+        self.btn_review_qa.clicked.connect(self._open_review_dialog)
+        script_toolbar.addWidget(self.btn_review_qa)
 
         self.btn_toggle_inline_batch = QPushButton("📦 Batch Split")
         self.btn_toggle_inline_batch.setCheckable(True)
@@ -1679,6 +1696,7 @@ class MainWindow(QMainWindow):
         self.btn_batch.setText(tr(L, "btn_batch"))
         self.extract_mode.setItemText(0, tr(L, "mode_voice"))
         self.extract_mode.setItemText(1, tr(L, "mode_ocr"))
+        self.extract_mode.setItemText(2, tr(L, "mode_hybrid"))
         self.btn_extract.setText(tr(L, "btn_extract"))
         self.btn_clean_noise.setText("🧹 សម្អាតសំរាម" if L == "kh" else "🧹 Clean Noise")
         self.btn_translate.setText(tr(L, "btn_translate"))
@@ -2520,7 +2538,8 @@ class MainWindow(QMainWindow):
                 return
             replace_all = (clicked == btn_replace)
 
-        mode = "voice" if self.extract_mode.currentIndex() == 0 else "ocr"
+        mode_idx = self.extract_mode.currentIndex()
+        mode = "hybrid" if mode_idx == 2 else ("ocr" if mode_idx == 1 else "voice")
         asr_mode = int(self.db.get_setting("asr_mode", "0"))
         api_url = self.db.get_setting("api_url", "http://localhost:11434/v1")
         api_key = self.db.get_setting("api_key", "")
@@ -2547,7 +2566,26 @@ class MainWindow(QMainWindow):
                 (work_dir / "_tmp_preview.mp4").unlink(missing_ok=True)
                 (work_dir / "preview_muxed.mp4").unlink(missing_ok=True)
 
-            if mode == "voice":
+            if mode == "hybrid":
+                emit(12, "Scanning Hybrid (OCR + Voice Speech + Real Actor VAD Alignment)...")
+                crop_y = int(self.db.get_setting("ocr_y_pct", "72")) / 100.0
+                crop_h = int(self.db.get_setting("ocr_h_pct", "28")) / 100.0
+                from core.ocr_scanner import SubtitleOCRScanner
+                from core.transcriber import SpeechTranscriber
+                items = LongVideoStreamEngine.stream_hybrid_long_video(
+                    video_path=self.video_path,
+                    work_dir=str(work_dir),
+                    scanner=SubtitleOCRScanner(),
+                    transcriber=SpeechTranscriber(),
+                    mode="local" if asr_mode == 0 else "api",
+                    api_cfg={"api_key": api_key, "base_url": api_url, "whisper_model": "base"},
+                    fps=2,
+                    crop_ratio=crop_h,
+                    crop_y_offset=crop_y,
+                    progress_cb=lambda p, msg: emit(12 + int(p * 0.82), msg),
+                    stop_event=self._cancel_event,
+                )
+            elif mode == "voice":
                 emit(15, "Streaming audio in 10-minute windows...")
                 from core.transcriber import SpeechTranscriber
                 asr = SpeechTranscriber()
@@ -2873,14 +2911,18 @@ class MainWindow(QMainWindow):
         ext_eng = (ai_settings.get("extraction_engine") or "").lower()
         if "ocr" in ext_eng and "hybrid" not in ext_eng:
             self.extract_mode.setCurrentIndex(1)
+        elif "hybrid" in ext_eng:
+            self.extract_mode.setCurrentIndex(2)
         else:
             self.extract_mode.setCurrentIndex(0)
 
         dub_mode = (ai_settings.get("dub_mode") or "").lower()
         if "recap" in dub_mode and hasattr(self, "combo_trans_style"):
-            self.combo_trans_style.setCurrentIndex(1)
+            recap_idx = self.combo_trans_style.findData("recap")
+            self.combo_trans_style.setCurrentIndex(recap_idx if recap_idx >= 0 else 2)
         elif hasattr(self, "combo_trans_style"):
-            self.combo_trans_style.setCurrentIndex(0)
+            mp_idx = self.combo_trans_style.findData("multi_pass")
+            self.combo_trans_style.setCurrentIndex(mp_idx if mp_idx >= 0 else 0)
 
         if not self.video_path or not Path(self.video_path).exists():
             self._browse_video()
@@ -2955,6 +2997,27 @@ class MainWindow(QMainWindow):
             dlg.exec()
         except Exception as e:
             QMessageBox.critical(self, "Setup Manager Error", f"មិនអាចបើក Setup Manager បានទេ: {e}")
+
+    def _open_review_dialog(self):
+        """បើកផ្ទាំង Human Review, Translation Memory, HTML Preview និង JSON/CSV QA Reports"""
+        if not self.project_id:
+            QMessageBox.information(self, "Ai Summarai", "សូមបើកវីដេអូ ឬគម្រោងជាមុនសិន!")
+            return
+        try:
+            from ui.dialogs.review_dialog import DubbingReviewDialog
+            dlg = DubbingReviewDialog(
+                db=self.db,
+                project_id=self.project_id,
+                video_path=self.video_path or "",
+                reports_dir=f"data/workspace/proj_{self.project_id}/reports",
+                redub_segments_cb=lambda ids: self._run_dub_voice(force_all=True, target_segment_ids=ids),
+                parent=self,
+            )
+            dlg.exec()
+            self._refresh_table()
+            self._update_button_states()
+        except Exception as e:
+            QMessageBox.critical(self, "Review QA Error", f"មិនអាចបើកផ្ទាំង Review QA បានទេ: {e}")
 
     def _on_voice_cloned_or_selected(self, voice_key: str):
         """ពេលរក្សាទុកសំឡេងក្លូនថ្មី ឬជ្រើសរើសសំឡេង -> Refresh តារាង Subtitle ភ្លាមៗ"""
@@ -3145,14 +3208,19 @@ class MainWindow(QMainWindow):
             return
 
         def task(emit):
-            # ជំហានទី ៣៖ បកប្រែ ចិន -> ខ្មែរ រក្សាទុកចូល SQLite រៀងរាល់ ១០ ជួរម្តង (Live Checkpoint)
-            from core.translator import ZHtoKHTranslator
+            # ជំហានទី ៣៖ បកប្រែ ចិន -> ខ្មែរ រក្សាទុកចូល SQLite (Multi-Pass Story Bible + Pass 1 + Pass 2 + Critic >= 8)
+            from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
             glossary = self.db.get_glossary()
-            dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "literal"
-            translator = ZHtoKHTranslator(api_key=api_key, base_url=api_url, model=model, glossary=glossary, dub_style=dub_style)
+            dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "multi_pass"
+            translator = ZHtoKHTranslator(
+                api_key=api_key,
+                base_url=api_url,
+                model=model,
+                glossary=glossary,
+                dub_style="literal" if dub_style == "multi_pass" else dub_style,
+            )
 
             def _save_chunk_to_db(chunk_map: dict):
-                from core.translator import strip_chinese_from_khmer
                 for seg_id, kh_text in chunk_map.items():
                     clean_kh = strip_chinese_from_khmer(kh_text) if kh_text else ""
                     if is_valid_khmer(clean_kh):
@@ -3165,18 +3233,45 @@ class MainWindow(QMainWindow):
                     except Exception: pass
                 (work_dir / "_tmp_preview.mp4").unlink(missing_ok=True)
                 (work_dir / "preview_muxed.mp4").unlink(missing_ok=True)
+                ckpt_file = work_dir / "checkpoints" / "translation_checkpoint.json"
+                if ckpt_file.exists():
+                    ckpt_file.unlink(missing_ok=True)
 
-            translated = translator.translate_segments(
-                target_segs,
-                progress_cb=lambda p: emit(int(p), f"កំពុងបកប្រែ ចិន → ខ្មែរ... {p}% (រក្សាទុកស្វ័យប្រវត្តិ)"),
-                batch_done_cb=_save_chunk_to_db,
-                stop_event=self._cancel_event,
-            )
-            from core.translator import strip_chinese_from_khmer
-            for seg_id, kh_text in translated.items():
-                clean_kh = strip_chinese_from_khmer(kh_text) if kh_text else ""
-                if is_valid_khmer(clean_kh):
-                    self.db.update_segment(seg_id, kh_text=clean_kh, status="Ready", tts_audio_path="")
+            if dub_style == "multi_pass":
+                enriched = translator.translate_segments_multipass(
+                    target_segs,
+                    target_lang="Khmer (ភាសាខ្មែរ)",
+                    progress_cb=lambda p, m="": emit(int(p), m or f"Multi-Pass ចិន → ខ្មែរ... {p}%"),
+                    batch_done_cb=_save_chunk_to_db,
+                    stop_event=self._cancel_event,
+                    checkpoint_dir=f"data/workspace/proj_{self.project_id}/checkpoints",
+                )
+                for row in enriched:
+                    sid = int(row.get("id") or 0)
+                    clean_kh = strip_chinese_from_khmer(row.get("kh_text") or "")
+                    if sid and is_valid_khmer(clean_kh):
+                        rev_st = str(row.get("review_status") or "OK")
+                        self.db.update_segment(
+                            sid,
+                            kh_text=clean_kh,
+                            literal_kh_text=str(row.get("literal_kh_text") or ""),
+                            critic_score=float(row.get("critic_score") or 8.0),
+                            critic_notes=str(row.get("critic_notes") or ""),
+                            review_status=rev_st,
+                            status="Ready" if rev_st == "OK" else rev_st,
+                            tts_audio_path="",
+                        )
+            else:
+                translated = translator.translate_segments(
+                    target_segs,
+                    progress_cb=lambda p: emit(int(p), f"កំពុងបកប្រែ ចិន → ខ្មែរ... {p}% (រក្សាទុកស្វ័យប្រវត្តិ)"),
+                    batch_done_cb=_save_chunk_to_db,
+                    stop_event=self._cancel_event,
+                )
+                for seg_id, kh_text in translated.items():
+                    clean_kh = strip_chinese_from_khmer(kh_text) if kh_text else ""
+                    if is_valid_khmer(clean_kh):
+                        self.db.update_segment(seg_id, kh_text=clean_kh, status="Ready", tts_audio_path="")
 
             if self._cancel_event.is_set():
                 return "⏹ បានផ្អាកការបកប្រែ! ទិន្នន័យដែលធ្វើរួចត្រូវបានរក្សាទុកក្នុងគម្រោង។"
@@ -3284,7 +3379,53 @@ class MainWindow(QMainWindow):
                     segs_to_process = segments
 
             from core.tts_engine import KhmerTTSEngine
+            from core.khmer_text_prep import KhmerTextPreparator
+            from core.dubbing_fitter import DubbingFitter, STTVerifier
+            from core.translators.multi_pass_translator import MultiPassKhmerTranslator
+            from core.vad_timing import RealSpeechTimingAligner
+            from core.dubbing_reports import DubbingReporter
+
+            # Ensure real speech VAD slot & gap metadata exist before fitting
+            has_gaps = any(int(s.get("target_end_ms") or 0) > 0 for s in segments)
+            if not has_gaps and self.video_path and Path(self.video_path).exists():
+                emit(6, "កំពុងវិភាគម៉ោងតួអង្គនិយាយពិត (VAD Real Speech Timing)...")
+                try:
+                    aligned = RealSpeechTimingAligner.align_segments_to_speech_timing(
+                        self.video_path, segments, work_dir=f"data/workspace/proj_{self.project_id}"
+                    )
+                    for al in aligned:
+                        self.db.update_segment(
+                            int(al["id"]),
+                            start_ms=int(al["start_ms"]),
+                            end_ms=int(al["end_ms"]),
+                            target_start_ms=int(al["target_start_ms"]),
+                            target_end_ms=int(al["target_end_ms"]),
+                            gap_before_ms=int(al["gap_before_ms"]),
+                            gap_after_ms=int(al["gap_after_ms"]),
+                        )
+                    segments = self.db.get_segments(self.project_id)
+                    if target_segment_ids is not None:
+                        t_set = set(target_segment_ids)
+                        segs_to_process = [s for s in segments if s["id"] in t_set]
+                    else:
+                        segs_to_process = segments
+                except Exception:
+                    pass
+
+            api_url_tr = self.db.get_setting("api_url", "google-free")
+            api_key_tr = self.db.get_setting("api_key", "")
+            model_tr = self.db.get_setting("model", "google-free")
+            from core.translator import ZHtoKHTranslator
+            helper_tr = MultiPassKhmerTranslator(
+                legacy_translator=ZHtoKHTranslator(api_key=api_key_tr, base_url=api_url_tr, model=model_tr, glossary=self.db.get_glossary()),
+                glossary=self.db.get_glossary(),
+            )
             tts = KhmerTTSEngine()
+            fitter = DubbingFitter(
+                tts_engine=tts,
+                verifier=STTVerifier(backend="auto", api_key=api_key_tr),
+                translator_helper=helper_tr,
+            )
             clip_dir = Path(f"data/workspace/proj_{self.project_id}/tts")
             clip_dir.mkdir(parents=True, exist_ok=True)
 
@@ -3296,28 +3437,18 @@ class MainWindow(QMainWindow):
                     return "⏹ បានផ្អាកការបង្កើតសំឡេង! ជួរដែលធ្វើរួចត្រូវបានរក្សាទុក។"
 
                 clip_path = str(clip_dir / f"seg_{seg['id']}.wav")
-                # Lock TTS duration strictly to the exact [start_ms, end_ms] speech window (zero lip-sync drift!)
                 raw_dur_ms = max(250, int(seg["end_ms"]) - int(seg["start_ms"]))
-                seg_idx = -1
-                for idx_s, s in enumerate(segments):
-                    if s["id"] == seg["id"]:
-                        seg_idx = idx_s
-                        break
-                if seg_idx >= 0 and seg_idx + 1 < len(segments):
-                    max_slot_ms = max(250, int(segments[seg_idx + 1]["start_ms"]) - int(seg["start_ms"]) - 20)
-                    dur_ms = min(raw_dur_ms, max_slot_ms)
-                else:
-                    dur_ms = raw_dur_ms
-                from core.translator import normalize_dub_khmer_text
+                dur_ms = raw_dur_ms
+
                 raw_kh = (seg.get("kh_text") or "").strip()
-                kh_text = normalize_dub_khmer_text(raw_kh)
+                kh_text = KhmerTextPreparator.clean_unicode(raw_kh)
                 if kh_text != raw_kh:
                     self.db.update_segment(seg["id"], kh_text=kh_text)
 
                 if not kh_text:
                     if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
                         tts.generate_fallback_clip(dur_ms, clip_path)
-                    self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced")
+                    self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced", review_status="OK")
                     generated_count += 1
                     continue
 
@@ -3333,26 +3464,44 @@ class MainWindow(QMainWindow):
 
                 if needs_synth:
                     chosen_voice = seg.get("voice_override") or default_voice
-                    success = False
-                    for attempt in range(3):
-                        try:
-                            tts.generate_clip(kh_text, chosen_voice, dur_ms, clip_path, db=self.db, speed_mult=getattr(self, "tts_speed_mult", 1.0))
-                            if Path(clip_path).exists() and Path(clip_path).stat().st_size > 512:
-                                success = True
-                                break
-                        except Exception as tts_err:
-                            print(f"[TTS Retry {attempt+1}/3] Segment {seg['id']}: {tts_err}")
-                            time.sleep(0.3 * (attempt + 1))
-
-                    if not success or not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
-                        print(f"[TTS Fallback] Generating timed fallback clip for Segment {seg['id']}")
+                    fit_res = fitter.synthesize_and_fit_segment(
+                        seg=seg,
+                        voice_key=chosen_voice,
+                        raw_out_wav=clip_path,
+                        db=self.db,
+                        speed_mult=getattr(self, "tts_speed_mult", 1.0),
+                    )
+                    if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
                         tts.generate_fallback_clip(dur_ms, clip_path)
 
-                    self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced")
+                    rev_st = fit_res.get("status", "OK")
+                    row_status = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
+                    upd_fields = dict(
+                        tts_audio_path=clip_path,
+                        status=row_status,
+                        review_status=rev_st,
+                        stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
+                        fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
+                        stretch_ratio=float(fit_res.get("stretch_ratio", 1.0)),
+                        final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
+                        final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
+                    )
+                    if fit_res.get("rewritten_text"):
+                        upd_fields["kh_text"] = fit_res["rewritten_text"]
+                    self.db.update_segment(seg["id"], **upd_fields)
 
                 generated_count += 1
-                emit(int(((i + 1) / max(1, total)) * 90), f"បង្កើតសំឡេងខ្មែរបាន {i+1}/{total} ជួរ...")
-                time.sleep(0.04)
+                emit(int(((i + 1) / max(1, total)) * 90), f"បង្កើតសំឡេងខ្មែរពេញលេញ (Complete + Sync) {i+1}/{total}...")
+                time.sleep(0.02)
+
+            try:
+                DubbingReporter.write_reports(
+                    segments=self.db.get_segments(self.project_id),
+                    out_dir=f"data/workspace/proj_{self.project_id}/reports",
+                    original_video=self.video_path or "",
+                )
+            except Exception:
+                pass
 
             if self.video_path and Path(self.video_path).exists():
                 emit(94, "កំពុងអាប់ដេតសំឡេងខ្មែរក្នុង Video Preview (-c:v copy)...")
@@ -4180,12 +4329,13 @@ class MainWindow(QMainWindow):
             if self.project_id:
                 self._on_edits_changed(dict(self.video_editor.edits))
 
-        extract_mode = "voice" if self.extract_mode.currentIndex() == 0 else "ocr"
+        ext_idx = self.extract_mode.currentIndex()
+        extract_mode = "hybrid" if ext_idx == 2 else ("ocr" if ext_idx == 1 else "voice")
         asr_mode = int(self.db.get_setting("asr_mode", "0"))
         api_url = self.db.get_setting("api_url", "https://generativelanguage.googleapis.com/v1beta/openai/")
         api_key = self.db.get_setting("api_key", "")
         model = self.db.get_setting("model", "gemini-2.5-flash")
-        dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "literal"
+        dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "multi_pass"
         crop_y = int(self.db.get_setting("ocr_y_pct", "72")) / 100.0
         crop_h = int(self.db.get_setting("ocr_h_pct", "28")) / 100.0
         voice_label = self.db.get_setting("kh_voice_label", "Female (Sreymom)")
@@ -4232,8 +4382,23 @@ class MainWindow(QMainWindow):
                 raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 1/5។")
             existing = self.db.get_segments(proj_id)
             if not existing:
-                _sub_emit(5, "[Step 1/5] កំពុងស្រង់សំឡេង / អត្ថបទចិន (Scan ZH)...")
-                if extract_mode == "voice":
+                _sub_emit(5, "[Step 1/5] កំពុងស្រង់សំឡេង / អត្ថបទចិន + Actor VAD (Scan ZH)...")
+                if extract_mode == "hybrid":
+                    from core.ocr_scanner import SubtitleOCRScanner
+                    from core.transcriber import SpeechTranscriber
+                    items = LongVideoStreamEngine.stream_hybrid_long_video(
+                        video_path=vid_path,
+                        work_dir=str(work_dir),
+                        scanner=SubtitleOCRScanner(),
+                        transcriber=SpeechTranscriber(),
+                        mode="local" if asr_mode == 0 else "api",
+                        api_cfg={"api_key": api_key, "base_url": api_url, "whisper_model": "base"},
+                        fps=2,
+                        crop_ratio=crop_h,
+                        crop_y_offset=crop_y,
+                        progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.20), f"[Step 1/5] {m}"),
+                    )
+                elif extract_mode == "voice":
                     from core.transcriber import SpeechTranscriber
                     asr = SpeechTranscriber()
                     items = LongVideoStreamEngine.stream_voice_long_video(
@@ -4280,7 +4445,8 @@ class MainWindow(QMainWindow):
                 from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
                 translator = ZHtoKHTranslator(
                     api_key=api_key, base_url=api_url, model=model,
-                    glossary=self.db.get_glossary(), dub_style=dub_style
+                    glossary=self.db.get_glossary(),
+                    dub_style="literal" if dub_style == "multi_pass" else dub_style,
                 )
 
                 def _save_chunk(chunk_map: dict):
@@ -4289,22 +4455,58 @@ class MainWindow(QMainWindow):
                         if ck and re.search(r"[\u1780-\u17ff]", ck):
                             self.db.update_segment(sid, kh_text=ck, status="Ready", tts_audio_path="")
 
-                res_tr = translator.translate_segments(
-                    pending_tr,
-                    progress_cb=lambda p: _sub_emit(32 + int(p * 0.22), f"[Step 3/5] បកប្រែខ្មែរ... {p}%"),
-                    batch_done_cb=_save_chunk,
-                    stop_event=self._cancel_event,
-                )
-                _save_chunk(res_tr)
+                if dub_style == "multi_pass":
+                    enriched_tr = translator.translate_segments_multipass(
+                        pending_tr,
+                        progress_cb=lambda p, m="": _sub_emit(32 + int(p * 0.22), f"[Step 3/5] {m or f'Multi-Pass... {p}%'}"),
+                        batch_done_cb=_save_chunk,
+                        stop_event=self._cancel_event,
+                        checkpoint_dir=str(work_dir / "checkpoints"),
+                    )
+                    for row in enriched_tr:
+                        sid = int(row.get("id") or 0)
+                        ck = strip_chinese_from_khmer(row.get("kh_text") or "")
+                        if sid and ck and re.search(r"[\u1780-\u17ff]", ck):
+                            rev_st = str(row.get("review_status") or "OK")
+                            self.db.update_segment(
+                                sid,
+                                kh_text=ck,
+                                literal_kh_text=str(row.get("literal_kh_text") or ""),
+                                critic_score=float(row.get("critic_score") or 8.0),
+                                critic_notes=str(row.get("critic_notes") or ""),
+                                review_status=rev_st,
+                                status="Ready" if rev_st == "OK" else rev_st,
+                                tts_audio_path="",
+                            )
+                else:
+                    res_tr = translator.translate_segments(
+                        pending_tr,
+                        progress_cb=lambda p: _sub_emit(32 + int(p * 0.22), f"[Step 3/5] បកប្រែខ្មែរ... {p}%"),
+                        batch_done_cb=_save_chunk,
+                        stop_event=self._cancel_event,
+                    )
+                    _save_chunk(res_tr)
             else:
                 _sub_emit(54, "[Step 3/5] អត្ថបទខ្មែរត្រូវបានបកប្រែរួចរាល់!")
 
-            # --- [Step 4/5] Synthesize All Khmer Voices ---
+            # --- [Step 4/5] Synthesize Complete Uncut Khmer Voices & Fit Actor Timing ---
             if self._cancel_event.is_set():
                 raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 4/5។")
             from core.tts_engine import KhmerTTSEngine
-            from core.translator import normalize_dub_khmer_text
+            from core.khmer_text_prep import KhmerTextPreparator
+            from core.dubbing_fitter import DubbingFitter, STTVerifier
+            from core.translators.multi_pass_translator import MultiPassKhmerTranslator
+            from core.dubbing_reports import DubbingReporter
+            from core.translator import ZHtoKHTranslator
             tts = KhmerTTSEngine()
+            fitter = DubbingFitter(
+                tts_engine=tts,
+                verifier=STTVerifier(backend="auto", api_key=api_key),
+                translator_helper=MultiPassKhmerTranslator(
+                    legacy_translator=ZHtoKHTranslator(api_key=api_key, base_url=api_url, model=model, glossary=self.db.get_glossary()),
+                    glossary=self.db.get_glossary(),
+                ),
+            )
             clip_dir = work_dir / "tts"
             clip_dir.mkdir(parents=True, exist_ok=True)
             segs = self.db.get_segments(proj_id)
@@ -4313,13 +4515,8 @@ class MainWindow(QMainWindow):
                 if self._cancel_event.is_set():
                     raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 4/5 — ទិន្នន័យត្រូវបានរក្សាទុក។")
                 clip_path = str(clip_dir / f"seg_{seg['id']}.wav")
-                raw_dur = max(250, int(seg["end_ms"]) - int(seg["start_ms"]))
-                if idx_s + 1 < len(segs):
-                    max_slot = max(250, int(segs[idx_s + 1]["start_ms"]) - int(seg["start_ms"]) - 20)
-                    dur_ms = min(raw_dur, max_slot)
-                else:
-                    dur_ms = raw_dur
-                kh_text = normalize_dub_khmer_text(seg.get("kh_text") or "")
+                dur_ms = max(250, int(seg["end_ms"]) - int(seg["start_ms"]))
+                kh_text = KhmerTextPreparator.clean_unicode(seg.get("kh_text") or "")
                 existing_wav = seg.get("tts_audio_path") or ""
                 needs_tts = (
                     seg.get("status") != "Voiced"
@@ -4330,21 +4527,44 @@ class MainWindow(QMainWindow):
                 if needs_tts:
                     if not kh_text:
                         tts.generate_fallback_clip(dur_ms, clip_path)
+                        self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced")
                     else:
                         chosen_v = seg.get("voice_override") or default_voice
-                        ok_tts = False
-                        for att in range(3):
-                            try:
-                                tts.generate_clip(kh_text, chosen_v, dur_ms, clip_path, db=self.db, speed_mult=tts_speed_mult)
-                                if Path(clip_path).exists() and Path(clip_path).stat().st_size > 512:
-                                    ok_tts = True
-                                    break
-                            except Exception:
-                                time.sleep(0.25 * (att + 1))
-                        if not ok_tts:
+                        fit_res = fitter.synthesize_and_fit_segment(
+                            seg=seg,
+                            voice_key=chosen_v,
+                            raw_out_wav=clip_path,
+                            db=self.db,
+                            speed_mult=tts_speed_mult,
+                        )
+                        if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
                             tts.generate_fallback_clip(dur_ms, clip_path)
-                    self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced")
+                        rev_st = fit_res.get("status", "OK")
+                        row_st = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
+                        upd_kw = dict(
+                            tts_audio_path=clip_path,
+                            status=row_st,
+                            review_status=rev_st,
+                            stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
+                            fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
+                            stretch_ratio=float(fit_res.get("stretch_ratio", 1.0)),
+                            final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
+                            final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
+                        )
+                        if fit_res.get("rewritten_text"):
+                            upd_kw["kh_text"] = fit_res["rewritten_text"]
+                        self.db.update_segment(seg["id"], **upd_kw)
                 _sub_emit(55 + int(((idx_s + 1) / total_s) * 23), f"[Step 4/5] បង្កើតសំឡេងខ្មែរ {idx_s + 1}/{total_s}...")
+
+            try:
+                DubbingReporter.write_reports(
+                    segments=self.db.get_segments(proj_id),
+                    out_dir=str(work_dir / "reports"),
+                    original_video=vid_path,
+                    dubbed_video=dest_mp4,
+                )
+            except Exception:
+                pass
 
             # --- [Step 5/5] Render & Export Final .mp4 ---
             if self._cancel_event.is_set():
@@ -5130,6 +5350,15 @@ class MainWindow(QMainWindow):
         if st == "Voiced":
             item.setForeground(QBrush(QColor("#34D399")))
             item.setText("● Voiced")
+        elif st == "NEEDS REVIEW":
+            item.setForeground(QBrush(QColor("#F87171")))
+            item.setText("● NEEDS REVIEW")
+        elif st == "TIMING REVIEW":
+            item.setForeground(QBrush(QColor("#FBBF24")))
+            item.setText("● TIMING REVIEW")
+        elif st == "REWRITTEN":
+            item.setForeground(QBrush(QColor("#60A5FA")))
+            item.setText("● REWRITTEN")
         elif st == "Ready":
             item.setForeground(QBrush(QColor("#60A5FA")))
             item.setText("● Ready")
@@ -5429,18 +5658,39 @@ class MainWindow(QMainWindow):
             if clean_kh != raw_kh:
                 self.db.update_segment(seg_id, kh_text=clean_kh)
 
-            emit(30, f"កំពុងបង្កើតសំឡេងជួរ #{seg['seq_index']} ឡើងវិញ...")
+            emit(30, f"កំពុងបង្កើតសំឡេងជួរ #{seg['seq_index']} ឡើងវិញ (Complete Uncut + Sync)...")
             from core.tts_engine import KhmerTTSEngine
+            from core.dubbing_fitter import DubbingFitter, STTVerifier
             tts = KhmerTTSEngine()
+            fitter = DubbingFitter(tts_engine=tts, verifier=STTVerifier(backend="auto"))
             clip_dir = Path(f"data/workspace/proj_{self.project_id}/tts")
             clip_dir.mkdir(parents=True, exist_ok=True)
             clip_path = str(clip_dir / f"seg_{seg_id}.wav")
 
             chosen_voice = seg.get("voice_override") or default_voice
-            dur_ms = max(250, int(seg["end_ms"]) - int(seg["start_ms"]))
-            tts.generate_clip(clean_kh, chosen_voice, dur_ms, clip_path, db=self.db, speed_mult=getattr(self, "tts_speed_mult", 1.0))
-            self.db.update_segment(seg_id, tts_audio_path=clip_path, status="Voiced")
-            return f"បានបង្កើតសំឡេងជួរ #{seg['seq_index']} រួចរាល់!"
+            work_seg = dict(seg)
+            work_seg["kh_text"] = clean_kh
+            fit_res = fitter.synthesize_and_fit_segment(
+                seg=work_seg,
+                voice_key=chosen_voice,
+                raw_out_wav=clip_path,
+                db=self.db,
+                speed_mult=getattr(self, "tts_speed_mult", 1.0),
+            )
+            rev_st = fit_res.get("status", "OK")
+            row_st = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
+            self.db.update_segment(
+                seg_id,
+                tts_audio_path=clip_path,
+                status=row_st,
+                review_status=rev_st,
+                final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
+                final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
+                stretch_ratio=float(fit_res.get("stretch_ratio", 1.0)),
+                fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
+                stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
+            )
+            return f"បានបង្កើតសំឡេងជួរ #{seg['seq_index']} រួចរាល់ ({rev_st})!"
 
         def after_replace():
             self._update_button_states()
@@ -5664,7 +5914,16 @@ class MainWindow(QMainWindow):
                 self.table.blockSignals(True)
                 item.setText(new_kh)
                 self.table.blockSignals(False)
-            self.db.update_segment(seg_id, kh_text=new_kh, status="Edited", tts_audio_path="")
+            self.db.update_segment(seg_id, kh_text=new_kh, status="Edited", tts_audio_path="", review_status="OK")
+            # Save human-edited natural Khmer into Translation Memory so future runs improve!
+            try:
+                zh_it = self.table.item(row, 2)
+                zh_src = zh_it.text().strip() if zh_it else ""
+                if zh_src and new_kh:
+                    from core.translation_memory import TranslationMemory
+                    TranslationMemory().save_correction(src_text=zh_src, natural_kh=new_kh, source="human_edit")
+            except Exception:
+                pass
             state_item = self.table.item(row, 6)
             if state_item:
                 self.table.blockSignals(True)

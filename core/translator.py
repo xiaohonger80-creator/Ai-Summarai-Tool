@@ -1249,5 +1249,32 @@ class ZHtoKHTranslator:
                 time.sleep(0.25)
         return res
 
+    def translate_segments_multipass(
+        self,
+        segments: List[Dict],
+        target_lang: str = "Khmer (ភាសាខ្មែរ)",
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+        batch_done_cb: Optional[Callable[[Dict[int, str]], None]] = None,
+        stop_event=None,
+        checkpoint_dir: Optional[str] = None,
+    ) -> List[Dict]:
+        """
+        Runs the Multi-Pass Natural Spoken Khmer Pipeline (Story Bible -> Pass 1 Meaning ->
+        Pass 2 Localization -> Critic >= 8 Loop + Translation Memory) and returns enriched segment dicts.
+        """
+        from core.translators.multi_pass_translator import MultiPassKhmerTranslator
+        mp = MultiPassKhmerTranslator(
+            legacy_translator=self,
+            glossary=self.glossary,
+            checkpoint_dir=checkpoint_dir,
+        )
+        return mp.translate(
+            segments=segments,
+            target_lang=target_lang,
+            progress_cb=progress_cb,
+            cancel_event=stop_event,
+            batch_done_cb=batch_done_cb,
+        )
+
 
 SubtitleTranslator = ZHtoKHTranslator

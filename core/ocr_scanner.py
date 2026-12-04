@@ -317,5 +317,6 @@ class SubtitleOCRScanner:
             if (ev["end_ms"] - ev["start_ms"]) < 450:
                 ev["end_ms"] = ev["start_ms"] + 450
 
-        # កាត់ប្រយោគវែងៗឲ្យនៅខ្លីៗដោយស្វ័យប្រវត្តិ
-        return split_all_segments(raw_events, max_chars=12, max_duration_ms=3800)
+        # សម្អាត OCR និងផ្គុំប្រយោគខ្លីៗដែលដាច់គ្នាទៅជាប្រយោគពេញលេញ
+        from core.segment_cleaner import SegmentCleaner
+        return SegmentCleaner.clean_segments(raw_events, min_duration_ms=800, max_duration_ms=5200, max_chars=24)

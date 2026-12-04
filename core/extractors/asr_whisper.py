@@ -90,27 +90,45 @@ class WhisperExtractor(BaseExtractor):
                 vad_parameters=dict(
                     threshold=0.30,
                     min_speech_duration_ms=80,
-                    min_silence_duration_ms=200,
-                    speech_pad_ms=150,
+                    min_silence_duration_ms=300,
+                    speech_pad_ms=120,
                 ),
+                word_timestamps=True,
+                condition_on_previous_text=False,
+                no_speech_threshold=0.60,
+                temperature=0.0,
                 beam_size=1,
             )
 
-            results: List[Dict[str, Any]] = []
+            raw_results: List[Dict[str, Any]] = []
             seg_id = 1
             for s in segments:
                 if cancel_event and cancel_event.is_set():
                     break
                 txt = s.text.strip()
                 if txt:
-                    results.append(SubtitleSegment(
-                        id=seg_id,
-                        start=round(float(s.start), 2),
-                        end=round(float(s.end), 2),
-                        text=txt,
-                        translated="",
-                    ).to_dict())
+                    raw_results.append({
+                        "id": seg_id,
+                        "start_ms": int(round(float(s.start) * 1000)),
+                        "end_ms": max(int(round(float(s.start) * 1000)) + 300, int(round(float(s.end) * 1000))),
+                        "zh_text": txt,
+                        "words": getattr(s, "words", None),
+                        "avg_logprob": getattr(s, "avg_logprob", None),
+                        "no_speech_prob": getattr(s, "no_speech_prob", None),
+                    })
                     seg_id += 1
+
+            from core.segment_cleaner import SegmentCleaner
+            cleaned = SegmentCleaner.clean_segments(raw_results, min_duration_ms=800, max_duration_ms=7000, max_chars=36)
+            results: List[Dict[str, Any]] = []
+            for idx, item in enumerate(cleaned, start=1):
+                results.append(SubtitleSegment(
+                    id=idx,
+                    start=round(item["start_ms"] / 1000.0, 2),
+                    end=round(item["end_ms"] / 1000.0, 2),
+                    text=item["zh_text"],
+                    translated="",
+                ).to_dict())
 
             if progress_cb:
                 progress_cb(90, f"Extracted {len(results)} dialogue segments.")

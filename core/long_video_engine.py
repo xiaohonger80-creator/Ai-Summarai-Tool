@@ -3,7 +3,7 @@ import os
 import subprocess
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Callable, List, Dict
+from typing import Callable, List, Dict, Optional
 from core.sentence_splitter import split_all_segments, clean_chinese_text, is_junk_text
 from core.system_monitor import get_hardware_profile
 
@@ -227,8 +227,22 @@ class LongVideoStreamEngine:
         for f in tmp_frames.glob("*.jpg"):
             f.unlink(missing_ok=True)
 
-        split_items = split_all_segments(all_segments, max_chars=12, max_duration_ms=3800)
-        return cls.enforce_monotonic_slots(split_items, gap_ms=25)
+        from core.segment_cleaner import SegmentCleaner
+        from core.vad_timing import RealSpeechTimingAligner
+
+        cleaned = SegmentCleaner.clean_segments(
+            all_segments, min_duration_ms=800, max_duration_ms=5500, max_chars=28
+        )
+        # Align OCR subtitle timings onto real actor speech intervals if video has audio!
+        if cls.has_audio_stream(video_path):
+            try:
+                aligned = RealSpeechTimingAligner.align_segments_to_speech_timing(
+                    video_path, cleaned, work_dir=work_dir
+                )
+                return cls.enforce_monotonic_slots(aligned, gap_ms=25)
+            except Exception:
+                pass
+        return cls.enforce_monotonic_slots(cleaned, gap_ms=25)
 
     @classmethod
     def stream_voice_long_video(
@@ -314,8 +328,88 @@ class LongVideoStreamEngine:
             start_sec += step_sec
 
         Path(tmp_wav).unlink(missing_ok=True)
-        split_items = split_all_segments(all_segments, max_chars=12, max_duration_ms=3800)
-        return cls.enforce_monotonic_slots(split_items, gap_ms=25)
+        from core.segment_cleaner import SegmentCleaner
+        from core.vad_timing import RealSpeechTimingAligner
+
+        cleaned = SegmentCleaner.clean_segments(
+            all_segments, min_duration_ms=800, max_duration_ms=5500, max_chars=28
+        )
+        try:
+            aligned = RealSpeechTimingAligner.align_segments_to_speech_timing(
+                video_path, cleaned, work_dir=work_dir
+            )
+            return cls.enforce_monotonic_slots(aligned, gap_ms=25)
+        except Exception:
+            return cls.enforce_monotonic_slots(cleaned, gap_ms=25)
+
+    @classmethod
+    def stream_hybrid_long_video(
+        cls,
+        video_path: str,
+        work_dir: str,
+        scanner,
+        transcriber,
+        mode: str = "local",
+        api_cfg: Optional[dict] = None,
+        fps: int = 2,
+        crop_ratio: float = 0.28,
+        crop_y_offset: Optional[float] = None,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+        stop_event=None,
+    ) -> List[Dict]:
+        """
+        Flowchart 1 & 2 Hybrid Extractor:
+          1. Scans burned-in subtitles via OCR (primary accurate Chinese characters).
+          2. Runs Demucs/VAD-aware ASR on spoken dialogue to fill un-subtitled voice lines & infer speakers.
+          3. Cleans & aligns ALL lines to real speech timing (`target_start_ms`, `target_end_ms`, `gap_before_ms`, `gap_after_ms`).
+        """
+        ocr_items = cls.stream_ocr_long_video(
+            video_path=video_path,
+            work_dir=work_dir,
+            scanner=scanner,
+            fps=fps,
+            crop_ratio=crop_ratio,
+            crop_y_offset=crop_y_offset,
+            progress_cb=(lambda p, m: progress_cb(int(p * 0.48), f"[OCR] {m}")) if progress_cb else None,
+            stop_event=stop_event,
+        )
+        if stop_event and stop_event.is_set():
+            return ocr_items
+        if not cls.has_audio_stream(video_path):
+            return ocr_items
+
+        asr_items = cls.stream_voice_long_video(
+            video_path=video_path,
+            work_dir=work_dir,
+            transcriber=transcriber,
+            mode=mode,
+            api_cfg=api_cfg or {},
+            progress_cb=(lambda p, m: progress_cb(48 + int(p * 0.45), f"[Voice+VAD] {m}")) if progress_cb else None,
+            stop_event=stop_event,
+        )
+        merged = list(ocr_items)
+        # Inherit detected voice role & fill audio-only speech gaps not covered by OCR
+        for a in asr_items:
+            a_s, a_e = int(a["start_ms"]), int(a["end_ms"])
+            overlapping = [
+                o for o in merged
+                if min(a_e, int(o["end_ms"])) - max(a_s, int(o["start_ms"])) >= 250
+            ]
+            if overlapping:
+                for o in overlapping:
+                    if not o.get("voice_override") and a.get("voice_override"):
+                        o["voice_override"] = a["voice_override"]
+            elif (a_e - a_s) >= 600:
+                merged.append(a)
+
+        from core.segment_cleaner import SegmentCleaner
+        from core.vad_timing import RealSpeechTimingAligner
+
+        cleaned = SegmentCleaner.clean_segments(merged, min_duration_ms=800, max_duration_ms=6000, max_chars=32)
+        if progress_cb:
+            progress_cb(96, "[Hybrid] Synchronizing to real actor speech VAD bounds...")
+        aligned = RealSpeechTimingAligner.align_segments_to_speech_timing(video_path, cleaned, work_dir=work_dir)
+        return cls.enforce_monotonic_slots(aligned, gap_ms=25)
 
     # =========================================================================
     # FEATURE 1 (BATCH 2): AI VIRAL SHORTS CLIPPER (9:16 AUTO-CUT 10-20 CLIPS)

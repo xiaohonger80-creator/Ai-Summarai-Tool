@@ -137,6 +137,12 @@ class EngineRegistry:
         ],
         "translation": [
             EngineDescriptor(
+                key="Multi-Pass Spoken Khmer (Story Bible + Pass1 + Pass2 + Critic>=8)",
+                label="Multi-Pass Spoken Khmer (Story Bible + Pass1 + Pass2 + Critic>=8)",
+                category="translation",
+                hardware_tag="[3-Pass + Critic QA]",
+            ),
+            EngineDescriptor(
                 key="Story Context Mode (Plot + Character Glossary)",
                 label="Story Context Mode (Plot + Character Glossary)",
                 category="translation",

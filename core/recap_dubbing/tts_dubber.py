@@ -27,6 +27,8 @@ import requests
 
 from core.tts_engine import KhmerTTSEngine
 from core.somleng_engine import SomlengKhmerNormalizer
+from core.khmer_text_prep import KhmerTextPreparator
+from core.dubbing_fitter import DubbingFitter, STTVerifier
 from core.cache_manager import SmartTTSCache
 from core.recap_dubbing.voice_fx import VoiceFXProcessor
 from core.engine_registry import EngineRegistry
@@ -143,28 +145,40 @@ class TTSDubber:
         out_dir: str,
         progress_callback: Optional[Callable[[int, str], None]] = None,
         is_cancelled: Optional[Callable[[], bool]] = None,
+        stt_api_key: str = "",
+        translator_helper: Any = None,
     ) -> List[Dict[str, Any]]:
         """
-        Synthesizes voice audio for each segment using SmartTTSCache, Voice Cloning reference audio,
-        Emotion cues, and dramatic Voice FX.
+        Synthesizes complete uncut voice audio for every segment using KhmerTextPreparator,
+        Phase 2 STT verification loop, Phase 3 ordered timing fit (a->b->c->d->e),
+        SmartTTSCache, Voice Cloning reference audio, Emotion cues, and Voice FX.
         """
         out_path = Path(out_dir)
         out_path.mkdir(parents=True, exist_ok=True)
         total = max(1, len(segments))
+        fitter = DubbingFitter(
+            tts_engine=self.edge_engine,
+            verifier=STTVerifier(backend="auto", api_key=stt_api_key),
+            translator_helper=translator_helper,
+        )
+        en_low = (self.engine_name or "").lower()
+        is_edge = ("edge-tts" in en_low) or not any(
+            tok in en_low for tok in ("gpt-sovits", "fish-speech", "khmer-xtts", "f5-tts", "mms-tts")
+        )
 
         for idx, seg in enumerate(segments):
             if is_cancelled and is_cancelled():
                 break
 
-            sid = seg.get("id", idx + 1)
-            raw_text = (seg.get("translated") or seg.get("text") or "").strip()
+            sid = int(seg.get("id") or (idx + 1))
+            raw_text = (seg.get("translated") or seg.get("kh_text") or seg.get("text") or "").strip()
             if not raw_text:
                 continue
 
             seg_emotion, clean_raw = self._extract_inline_emotion(raw_text, seg.get("emotion", "normal"))
             seg["emotion"] = seg_emotion
-            norm_text = SomlengKhmerNormalizer.normalize_text(clean_raw)
-            speaker_id = seg.get("speaker", "SPEAKER_01")
+            norm_text = KhmerTextPreparator.prepare_for_tts(clean_raw)
+            speaker_id = seg.get("speaker") or seg.get("voice_override") or "SPEAKER_01"
             spk_cfg = VoiceFXProcessor.resolve_speaker_config(
                 speaker_id=speaker_id,
                 speaker_map=self.speaker_map,
@@ -187,13 +201,16 @@ class TTSDubber:
                 if Path(cached_wav).resolve() != Path(wav_file).resolve():
                     shutil.copy2(cached_wav, wav_file)
                 seg["dub_audio"] = wav_file
+                seg["tts_audio_path"] = wav_file
                 seg["audio_hash"] = self.cache.compute_hash(norm_text, assigned_voice, voice_fx, speech_rate)
+                seg.setdefault("fit_strategy", "cached_fit")
+                seg.setdefault("review_status", "OK")
                 if progress_callback:
                     pct = int(((idx + 1) / total) * 100)
                     progress_callback(pct, f"⚡ Smart Cache Hit [{idx + 1}/{total}]: {norm_text[:24]}...")
                 continue
 
-            # 2. Cache Miss -> Synthesize new audio
+            # 2. Cache Miss -> Phase 2 + Phase 3 Uncut Synthesis & Ordered Timing Fit
             start_s = float(seg.get("start", 0.0))
             end_s = float(seg.get("end", start_s + 2.0))
             target_ms = max(400, int(round((end_s - start_s) * 1000)))
@@ -202,14 +219,38 @@ class TTSDubber:
                 pct = int(((idx + 1) / total) * 100)
                 progress_callback(pct, f"🎙️ Synthesizing [{idx + 1}/{total}] ({assigned_voice}): {norm_text[:24]}...")
 
-            self.synthesize(
-                text=norm_text,
-                voice_cfg=spk_cfg,
-                out_wav_path=wav_file,
-                target_ms=target_ms,
-                ref_audio_path=self.ref_voice_wav,
-                emotion_tag=seg_emotion,
-            )
+            if is_edge:
+                work_seg = dict(seg)
+                work_seg["kh_text"] = clean_raw
+                fit_res = fitter.synthesize_and_fit_segment(
+                    seg=work_seg,
+                    voice_key=assigned_voice,
+                    raw_out_wav=wav_file,
+                )
+                if fit_res.get("rewritten_text"):
+                    seg["translated"] = fit_res["rewritten_text"]
+                    seg["kh_text"] = fit_res["rewritten_text"]
+                seg["final_start_ms"] = fit_res["final_start_ms"]
+                seg["final_end_ms"] = fit_res["final_end_ms"]
+                seg["stretch_ratio"] = fit_res["stretch_ratio"]
+                seg["fit_strategy"] = fit_res["strategy"]
+                seg["stt_similarity"] = fit_res["stt_similarity"]
+                seg["recognized_text"] = fit_res["recognized_text"]
+                seg["retries"] = fit_res["retries"]
+                seg["review_status"] = fit_res["status"]
+                if seg_emotion in self.EMOTION_AF_FILTERS and self.EMOTION_AF_FILTERS[seg_emotion]:
+                    self._apply_emotion_filter(wav_file, self.EMOTION_AF_FILTERS[seg_emotion])
+            else:
+                self.synthesize(
+                    text=norm_text,
+                    voice_cfg=spk_cfg,
+                    out_wav_path=wav_file,
+                    target_ms=target_ms,
+                    ref_audio_path=self.ref_voice_wav,
+                    emotion_tag=seg_emotion,
+                )
+                seg.setdefault("fit_strategy", "cloning_sync")
+                seg.setdefault("review_status", "OK")
 
             if os.path.exists(wav_file):
                 # 3. Apply dramatic Voice FX (inner_thought, phone_call, radio, normal)
@@ -225,6 +266,7 @@ class TTSDubber:
                     speech_rate=speech_rate,
                 )
                 seg["dub_audio"] = wav_file
+                seg["tts_audio_path"] = wav_file
                 seg["audio_hash"] = audio_hash
 
         return segments

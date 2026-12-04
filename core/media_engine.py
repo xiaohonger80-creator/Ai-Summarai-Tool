@@ -599,74 +599,36 @@ class MediaEngine:
     KHMER_SUB_STYLES = KHMER_SUB_STYLES
 
     @staticmethod
+    def check_libass_harfbuzz() -> tuple[bool, str]:
+        """Checks whether FFmpeg libass was compiled with HarfBuzz for proper Khmer script shaping."""
+        try:
+            out = subprocess.check_output(
+                ["ffmpeg", "-version"],
+                stderr=subprocess.STDOUT,
+                timeout=3.0,
+                creationflags=CREATE_NO_WINDOW,
+            ).decode("utf-8", errors="ignore")
+            has_ass = "--enable-libass" in out
+            has_hb = "--enable-libharfbuzz" in out
+            if has_ass and has_hb:
+                return True, "libass + libharfbuzz enabled (Khmer shaping OK)"
+            return False, "FFmpeg missing --enable-libass or --enable-libharfbuzz; burned Khmer glyphs may break!"
+        except Exception as exc:
+            return False, f"FFmpeg check failed: {exc}"
+
+    @staticmethod
     def _wrap_khmer_ass_lines(text: str, max_chars_per_line: int) -> List[str]:
         """
-        Wraps Khmer subtitle text cleanly without breaking Khmer consonant clusters
-        (subscripts \\u17D2 and dependent vowels \\u17B4-\\u17D3) so burned ASS lines
-        stay strictly inside the 8% left/right safe margin across 9:16, 16:9, and 1:1.
+        Wraps Khmer dialogue cleanly at word/cluster boundaries (`khmernltk` if installed, else
+        orthographic clusters) so burned ASS lines never split glyphs or leave safe margins.
         """
-        raw = (text or "").strip()
-        if not raw:
-            return []
-        max_c = max(10, int(max_chars_per_line))
-        dependents = set(chr(c) for c in range(0x17B4, 0x17D4)) | {"\u17D2"}
-
-        # Tokenize into indivisible Khmer grapheme clusters (or space-delimited chunks)
-        def _split_clusters(word: str) -> List[str]:
-            clusters = []
-            i = 0
-            n = len(word)
-            while i < n:
-                ch = word[i]
-                i += 1
-                while i < n:
-                    if word[i] in dependents:
-                        ch += word[i]
-                        i += 1
-                    elif i > 0 and word[i - 1] == "\u17D2":
-                        ch += word[i]
-                        i += 1
-                    elif i + 1 < n and word[i + 1] == "\u17D2":
-                        # Don't merge next base consonant into current cluster; stop before next base
-                        break
-                    else:
-                        break
-                clusters.append(ch)
-            return clusters
-
-        out_lines: List[str] = []
-        for para in raw.split("\n"):
-            para = para.strip()
-            if not para:
-                continue
-            words = para.split(" ")
-            cur = ""
-            for w in words:
-                if not w:
-                    continue
-                if len(w) <= max_c:
-                    if not cur:
-                        cur = w
-                    elif len(cur) + 1 + len(w) <= max_c:
-                        cur = cur + " " + w
-                    else:
-                        out_lines.append(cur)
-                        cur = w
-                else:
-                    # Break long unspaced Khmer phrase cleanly at cluster boundaries
-                    if cur:
-                        out_lines.append(cur)
-                        cur = ""
-                    for cl in _split_clusters(w):
-                        if len(cur) + len(cl) <= max_c:
-                            cur += cl
-                        else:
-                            if cur:
-                                out_lines.append(cur)
-                            cur = cl
-            if cur:
-                out_lines.append(cur)
-        return out_lines or [raw]
+        from core.khmer_text_prep import KhmerTextPreparator
+        return KhmerTextPreparator.wrap_khmer_subtitle_lines(
+            text=text,
+            max_chars_per_line=max(10, int(max_chars_per_line or 32)),
+            max_lines=0,
+            insert_zwsp=False,
+        )
 
     @classmethod
     def write_khmer_ass(cls, segments: List[Dict], out_ass_path: str, edits: Dict, vid_w: int = 1080, vid_h: int = 1920) -> str:
@@ -1379,20 +1341,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         for i, seg in enumerate(valid):
             inputs.extend(["-i", seg["tts_audio_path"]])
-            delay = max(0, int(seg["start_ms"]))
-            seg_end = max(delay + 200, int(seg.get("end_ms", delay + 1000)))
-
-            # Lock atrim strictly inside [start_ms, end_ms] AND never overlapping the next speaker (Zero-Drift Sync)
-            slot_end = seg_end
-            if i + 1 < len(valid):
-                next_start = max(delay + 150, int(valid[i + 1]["start_ms"]) - 15)
-                slot_end = min(slot_end, next_start)
-            max_dur_sec = max(0.15, (slot_end - delay) / 1000.0)
-            trim_slot = f"atrim=0:{max_dur_sec:.4f},"
-
+            delay = max(0, int(seg.get("final_start_ms") or seg.get("target_start_ms") or seg.get("start_ms") or 0))
             lbl = f"[d{i}]"
+            # Preserve 100% of verified spoken audio (NO atrim word truncation!); apply gentle 12ms fade-in
             filter_parts.append(
-                f"[{i}:a]aresample=44100:async=1,{trim_slot}volume={voice_gain:.2f},"
+                f"[{i}:a]aresample=44100:async=1,afade=t=in:d=0.012,volume={voice_gain:.2f},"
                 f"adelay={delay}|{delay}:all=1{lbl}"
             )
             mix_labels.append(lbl)
@@ -1481,21 +1434,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
             for i, seg in enumerate(batch):
                 inputs.extend(["-i", seg["tts_audio_path"]])
-                delay = max(0, int(seg["start_ms"]))
-                seg_end = max(delay + 200, int(seg.get("end_ms", delay + 1000)))
-
-                # Lock atrim strictly inside [start_ms, end_ms] AND before next_start (Zero-Drift Lip-Sync)
-                global_i = c_idx + i
-                slot_end = seg_end
-                if global_i + 1 < len(valid_segments):
-                    next_start = max(delay + 150, int(valid_segments[global_i + 1]["start_ms"]) - 15)
-                    slot_end = min(slot_end, next_start)
-                max_sec = max(0.15, (slot_end - delay) / 1000.0)
-                trim_f = f"atrim=0:{max_sec:.4f},"
-
+                delay = max(0, int(seg.get("final_start_ms") or seg.get("target_start_ms") or seg.get("start_ms") or 0))
                 lbl = f"[v{i}]"
+                # Keep full complete dubbed speech without slicing trailing syllables!
                 filters.append(
-                    f"[{i}:a]aresample=44100:async=1,{trim_f}volume={voice_gain:.2f},"
+                    f"[{i}:a]aresample=44100:async=1,afade=t=in:d=0.012,volume={voice_gain:.2f},"
                     f"adelay={delay}|{delay}:all=1{lbl}"
                 )
                 labels.append(lbl)
