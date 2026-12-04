@@ -360,7 +360,7 @@ class SubtitlePresetCard(QFrame):
     def enterEvent(self, event):
         if not self.is_selected:
             self.setStyleSheet(
-                "SubtitlePresetCard { background: #1B212D; border: 1.5px solid #00E5FF; border-radius: 6px; }"
+                "SubtitlePresetCard { background: #20242C; border: 1.5px solid #3B82F6; border-radius: 6px; }"
             )
             self.lbl_name.setStyleSheet("font-size: 9.5px; color: #FFFFFF; font-weight: 600; border: none; background: transparent;")
         super().enterEvent(event)
@@ -372,15 +372,15 @@ class SubtitlePresetCard(QFrame):
     def _update_style(self):
         if self.is_selected:
             self.setStyleSheet(
-                "SubtitlePresetCard { background: #1A2230; border: 2px solid #00E5FF; border-radius: 6px; }"
+                "SubtitlePresetCard { background: #1E2430; border: 2px solid #3B82F6; border-radius: 6px; }"
             )
-            self.lbl_name.setStyleSheet("font-size: 9.5px; color: #00E5FF; font-weight: bold; border: none; background: transparent;")
+            self.lbl_name.setStyleSheet("font-size: 9.5px; color: #3B82F6; font-weight: bold; border: none; background: transparent;")
         else:
             self.setStyleSheet(
-                "SubtitlePresetCard { background: #161920; border: 1px solid #252A36; border-radius: 6px; } "
-                "SubtitlePresetCard:hover { background: #1B212D; border: 1.5px solid #00E5FF; }"
+                "SubtitlePresetCard { background: #181B21; border: 1px solid #2C323C; border-radius: 6px; } "
+                "SubtitlePresetCard:hover { background: #20242C; border: 1.5px solid #3B82F6; }"
             )
-            self.lbl_name.setStyleSheet("font-size: 9.5px; color: #8E95A5; border: none; background: transparent;")
+            self.lbl_name.setStyleSheet("font-size: 9.5px; color: #94A3B8; border: none; background: transparent;")
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -437,7 +437,7 @@ class LutPresetCard(QFrame):
 
     def enterEvent(self, event):
         if not self.is_selected:
-            self.setStyleSheet("LutPresetCard { background: #1B212D; border: 1.5px solid #00E5FF; border-radius: 6px; }")
+            self.setStyleSheet("LutPresetCard { background: #20242C; border: 1.5px solid #3B82F6; border-radius: 6px; }")
             self.lbl_title.setStyleSheet("font-size: 9.8px; color: #FFFFFF; font-weight: 700; border: none; background: transparent;")
         super().enterEvent(event)
 
@@ -447,14 +447,14 @@ class LutPresetCard(QFrame):
 
     def _update_style(self):
         if self.is_selected:
-            self.setStyleSheet("LutPresetCard { background: #1A2230; border: 2px solid #00E5FF; border-radius: 6px; }")
-            self.lbl_title.setStyleSheet("font-size: 9.8px; color: #00E5FF; font-weight: 800; border: none; background: transparent;")
+            self.setStyleSheet("LutPresetCard { background: #1E2430; border: 2px solid #3B82F6; border-radius: 6px; }")
+            self.lbl_title.setStyleSheet("font-size: 9.8px; color: #3B82F6; font-weight: 800; border: none; background: transparent;")
         else:
             self.setStyleSheet(
-                "LutPresetCard { background: #161920; border: 1px solid #252A36; border-radius: 6px; } "
-                "LutPresetCard:hover { background: #1B212D; border: 1.5px solid #00E5FF; }"
+                "LutPresetCard { background: #181B21; border: 1px solid #2C323C; border-radius: 6px; } "
+                "LutPresetCard:hover { background: #20242C; border: 1.5px solid #3B82F6; }"
             )
-            self.lbl_title.setStyleSheet("font-size: 9.8px; color: #CBD5E1; font-weight: 600; border: none; background: transparent;")
+            self.lbl_title.setStyleSheet("font-size: 9.8px; color: #F1F5F9; font-weight: 600; border: none; background: transparent;")
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -831,7 +831,7 @@ class VideoPreviewEditor(QWidget):
         self.timeline.valueChanged.connect(self._on_timeline_moved)
 
         self.lbl_time = QLabel("00:00 / 00:00")
-        self.lbl_time.setStyleSheet("font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 11.5px; font-weight: 700; color: #00E5FF;")
+        self.lbl_time.setStyleSheet("font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 11.5px; font-weight: 700; color: #3B82F6;")
 
         timeline_row.addWidget(self.timeline, 1)
         timeline_row.addWidget(self.lbl_time)
@@ -1022,7 +1022,7 @@ class VideoPreviewEditor(QWidget):
         self.sl_logo_scale.setRange(5, 50)
         self.sl_logo_scale.setValue(15)
         self.lbl_logo_scale_val = QLabel("15%")
-        self.lbl_logo_scale_val.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #00E5FF; min-width: 35px;")
+        self.lbl_logo_scale_val.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #3B82F6; min-width: 35px;")
         self.sl_logo_scale.valueChanged.connect(lambda v: (self.lbl_logo_scale_val.setText(f"{v}%"), self._sync_ui_to_edits()))
         scale_box.addWidget(self.sl_logo_scale, 1)
         scale_box.addWidget(self.lbl_logo_scale_val)
@@ -1033,7 +1033,7 @@ class VideoPreviewEditor(QWidget):
         self.sl_logo_opacity.setRange(10, 100)
         self.sl_logo_opacity.setValue(90)
         self.lbl_logo_opacity_val = QLabel("90%")
-        self.lbl_logo_opacity_val.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #00E5FF; min-width: 35px;")
+        self.lbl_logo_opacity_val.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #3B82F6; min-width: 35px;")
         self.sl_logo_opacity.valueChanged.connect(lambda v: (self.lbl_logo_opacity_val.setText(f"{v}%"), self._sync_ui_to_edits()))
         opacity_box.addWidget(self.sl_logo_opacity, 1)
         opacity_box.addWidget(self.lbl_logo_opacity_val)
@@ -1051,7 +1051,7 @@ class VideoPreviewEditor(QWidget):
         logo_form.addRow(sep_tw)
 
         self.chk_text_wm_enabled = QCheckBox("🔁 បើក Text Loop Watermark (រត់ឆ្វេង-ស្តាំ / លើ-ក្រោម)")
-        self.chk_text_wm_enabled.setStyleSheet("font-weight: 700; color: #38BDF8; font-size: 11px;")
+        self.chk_text_wm_enabled.setStyleSheet("font-weight: 700; color: #3B82F6; font-size: 11px;")
         self.chk_text_wm_enabled.stateChanged.connect(self._sync_ui_to_edits)
         logo_form.addRow(self.chk_text_wm_enabled)
 
@@ -1097,7 +1097,7 @@ class VideoPreviewEditor(QWidget):
         self.sl_text_wm_opacity.setRange(5, 100)
         self.sl_text_wm_opacity.setValue(75)
         self.lbl_text_wm_opacity = QLabel("75%")
-        self.lbl_text_wm_opacity.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #00E5FF; min-width: 35px;")
+        self.lbl_text_wm_opacity.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #3B82F6; min-width: 35px;")
         self.sl_text_wm_opacity.valueChanged.connect(lambda v: (self.lbl_text_wm_opacity.setText(f"{v}%"), self._sync_ui_to_edits()))
         tw_opac_row.addWidget(self.sl_text_wm_opacity, 1)
         tw_opac_row.addWidget(self.lbl_text_wm_opacity)
@@ -1211,7 +1211,7 @@ class VideoPreviewEditor(QWidget):
         font_row = QHBoxLayout()
         font_row.setSpacing(6)
         lbl_font = QLabel("🔤 Font ខ្មែរ:")
-        lbl_font.setStyleSheet("font-size: 11px; color: #00E5FF; font-weight: 700;")
+        lbl_font.setStyleSheet("font-size: 11px; color: #3B82F6; font-weight: 700;")
         self.combo_sub_font = QComboBox()
         self.combo_sub_font.setStyleSheet(
             "background: #12151B; color: #F4F6FB; border: 1px solid #2D3548; border-radius: 4px; padding: 3px 6px; font-size: 11px;"
@@ -1305,7 +1305,7 @@ class VideoPreviewEditor(QWidget):
 
         d_head = QHBoxLayout()
         self.chk_ducking = QCheckBox("🎚 Smart Auto-Ducking")
-        self.chk_ducking.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #00E5FF;")
+        self.chk_ducking.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #3B82F6;")
         self.chk_ducking.setChecked(True)
         self.chk_ducking.toggled.connect(self._sync_ui_to_edits)
         d_head.addWidget(self.chk_ducking)
@@ -1328,7 +1328,7 @@ class VideoPreviewEditor(QWidget):
         self.sl_ducking_reduction.valueChanged.connect(self._on_ducking_reduction_changed)
         self.lbl_ducking_db = QLabel("-18 dB")
         self.lbl_ducking_db.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lbl_ducking_db.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #00E5FF; font-weight: bold; min-width: 44px;")
+        self.lbl_ducking_db.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #3B82F6; font-weight: bold; min-width: 44px;")
         reduc_row.addWidget(lbl_reduc)
         reduc_row.addWidget(self.sl_ducking_reduction, 1)
         reduc_row.addWidget(self.lbl_ducking_db)
@@ -1367,7 +1367,7 @@ class VideoPreviewEditor(QWidget):
 
         lbl_fx_title = QLabel("🎤 Voice Environment & FX:")
         lbl_fx_title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        lbl_fx_title.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #A78BFA;")
+        lbl_fx_title.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #F1F5F9;")
         fx_l.addWidget(lbl_fx_title)
 
         fx_grid = QGridLayout()
@@ -1411,7 +1411,7 @@ class VideoPreviewEditor(QWidget):
         self.sl_dub_vol.valueChanged.connect(self._on_dub_vol_changed)
         self.lbl_dub_vol = QLabel("115%")
         self.lbl_dub_vol.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lbl_dub_vol.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #00E5FF; font-weight: bold; min-width: 38px;")
+        self.lbl_dub_vol.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #3B82F6; font-weight: bold; min-width: 38px;")
         dub_row.addWidget(lbl_dub)
         dub_row.addWidget(self.sl_dub_vol, 1)
         dub_row.addWidget(self.lbl_dub_vol)
@@ -1427,7 +1427,7 @@ class VideoPreviewEditor(QWidget):
         self.sl_custom_bgm.valueChanged.connect(self._on_orig_vol_changed)
         self.lbl_orig_vol = QLabel("25%")
         self.lbl_orig_vol.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lbl_orig_vol.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #00E5FF; font-weight: bold; min-width: 38px;")
+        self.lbl_orig_vol.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #3B82F6; font-weight: bold; min-width: 38px;")
         orig_row.addWidget(lbl_orig)
         orig_row.addWidget(self.sl_custom_bgm, 1)
         orig_row.addWidget(self.lbl_orig_vol)
@@ -1436,7 +1436,7 @@ class VideoPreviewEditor(QWidget):
         self.chk_normalize = QCheckBox("✓ Auto-Normalize -14 LUFS (TikTok/YT)")
         self.chk_normalize.setChecked(True)
         self.chk_normalize.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.chk_normalize.setStyleSheet("font-size: 10.5px; color: #10B981; font-weight: 600;")
+        self.chk_normalize.setStyleSheet("font-size: 10.5px; color: #3B82F6; font-weight: 600;")
         self.chk_normalize.toggled.connect(self._sync_ui_to_edits)
         gain_l.addWidget(self.chk_normalize)
 
@@ -1510,7 +1510,7 @@ class VideoPreviewEditor(QWidget):
         # Smart HD Clarity Upscaler & Frame Enhancer (Batch 2 Feature 4)
         self.chk_hd_upscale = QCheckBox("✨ HD Clarity Upscale && Sharpen (បង្កើនគុណភាពរូបភាពច្បាស់)")
         self.chk_hd_upscale.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.chk_hd_upscale.setStyleSheet("font-size: 10.5px; font-weight: 800; color: #38BDF8; padding-top: 3px;")
+        self.chk_hd_upscale.setStyleSheet("font-size: 10.5px; font-weight: 700; color: #3B82F6; padding-top: 3px;")
         self.chk_hd_upscale.setToolTip(
             "អនុវត្ត FFmpeg Denoise + Sharpen (hqdn3d + unsharp) និង GPU acceleration ដើម្បីឲ្យវីដេអូព្រិលៗកាន់តែច្បាស់ស្អាត"
         )
@@ -1538,7 +1538,7 @@ class VideoPreviewEditor(QWidget):
 
         lut_header = QHBoxLayout()
         lbl_lut_hdr = QLabel("🎨 Adjustments & LUT Presets (ការកែសម្រួល ២០ ប្រភេទ)")
-        lbl_lut_hdr.setStyleSheet("font-size: 11.5px; font-weight: 800; color: #00E5FF;")
+        lbl_lut_hdr.setStyleSheet("font-size: 11.5px; font-weight: 800; color: #F1F5F9;")
         lut_header.addWidget(lbl_lut_hdr, 1)
 
         btn_reset_lut = QPushButton("↺ Reset")
@@ -1668,7 +1668,7 @@ class VideoPreviewEditor(QWidget):
 
         lbl_io_hdr = QLabel("🎬 Auto Intro & Outro Stitcher (ភ្ជាប់ Intro/Outro)")
         lbl_io_hdr.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        lbl_io_hdr.setStyleSheet("font-size: 11.5px; font-weight: 800; color: #00E5FF;")
+        lbl_io_hdr.setStyleSheet("font-size: 11.5px; font-weight: 800; color: #F1F5F9;")
         io_l.addWidget(lbl_io_hdr)
 
         lbl_io_hint = QLabel("ភ្ជាប់ [Intro] + [រឿងបញ្ចូលសំឡេង] + [Outro] ដោយស្វ័យប្រវត្តិពេល Export")
@@ -1680,7 +1680,7 @@ class VideoPreviewEditor(QWidget):
         # Intro Controls
         self.chk_intro_enabled = QCheckBox("▶ បើក Intro Video (.mp4)")
         self.chk_intro_enabled.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.chk_intro_enabled.setStyleSheet("font-size: 11px; font-weight: 700; color: #34D399;")
+        self.chk_intro_enabled.setStyleSheet("font-size: 11px; font-weight: 700; color: #3B82F6;")
         self.chk_intro_enabled.stateChanged.connect(self._sync_ui_to_edits)
         io_l.addWidget(self.chk_intro_enabled)
 
@@ -1709,7 +1709,7 @@ class VideoPreviewEditor(QWidget):
         # Outro Controls
         self.chk_outro_enabled = QCheckBox("⏹ បើក Outro Video (.mp4)")
         self.chk_outro_enabled.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.chk_outro_enabled.setStyleSheet("font-size: 11px; font-weight: 700; color: #F59E0B;")
+        self.chk_outro_enabled.setStyleSheet("font-size: 11px; font-weight: 700; color: #3B82F6;")
         self.chk_outro_enabled.stateChanged.connect(self._sync_ui_to_edits)
         io_l.addWidget(self.chk_outro_enabled)
 
@@ -1847,7 +1847,7 @@ class VideoPreviewEditor(QWidget):
         self.chk_auto_timed_blur = QCheckBox("⏱️ Blur តាមម៉ោង និងទីតាំង (Auto Timed Blur)")
         self.chk_auto_timed_blur.setChecked(True)
         self.chk_auto_timed_blur.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.chk_auto_timed_blur.setStyleSheet("font-size: 10.5px; font-weight: 800; color: #34D399;")
+        self.chk_auto_timed_blur.setStyleSheet("font-size: 10.5px; font-weight: 700; color: #3B82F6;")
         self.chk_auto_timed_blur.setToolTip(
             "បាំង Blur តែពេលមានអក្សរចិនលោតលើអេក្រង់ — ពេលអក្សរបាត់ វីដេអូដើរស្អាត ១០០% (Direct Pass-Through 0% Blur)"
         )
@@ -1890,7 +1890,7 @@ class VideoPreviewEditor(QWidget):
 
         self.chk_hook_enabled = QCheckBox("🖼️ បើក Hook Banner Overlay (លើវីដេអូ && Cover)")
         self.chk_hook_enabled.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.chk_hook_enabled.setStyleSheet("font-size: 10.5px; font-weight: 800; color: #F59E0B;")
+        self.chk_hook_enabled.setStyleSheet("font-size: 10.5px; font-weight: 700; color: #3B82F6;")
         self.chk_hook_enabled.stateChanged.connect(self._sync_ui_to_edits)
         hk_l.addWidget(self.chk_hook_enabled)
 
@@ -1900,9 +1900,9 @@ class VideoPreviewEditor(QWidget):
         self.btn_ai_hook.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.btn_ai_hook.setFixedHeight(32)
         self.btn_ai_hook.setStyleSheet(
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7C3AED, stop:1 #06B6D4); "
-            "color: #FFFFFF; font-weight: 800; font-size: 11px; border: none; border-radius: 6px; padding: 4px 10px; } "
-            "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #8B5CF6, stop:1 #22D3EE); } "
+            "QPushButton { background: #3B82F6; "
+            "color: #FFFFFF; font-weight: 700; font-size: 11px; border: none; border-radius: 6px; padding: 4px 10px; } "
+            "QPushButton:hover { background: #2563EB; } "
             "QPushButton:disabled { background: #252A36; color: #64748B; }"
         )
         self.btn_ai_hook.setToolTip("ឲ្យ AI សង្ខេបសាច់រឿងភាគនេះជាចំណងជើង Viral ១ ជួរទាក់ទាញភ្នែក")
@@ -1985,7 +1985,7 @@ class VideoPreviewEditor(QWidget):
         self.sl_hook_height.setValue(12)
         self.lbl_hook_height_val = QLabel("12%")
         self.lbl_hook_height_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lbl_hook_height_val.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: #00E5FF; min-width: 34px;")
+        self.lbl_hook_height_val.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: #3B82F6; min-width: 34px;")
         self.sl_hook_height.valueChanged.connect(lambda v: (self.lbl_hook_height_val.setText(f"{v}%"), self._sync_ui_to_edits()))
         hh_row.addWidget(lbl_hh)
         hh_row.addWidget(self.sl_hook_height, 1)
@@ -2002,7 +2002,7 @@ class VideoPreviewEditor(QWidget):
         self.sl_hook_font_size.setValue(28)
         self.lbl_hook_font_val = QLabel("28px")
         self.lbl_hook_font_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lbl_hook_font_val.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: #00E5FF; min-width: 34px;")
+        self.lbl_hook_font_val.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: #3B82F6; min-width: 34px;")
         self.sl_hook_font_size.valueChanged.connect(lambda v: (self.lbl_hook_font_val.setText(f"{v}px"), self._sync_ui_to_edits()))
         hf_row.addWidget(lbl_hf)
         hf_row.addWidget(self.sl_hook_font_size, 1)
@@ -2021,22 +2021,22 @@ class VideoPreviewEditor(QWidget):
 
         lbl_th_hdr = QLabel("📸 Thumbnail Cover Generator (គម្របវីដេអូ)")
         lbl_th_hdr.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        lbl_th_hdr.setStyleSheet("font-size: 11.5px; font-weight: 800; color: #34D399;")
+        lbl_th_hdr.setStyleSheet("font-size: 11.5px; font-weight: 800; color: #F1F5F9;")
         th_l.addWidget(lbl_th_hdr)
 
         lbl_th_desc = QLabel("ចាប់យករូបភាព Frame បច្ចុប្បន្ន + Hook Banner + Logo ក្នុងកម្រិតច្បាស់ដើម ១០០% សម្រាប់ YouTube / Facebook / TikTok")
         lbl_th_desc.setWordWrap(True)
         lbl_th_desc.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        lbl_th_desc.setStyleSheet("font-size: 10px; color: #8E95A5;")
+        lbl_th_desc.setStyleSheet("font-size: 10px; color: #94A3B8;")
         th_l.addWidget(lbl_th_desc)
 
         self.btn_save_thumbnail = QPushButton("📸 Save Thumbnail (.jpg)")
         self.btn_save_thumbnail.setCursor(Qt.PointingHandCursor)
         self.btn_save_thumbnail.setFixedHeight(34)
         self.btn_save_thumbnail.setStyleSheet(
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10B981); "
-            "color: #FFFFFF; font-weight: 800; font-size: 11.5px; border: none; border-radius: 6px; padding: 4px 10px; } "
-            "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #34D399); }"
+            "QPushButton { background: #3B82F6; "
+            "color: #FFFFFF; font-weight: 700; font-size: 11.5px; border: none; border-radius: 6px; padding: 4px 10px; } "
+            "QPushButton:hover { background: #2563EB; }"
         )
         self.btn_save_thumbnail.clicked.connect(self._save_thumbnail_jpg)
         th_l.addWidget(self.btn_save_thumbnail)
@@ -2054,11 +2054,11 @@ class VideoPreviewEditor(QWidget):
 
     def _update_nav_buttons(self, active_index: int):
         nav_act = (
-            "background: #1A2433; color: #00E5FF; border: 1.5px solid #00E5FF; "
+            "background: #1E2430; color: #3B82F6; border: 1.5px solid #3B82F6; "
             "border-radius: 6px; padding: 3px 4px; font-size: 10.5px; font-weight: 800;"
         )
         nav_inact = (
-            "background: #181C24; color: #94A3B8; border: 1px solid #252A36; "
+            "background: #20242C; color: #94A3B8; border: 1px solid #2C323C; "
             "border-radius: 6px; padding: 3px 4px; font-size: 10.5px; font-weight: 600;"
         )
         for i, btn in enumerate(getattr(self, "_nav_buttons", [])):
@@ -2469,12 +2469,12 @@ class VideoPreviewEditor(QWidget):
         if hasattr(self, "lbl_blur_live_state"):
             if not auto_timed:
                 self.lbl_blur_live_state.setText("🔒 STATIC MASK — Blur ជាប់គ្រប់ Frame")
-                self.lbl_blur_live_state.setStyleSheet("font-size: 10px; color: #F59E0B; font-weight: 700;")
+                self.lbl_blur_live_state.setStyleSheet("font-size: 10px; color: #94A3B8; font-weight: 700;")
             elif is_text_active:
                 has_box = bool(active_seg.get("bbox_json"))
                 tag = "Localized Box" if has_box else "Timed Zones"
                 self.lbl_blur_live_state.setText(f"🟢 TEXT POP-UP — Blur ON ({tag})")
-                self.lbl_blur_live_state.setStyleSheet("font-size: 10px; color: #34D399; font-weight: 700;")
+                self.lbl_blur_live_state.setStyleSheet("font-size: 10px; color: #3B82F6; font-weight: 700;")
             else:
                 self.lbl_blur_live_state.setText("⚪ NO TEXT — Direct Pass-Through (0% Blur)")
                 self.lbl_blur_live_state.setStyleSheet("font-size: 10px; color: #94A3B8; font-weight: 600;")
@@ -2725,8 +2725,8 @@ class VideoPreviewEditor(QWidget):
     # --- Audio FX & Smart Auto-Ducking Management ---
     def _set_duck_smoothness(self, mode: str):
         self.duck_smoothness = mode
-        p_act = "background: #00E5FF; color: #0B0D10; font-weight: 800; border: 1px solid #00E5FF; border-radius: 5px; padding: 4px 3px; font-size: 10px;"
-        p_inact = "background: #181C24; color: #CBD5E1; font-weight: 600; border: 1px solid #2D3548; border-radius: 5px; padding: 4px 3px; font-size: 10px;"
+        p_act = "background: #3B82F6; color: #FFFFFF; font-weight: 700; border: 1px solid #3B82F6; border-radius: 5px; padding: 4px 3px; font-size: 10px;"
+        p_inact = "background: #20242C; color: #94A3B8; font-weight: 600; border: 1px solid #2C323C; border-radius: 5px; padding: 4px 3px; font-size: 10px;"
         if hasattr(self, "btn_duck_fast"):
             self.btn_duck_fast.setStyleSheet(p_act if mode == "fast" else p_inact)
             self.btn_duck_smooth.setStyleSheet(p_act if mode == "smooth" else p_inact)
@@ -2736,8 +2736,8 @@ class VideoPreviewEditor(QWidget):
 
     def _set_voice_fx(self, mode: str):
         self.voice_fx = mode
-        p_act = "background: #7C3AED; color: #FFFFFF; font-weight: 800; border: 1px solid #A78BFA; border-radius: 5px; padding: 5px 6px; font-size: 10.5px;"
-        p_inact = "background: #181C24; color: #CBD5E1; font-weight: 600; border: 1px solid #2D3548; border-radius: 5px; padding: 5px 6px; font-size: 10.5px;"
+        p_act = "background: #3B82F6; color: #FFFFFF; font-weight: 700; border: 1px solid #3B82F6; border-radius: 5px; padding: 5px 6px; font-size: 10.5px;"
+        p_inact = "background: #20242C; color: #94A3B8; font-weight: 600; border: 1px solid #2C323C; border-radius: 5px; padding: 5px 6px; font-size: 10.5px;"
         if hasattr(self, "btn_fx_studio"):
             self.btn_fx_studio.setStyleSheet(p_act if mode == "clean" else p_inact)
             self.btn_fx_thought.setStyleSheet(p_act if mode == "inner_thought" else p_inact)
@@ -3752,17 +3752,17 @@ class VideoPreviewEditor(QWidget):
         if hasattr(self, "lbl_intro_info"):
             if ip and Path(ip).exists():
                 self.lbl_intro_info.setText(f"🎬 Intro: {Path(ip).name}")
-                self.lbl_intro_info.setStyleSheet("font-size: 10px; color: #34D399; font-weight: 600;")
+                self.lbl_intro_info.setStyleSheet("font-size: 10px; color: #3B82F6; font-weight: 600;")
             else:
                 self.lbl_intro_info.setText("មិនទាន់ជ្រើសរើស Intro Video ទេ")
-                self.lbl_intro_info.setStyleSheet("font-size: 10px; color: #8E95A5; font-style: italic;")
+                self.lbl_intro_info.setStyleSheet("font-size: 10px; color: #94A3B8; font-style: italic;")
         if hasattr(self, "lbl_outro_info"):
             if op and Path(op).exists():
                 self.lbl_outro_info.setText(f"🎬 Outro: {Path(op).name}")
-                self.lbl_outro_info.setStyleSheet("font-size: 10px; color: #F59E0B; font-weight: 600;")
+                self.lbl_outro_info.setStyleSheet("font-size: 10px; color: #3B82F6; font-weight: 600;")
             else:
                 self.lbl_outro_info.setText("មិនទាន់ជ្រើសរើស Outro Video ទេ")
-                self.lbl_outro_info.setStyleSheet("font-size: 10px; color: #8E95A5; font-style: italic;")
+                self.lbl_outro_info.setStyleSheet("font-size: 10px; color: #94A3B8; font-style: italic;")
 
     def _choose_intro_video(self):
         path, _ = QFileDialog.getOpenFileName(self, "Select Intro Video (.mp4)", "", "Videos (*.mp4 *.mkv *.mov *.avi)")

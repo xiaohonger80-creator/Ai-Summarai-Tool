@@ -306,6 +306,130 @@ class E2EFullScanToExportTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_05_single_and_anticopyright_export_and_three_color_ui(self):
+        """
+        Verifies:
+          1. Single Export + Anti-Copyright Export works cleanly on small clips (480x270),
+             non-ASCII/quote/bracket paths, 0-byte corrupted WAVs, None edits, and all-FX chains.
+          2. ExportVideoDialog preserves original audio when no dubbed clips exist and handles empty bgm_volume_pct.
+          3. Unified 3-Color Studio Palette (Dark Slate + Neutral Text/Border + Studio Blue Accent) with zero rainbow QSS.
+        """
+        import subprocess
+        from ui.export_dialog import ExportVideoDialog
+        from ui.theme import THEMES, build_stylesheet
+
+        cflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        src_mp4 = self.tmp_dir / "ep 1's [clip].mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=blue:s=480x270:d=2",
+                "-f", "lavfi", "-i", "sine=f=440:d=2",
+                "-c:v", "libx264", "-c:a", "aac", str(src_mp4),
+            ],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=cflags,
+        )
+
+        good_wav = self.tmp_dir / "good.wav"
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=f=520:d=0.9", str(good_wav)],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=cflags,
+        )
+        corrupt_wav = self.tmp_dir / "corrupt_empty.wav"
+        corrupt_wav.write_bytes(b"")
+
+        db = Database(self.tmp_dir / "export_fix.db")
+        try:
+            pid = db.create_project("ExportFix", str(src_mp4), "voice")
+            edits = db.get_project_edits(pid)
+            edits.update({
+                "anti_copyright_enabled": 1,
+                "anti_copyright_level": "strong",
+                "anti_copyright_flip": 1,
+                "anti_copyright_border": 1,
+                "auto_blur_chinese": 1,
+                "auto_timed_blur": 1,
+                "burn_subs": 1,
+                "lut_preset": "anti_copyright_lut",
+                "text_wm_enabled": 1,
+                "text_wm_text": "@Clean3Color",
+                "text_wm_direction": "left_right",
+                "hook_enabled": 1,
+                "hook_text": "Viral Episode 01",
+                "brightness": None,
+                "contrast": None,
+                "saturation": None,
+                "custom_bgm_vol": None,
+            })
+            segs = [
+                {"id": 1, "start_ms": 100, "end_ms": 1200, "zh_text": "你好", "kh_text": "សួស្តី", "tts_audio_path": str(good_wav)},
+                {"id": 2, "start_ms": 1300, "end_ms": 1800, "zh_text": "测试", "kh_text": "តេស្ត", "tts_audio_path": str(corrupt_wav)},
+            ]
+
+            out_single = str(self.tmp_dir / "out's [single_ac].mp4")
+            rendered = MediaEngine.render_final_video(
+                str(src_mp4), segs, out_single, bgm_volume=0.0, edits=edits,
+                resolution="1080p", quality_preset="ultrafast",
+            )
+            self.assertTrue(Path(rendered).exists() and Path(rendered).stat().st_size > 2048)
+
+            out_ac_preview = str(self.tmp_dir / "ac_4zone.mp4")
+            ac_res = MediaEngine.apply_anti_copyright(
+                str(src_mp4), out_ac_preview,
+                level="medium", mirror_flip=True, add_frame_border=True,
+                auto_blur_chinese=True, auto_timed_blur=False, segments=[],
+            )
+            self.assertTrue(Path(ac_res).exists() and Path(ac_res).stat().st_size > 2048)
+
+            # 2. ExportVideoDialog allows Single Export without dubbed voices & empty bgm setting
+            db.set_setting("bgm_volume_pct", "")
+            captured = {}
+
+            def _fake_render(**kwargs):
+                captured.update(kwargs)
+                Path(kwargs["output_mp4"]).write_bytes(b"MP4OK" * 600)
+                return kwargs["output_mp4"]
+
+            dlg = ExportVideoDialog(project_id=pid, video_path=str(src_mp4), preview_video_path="", db=db)
+            try:
+                fake_out = str(self.tmp_dir / "dlg_single.mp4")
+                dlg.edit_output_path.setText(fake_out)
+                with patch("core.media_engine.MediaEngine.render_final_video", side_effect=lambda *a, **kw: _fake_render(
+                    video_path=a[0] if len(a) > 0 else kw.get("video_path"),
+                    segments=a[1] if len(a) > 1 else kw.get("segments"),
+                    output_mp4=a[2] if len(a) > 2 else kw.get("output_mp4"),
+                    bgm_volume=a[3] if len(a) > 3 else kw.get("bgm_volume"),
+                    edits=a[4] if len(a) > 4 else kw.get("edits"),
+                )):
+                    dlg._start_export_process()
+                    self.assertIsNotNone(dlg._worker)
+                    dlg._worker.wait(5000)
+                self.assertEqual(captured.get("bgm_volume"), 1.0)
+                self.assertEqual(captured.get("edits", {}).get("mute_original_audio"), 0)
+            finally:
+                dlg.close()
+                dlg.deleteLater()
+                self.app.processEvents()
+        finally:
+            db.close()
+
+        # 3. Verify 3-Color Studio Palette Consistency (no rainbow accents)
+        t = THEMES["obsidian"]
+        self.assertEqual(t["accent_primary"], "#3B82F6")
+        self.assertEqual(t["accent_ai"], "#3B82F6")
+        self.assertEqual(t["accent_success"], "#3B82F6")
+        qss = build_stylesheet("obsidian")
+        for forbidden in ("#00E5FF", "#7C3AED", "#D97706", "#10B981", "#E11D48"):
+            self.assertNotIn(forbidden, qss)
+
+        tl = CapCutTimelineWidget()
+        try:
+            for btn in (tl.btn_fill_gaps, tl.btn_dub_missing, tl.btn_auto_sfx):
+                ss = btn.styleSheet()
+                for forbidden in ("#7C3AED", "#10B981", "#A78BFA", "#34D399"):
+                    self.assertNotIn(forbidden, ss)
+        finally:
+            tl.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

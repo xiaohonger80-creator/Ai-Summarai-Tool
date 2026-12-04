@@ -60,10 +60,10 @@ class IntegratedInspectorContainer(QWidget):
         mb_lay.setContentsMargins(3, 3, 3, 3)
         mb_lay.setSpacing(3)
 
-        self.btn_mode_dub = self._make_mode_btn("🎙️ Dub", "dub", "#00E5FF")
+        self.btn_mode_dub = self._make_mode_btn("🎙️ Dub", "dub", "#3B82F6")
         self.btn_mode_ai = self._make_mode_btn("🚀 AI Studio", "ai_studio", "#3B82F6")
-        self.btn_mode_fx = self._make_mode_btn("🎬 VideoFX", "videofx", "#A855F7")
-        self.btn_mode_all = self._make_mode_btn("⚡ រួមគ្នា (All)", "combined", "#10B981")
+        self.btn_mode_fx = self._make_mode_btn("🎬 VideoFX", "videofx", "#3B82F6")
+        self.btn_mode_all = self._make_mode_btn("⚡ រួមគ្នា (All)", "combined", "#3B82F6")
 
         for b in (self.btn_mode_dub, self.btn_mode_ai, self.btn_mode_fx, self.btn_mode_all):
             mb_lay.addWidget(b)
@@ -109,8 +109,8 @@ class IntegratedInspectorContainer(QWidget):
         self.btn_render_fx_preview = QPushButton("🖼️ Apply & Render Preview")
         self.btn_render_fx_preview.setFixedHeight(28)
         self.btn_render_fx_preview.setStyleSheet(
-            "QPushButton { background: #059669; color: #FFFFFF; border-radius: 5px; font-weight: 700; font-size: 11px; }"
-            "QPushButton:hover { background: #10B981; }"
+            "QPushButton { background: #20242C; color: #F1F5F9; border: 1px solid #3B82F6; border-radius: 5px; font-weight: 700; font-size: 11px; }"
+            "QPushButton:hover { background: #282D37; color: #FFFFFF; }"
         )
         self.btn_render_fx_preview.clicked.connect(self._on_render_preview_clicked)
         row2.addWidget(self.btn_render_fx_preview)
@@ -118,8 +118,8 @@ class IntegratedInspectorContainer(QWidget):
         self.btn_run_ai_pipeline = QPushButton("🚀 Run AI Pipeline")
         self.btn_run_ai_pipeline.setFixedHeight(28)
         self.btn_run_ai_pipeline.setStyleSheet(
-            "QPushButton { background: #2563EB; color: #FFFFFF; border-radius: 5px; font-weight: 700; font-size: 11px; }"
-            "QPushButton:hover { background: #3B82F6; }"
+            "QPushButton { background: #3B82F6; color: #FFFFFF; border-radius: 5px; font-weight: 700; font-size: 11px; }"
+            "QPushButton:hover { background: #2563EB; }"
         )
         self.btn_run_ai_pipeline.clicked.connect(self._on_run_pipeline_clicked)
         row2.addWidget(self.btn_run_ai_pipeline)
@@ -162,10 +162,10 @@ class IntegratedInspectorContainer(QWidget):
 
     def _refresh_mode_btn_styles(self) -> None:
         mapping = [
-            (self.btn_mode_dub, "dub", "#00E5FF"),
+            (self.btn_mode_dub, "dub", "#3B82F6"),
             (self.btn_mode_ai, "ai_studio", "#3B82F6"),
-            (self.btn_mode_fx, "videofx", "#A855F7"),
-            (self.btn_mode_all, "combined", "#10B981"),
+            (self.btn_mode_fx, "videofx", "#3B82F6"),
+            (self.btn_mode_all, "combined", "#3B82F6"),
         ]
         for btn, key, color in mapping:
             active = (self.current_mode == key)
@@ -174,14 +174,14 @@ class IntegratedInspectorContainer(QWidget):
             btn.blockSignals(False)
             if active:
                 btn.setStyleSheet(
-                    f"QPushButton {{ background: {color}; color: #0B0D12; border: 1px solid {color}; "
+                    f"QPushButton {{ background: {color}; color: #FFFFFF; border: 1px solid {color}; "
                     f"border-radius: 5px; padding: 2px 6px; font-size: 10.5px; font-weight: 800; }}"
                 )
             else:
                 btn.setStyleSheet(
                     "QPushButton { background: transparent; color: #94A3B8; border: 1px solid transparent; "
                     "border-radius: 5px; padding: 2px 6px; font-size: 10.5px; font-weight: 700; }"
-                    f"QPushButton:hover {{ color: {color}; background: #1A1F2B; }}"
+                    "QPushButton:hover { color: #F1F5F9; background: #20242C; }"
                 )
 
     def set_workspace_mode(self, mode: str, emit_signal: bool = True) -> None:

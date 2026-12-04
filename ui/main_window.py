@@ -128,7 +128,7 @@ class SettingsDialog(QDialog):
         pool_bar.setSpacing(8)
         self.lbl_pool_count = QLabel("")
         self.lbl_pool_count.setWordWrap(True)
-        self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #34D399; font-weight: 600;")
+        self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #3B82F6; font-weight: 600;")
 
         self.btn_pool = QPushButton("🔑 Test / Pool")
         self.btn_pool.setToolTip("សាកល្បង និងគ្រប់គ្រង Multi-API Key Pool (Round-Robin & 429 Auto-Failover)")
@@ -171,39 +171,39 @@ class SettingsDialog(QDialog):
         self.model_name.setFixedHeight(30)
         self.model_name.setStyleSheet("""
             QComboBox {
-                background: #161920;
-                border: 1.5px solid #343B4C;
+                background: #181B21;
+                border: 1px solid #2C323C;
                 border-radius: 6px;
                 padding: 3px 28px 3px 10px;
-                color: #F4F6FB;
+                color: #F1F5F9;
                 font-size: 11.5px;
                 font-weight: 600;
             }
             QComboBox:focus, QComboBox:hover {
-                border-color: #00E5FF;
+                border-color: #3B82F6;
             }
             QComboBox::drop-down {
                 subcontrol-origin: padding;
                 subcontrol-position: top right;
                 width: 24px;
-                border-left: 1px solid #252A36;
+                border-left: 1px solid #2C323C;
                 border-top-right-radius: 6px;
                 border-bottom-right-radius: 6px;
-                background: #1A1F2C;
+                background: #20242C;
             }
             QComboBox::down-arrow {
                 width: 0;
                 height: 0;
                 border-left: 4.5px solid transparent;
                 border-right: 4.5px solid transparent;
-                border-top: 5.5px solid #00E5FF;
+                border-top: 5.5px solid #3B82F6;
             }
             QComboBox QAbstractItemView {
-                background: #161920;
-                color: #F4F6FB;
-                selection-background-color: #00E5FF;
-                selection-color: #0B0D10;
-                border: 1px solid #343B4C;
+                background: #181B21;
+                color: #F1F5F9;
+                selection-background-color: #3B82F6;
+                selection-color: #FFFFFF;
+                border: 1px solid #2C323C;
                 outline: none;
                 padding: 4px;
             }
@@ -312,10 +312,10 @@ class SettingsDialog(QDialog):
             self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #94A3B8;")
         elif n == 1:
             self.lbl_pool_count.setText("🔑 1 Key Active (បន្ថែម ១ បន្ទាត់ទៀតដើម្បីបើក Round-Robin & 429 Failover)")
-            self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #38BDF8; font-weight: 600;")
+            self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #3B82F6; font-weight: 600;")
         else:
             self.lbl_pool_count.setText(f"🔄 {n} Keys Active — Auto Round-Robin & Instant 429 Failover Ready!")
-            self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #34D399; font-weight: 700;")
+            self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #3B82F6; font-weight: 700;")
 
     def _open_api_pool(self):
         from ui.api_pool_dialog import APIKeyPoolDialog
@@ -800,8 +800,8 @@ class MainWindow(QMainWindow):
 
         self.lbl_encoder = QLabel(tr(self.lang, "mode_fast_copy"))
         self.lbl_encoder.setStyleSheet(
-            "background-color: #181C24; color: #00E5FF; border: 1px solid #252A36; "
-            "border-radius: 6px; padding: 2px 6px; font-size: 10.5px; font-weight: 700;"
+            "background-color: #20242C; color: #F1F5F9; border: 1px solid #2C323C; "
+            "border-radius: 6px; padding: 2px 6px; font-size: 10.5px; font-weight: 600;"
         )
         top_layout.addWidget(self.lbl_encoder)
 
@@ -901,11 +901,11 @@ class MainWindow(QMainWindow):
         self.combo_series_profile.setMinimumWidth(115)
         self.combo_series_profile.setMaximumWidth(145)
         self.combo_series_profile.setStyleSheet(
-            "QComboBox { background: #181C24; border: 1px solid #3B4258; border-radius: 6px; "
-            "padding: 2px 8px; color: #E2E8F0; font-size: 11px; font-weight: 700; } "
-            "QComboBox:hover { border-color: #A78BFA; } "
+            "QComboBox { background: #20242C; border: 1px solid #2C323C; border-radius: 6px; "
+            "padding: 2px 8px; color: #F1F5F9; font-size: 11px; font-weight: 600; } "
+            "QComboBox:hover { border-color: #3B82F6; } "
             "QComboBox::drop-down { border: none; width: 18px; } "
-            "QComboBox QAbstractItemView { background: #12151B; color: #F4F6FB; selection-background-color: #6D28D9; }"
+            "QComboBox QAbstractItemView { background: #181B21; color: #F1F5F9; selection-background-color: #3B82F6; }"
         )
         self.combo_series_profile.setToolTip(
             "📚 Series Profile (សំណុំរឿងភាគ): ផ្ទុកសំឡេងតួអង្គ, Glossary, Subtitle/Mask Layout និង Intro/Outro ដោយស្វ័យប្រវត្តិគ្រប់ភាគ"
@@ -917,8 +917,8 @@ class MainWindow(QMainWindow):
         self.btn_save_series_profile.setObjectName("BtnGlass")
         self.btn_save_series_profile.setFixedSize(28, 28)
         self.btn_save_series_profile.setStyleSheet(
-            "QPushButton { background: #181C24; border: 1px solid #3B4258; border-radius: 6px; padding: 2px 4px; font-size: 12px; color: #A78BFA; } "
-            "QPushButton:hover { border-color: #A78BFA; background: #221B38; }"
+            "QPushButton { background: #20242C; border: 1px solid #2C323C; border-radius: 6px; padding: 2px 4px; font-size: 12px; color: #F1F5F9; } "
+            "QPushButton:hover { border-color: #3B82F6; background: #282D37; }"
         )
         self.btn_save_series_profile.setToolTip("រក្សាទុក / អាប់ដេតសំណុំរឿងភាគបច្ចុប្បន្ន (Save Series Profile)")
         self.btn_save_series_profile.clicked.connect(self._on_save_series_profile)
@@ -928,8 +928,8 @@ class MainWindow(QMainWindow):
         self.btn_del_series_profile.setObjectName("BtnGlass")
         self.btn_del_series_profile.setFixedSize(28, 28)
         self.btn_del_series_profile.setStyleSheet(
-            "QPushButton { background: #181C24; border: 1px solid #3B4258; border-radius: 6px; padding: 2px 4px; font-size: 12px; color: #F87171; } "
-            "QPushButton:hover { border-color: #F87171; background: #2D161A; }"
+            "QPushButton { background: #20242C; border: 1px solid #2C323C; border-radius: 6px; padding: 2px 4px; font-size: 12px; color: #94A3B8; } "
+            "QPushButton:hover { border-color: #3B82F6; color: #F1F5F9; background: #282D37; }"
         )
         self.btn_del_series_profile.setToolTip("លុបសំណុំរឿងភាគដែលកំពុងជ្រើសរើស (Delete Series Profile)")
         self.btn_del_series_profile.clicked.connect(self._on_delete_series_profile)
@@ -1059,10 +1059,10 @@ class MainWindow(QMainWindow):
         self.combo_trans_style = QComboBox()
         self.combo_trans_style.setFixedHeight(30)
         self.combo_trans_style.setStyleSheet(
-            "QComboBox { background: #181C24; border: 1px solid #343B4C; border-radius: 6px; "
-            "padding: 2px 8px; color: #F4F6FB; font-size: 11px; font-weight: 600; } "
+            "QComboBox { background: #20242C; border: 1px solid #2C323C; border-radius: 6px; "
+            "padding: 2px 8px; color: #F1F5F9; font-size: 11px; font-weight: 600; } "
             "QComboBox::drop-down { border: none; } "
-            "QComboBox QAbstractItemView { background: #12151B; color: #F4F6FB; selection-background-color: #7C3AED; }"
+            "QComboBox QAbstractItemView { background: #181B21; color: #F1F5F9; selection-background-color: #3B82F6; }"
         )
         self.combo_trans_style.addItem("✨ Multi-Pass Natural KH", "multi_pass")
         self.combo_trans_style.addItem("🎭 Literal Dub", "literal")
@@ -1095,17 +1095,17 @@ class MainWindow(QMainWindow):
         self.btn_anti_copyright.setObjectName("BtnGlass")
         self.btn_anti_copyright.setFixedHeight(30)
         self.btn_anti_copyright.setStyleSheet(
-            "QPushButton { background: #181C24; border: 1.5px solid #00E5FF; border-radius: 6px; "
-            "padding: 2px 10px; color: #00E5FF; font-size: 11px; font-weight: 700; } "
-            "QPushButton:hover { background: #003640; border-color: #67E8F9; color: #FFFFFF; } "
-            "QPushButton:disabled { color: #555E70; border-color: #252A36; background: #12151B; }"
+            "QPushButton { background: #20242C; border: 1px solid #2C323C; border-radius: 6px; "
+            "padding: 2px 10px; color: #F1F5F9; font-size: 11px; font-weight: 600; } "
+            "QPushButton:hover { background: #282D37; border-color: #3B82F6; color: #FFFFFF; } "
+            "QPushButton:disabled { color: #94A3B8; border-color: #2C323C; background: #181B21; }"
         )
         self.btn_anti_copyright.setEnabled(False)
         self.anti_copyright_menu = QMenu(self)
         self.anti_copyright_menu.setStyleSheet("""
-            QMenu { background: #161920; color: #F4F6FB; border: 1px solid #343B4C; border-radius: 6px; padding: 4px; }
+            QMenu { background: #181B21; color: #F1F5F9; border: 1px solid #2C323C; border-radius: 6px; padding: 4px; }
             QMenu::item { padding: 6px 14px; border-radius: 4px; font-size: 11px; }
-            QMenu::item:selected { background: #202530; color: #00E5FF; }
+            QMenu::item:selected { background: #20242C; color: #3B82F6; }
         """)
         self.act_ac_light = self.anti_copyright_menu.addAction("🟢 កម្រិតស្រាល (Natural Safe)", lambda: self._apply_anti_copyright_preset("light"))
         self.act_ac_medium = self.anti_copyright_menu.addAction("🟡 កម្រិតមធ្យម (Standard Bypass - Recom.)", lambda: self._apply_anti_copyright_preset("medium"))
@@ -1120,11 +1120,11 @@ class MainWindow(QMainWindow):
         self.btn_one_click_auto.setFixedHeight(30)
         self.btn_one_click_auto.setCursor(Qt.PointingHandCursor)
         self.btn_one_click_auto.setStyleSheet(
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #0891B2); "
-            "color: #FFFFFF; border: 1px solid #34D399; border-radius: 6px; padding: 2px 11px; "
-            "font-size: 11px; font-weight: 800; } "
-            "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #06B6D4); } "
-            "QPushButton:disabled { background: #181C24; color: #555E70; border-color: #252A36; }"
+            "QPushButton { background: #3B82F6; "
+            "color: #FFFFFF; border: 1px solid #3B82F6; border-radius: 6px; padding: 2px 11px; "
+            "font-size: 11px; font-weight: 700; } "
+            "QPushButton:hover { background: #2563EB; border-color: #2563EB; } "
+            "QPushButton:disabled { background: #20242C; color: #94A3B8; border-color: #2C323C; }"
         )
         self.btn_one_click_auto.setToolTip(
             "🚀 1-Click Auto Dub & Export (ដំណើរការស្វ័យប្រវត្តិទាំងអស់):\n"
@@ -1140,21 +1140,21 @@ class MainWindow(QMainWindow):
         self.btn_top_redo.setObjectName("BtnGlass")
         self.btn_top_redo.setFixedHeight(28)
         self.btn_top_redo.setStyleSheet(
-            "QPushButton { background: #1F1624; border: 1px solid #F59E0B; border-radius: 6px; "
-            "padding: 2px 8px; color: #FBBF24; font-size: 10.5px; font-weight: 700; } "
-            "QPushButton:hover { background: #3B2314; border-color: #FDE68A; color: #FFFFFF; }"
+            "QPushButton { background: #20242C; border: 1px solid #2C323C; border-radius: 6px; "
+            "padding: 2px 8px; color: #F1F5F9; font-size: 10.5px; font-weight: 600; } "
+            "QPushButton:hover { background: #282D37; border-color: #3B82F6; color: #FFFFFF; }"
         )
         self.btn_top_redo.setToolTip("🔄 កំណត់ឡើងវិញ / Re-do Workflow (Reset Steps)")
         self.btn_top_redo.clicked.connect(self._open_reset_project_dialog)
         step_layout.addWidget(self.btn_top_redo)
 
-        self.btn_top_setup = QPushButton("🟢 Setup && AI")
+        self.btn_top_setup = QPushButton("⚙️ Setup && AI")
         self.btn_top_setup.setObjectName("BtnGlass")
         self.btn_top_setup.setFixedHeight(28)
         self.btn_top_setup.setStyleSheet(
-            "QPushButton { background: #0F241D; border: 1px solid #10B981; border-radius: 6px; "
-            "padding: 2px 8px; color: #34D399; font-size: 10.5px; font-weight: 700; } "
-            "QPushButton:hover { background: #064E3B; border-color: #6EE7B7; color: #FFFFFF; }"
+            "QPushButton { background: #20242C; border: 1px solid #2C323C; border-radius: 6px; "
+            "padding: 2px 8px; color: #F1F5F9; font-size: 10.5px; font-weight: 600; } "
+            "QPushButton:hover { background: #282D37; border-color: #3B82F6; color: #FFFFFF; }"
         )
         self.btn_top_setup.setToolTip("🛠️ ពិនិត្យប្រព័ន្ធ & ម៉ូដែល AI (Setup & Models Manager)")
         self.btn_top_setup.clicked.connect(self._open_setup_manager_dialog)
@@ -1187,16 +1187,16 @@ class MainWindow(QMainWindow):
         self.btn_workflow_views.setObjectName("BtnGlass")
         self.btn_workflow_views.setFixedHeight(28)
         self.btn_workflow_views.setStyleSheet(
-            "QPushButton { background: #141B29; border: 1px solid #38BDF8; border-radius: 6px; "
-            "padding: 2px 8px; color: #38BDF8; font-size: 10.5px; font-weight: 700; } "
-            "QPushButton:hover { background: #102C42; border-color: #7DD3FC; color: #FFFFFF; }"
+            "QPushButton { background: #20242C; border: 1px solid #2C323C; border-radius: 6px; "
+            "padding: 2px 8px; color: #F1F5F9; font-size: 10.5px; font-weight: 600; } "
+            "QPushButton:hover { background: #282D37; border-color: #3B82F6; color: #FFFFFF; }"
         )
         self.btn_workflow_views.setToolTip("បើកផ្ទាំងមើលដំណើរការកម្មវិធីផ្ទាល់ Real-Time (Flowchart / Metrics / Console Log / Mini HUD)")
         self.workflow_views_menu = QMenu(self)
         self.workflow_views_menu.setStyleSheet("""
-            QMenu { background: #161920; color: #F4F6FB; border: 1px solid #343B4C; border-radius: 6px; padding: 4px; }
+            QMenu { background: #181B21; color: #F1F5F9; border: 1px solid #2C323C; border-radius: 6px; padding: 4px; }
             QMenu::item { padding: 6px 14px; border-radius: 4px; font-size: 11px; }
-            QMenu::item:selected { background: #202530; color: #00E5FF; }
+            QMenu::item:selected { background: #20242C; color: #3B82F6; }
         """)
         self.act_wf_flow = self.workflow_views_menu.addAction("🔀 Visual Pipeline Flow (Flowchart ផ្ទាល់)", lambda: self._open_workflow_view(0, False))
         self.act_wf_metrics = self.workflow_views_menu.addAction("📊 Live Stage Metrics (តារាងស្ថិតិផ្ទាល់)", lambda: self._open_workflow_view(1, False))
@@ -1349,10 +1349,10 @@ class MainWindow(QMainWindow):
         self.btn_bottom_blur.setObjectName("BtnGlass")
         self.btn_bottom_blur.setFixedHeight(27)
         self.btn_bottom_blur.setStyleSheet(
-            "QPushButton { background: #181C24; border: 1px solid #2A3142; border-radius: 5px; "
-            "padding: 2px 8px; color: #F4F6FB; font-size: 11px; font-weight: 600; } "
-            "QPushButton:hover { background: #202634; border-color: #00E5FF; color: #00E5FF; } "
-            "QPushButton:checked { background: #004D5A; border-color: #00E5FF; color: #00E5FF; }"
+            "QPushButton { background: #20242C; border: 1px solid #2C323C; border-radius: 5px; "
+            "padding: 2px 8px; color: #F1F5F9; font-size: 11px; font-weight: 600; } "
+            "QPushButton:hover { background: #282D37; border-color: #3B82F6; color: #FFFFFF; } "
+            "QPushButton:checked { background: #1E3A8A; border-color: #3B82F6; color: #FFFFFF; }"
         )
         self.btn_bottom_blur.setCheckable(True)
         self.btn_bottom_blur.setToolTip("បើក/បិទ Blur បាំងអក្សរចិនក្នុងវីដេអូដោយស្វ័យប្រវត្តិតែ 1 Click (Auto Blur Chinese Subtitles)")
@@ -1363,9 +1363,9 @@ class MainWindow(QMainWindow):
         self.btn_clean_chinese.setObjectName("BtnGlass")
         self.btn_clean_chinese.setFixedHeight(27)
         self.btn_clean_chinese.setStyleSheet(
-            "QPushButton { background: #181C24; border: 1px solid #2A3142; border-radius: 5px; "
-            "padding: 2px 8px; color: #F4F6FB; font-size: 11px; font-weight: 600; } "
-            "QPushButton:hover { background: #202634; border-color: #34D399; color: #34D399; }"
+            "QPushButton { background: #20242C; border: 1px solid #2C323C; border-radius: 5px; "
+            "padding: 2px 8px; color: #F1F5F9; font-size: 11px; font-weight: 600; } "
+            "QPushButton:hover { background: #282D37; border-color: #3B82F6; color: #FFFFFF; }"
         )
         self.btn_clean_chinese.setToolTip("លុបអក្សរចិនដែលជ្រុះក្នុងជួរខ្មែរទាំងអស់ដោយស្វ័យប្រវត្តិតែ 1 Click (Auto Clean Chinese in Script)")
         self.btn_clean_chinese.clicked.connect(self._clean_chinese_from_khmer_script)
@@ -1397,9 +1397,9 @@ class MainWindow(QMainWindow):
         self.btn_review_qa.setObjectName("BtnGlass")
         self.btn_review_qa.setFixedHeight(27)
         self.btn_review_qa.setStyleSheet(
-            "QPushButton { background: #181C24; border: 1px solid #2A3142; border-radius: 5px; "
-            "padding: 2px 8px; color: #F4F6FB; font-size: 11px; font-weight: 600; } "
-            "QPushButton:hover { background: #202634; border-color: #FBBF24; color: #FBBF24; }"
+            "QPushButton { background: #20242C; border: 1px solid #2C323C; border-radius: 5px; "
+            "padding: 2px 8px; color: #F1F5F9; font-size: 11px; font-weight: 600; } "
+            "QPushButton:hover { background: #282D37; border-color: #3B82F6; color: #FFFFFF; }"
         )
         self.btn_review_qa.setToolTip("បើកផ្ទាំង Human Review, Translation Memory, HTML Preview និង JSON/CSV Reports")
         self.btn_review_qa.clicked.connect(self._open_review_dialog)
@@ -1490,7 +1490,7 @@ class MainWindow(QMainWindow):
         self.btn_sfx = QPushButton("🔔 SFX ▾")
         self.btn_sfx.setToolTip("បន្ថែមសំឡេង Effect ត្រង់ម៉ោងវីដេអូបច្ចុប្បន្ន")
         self.btn_sfx.setStyleSheet(
-            "background-color: #6D28D9; color: #FFFFFF; border-radius: 5px; padding: 4px 10px; font-weight: 700;"
+            "background-color: #20242C; color: #F1F5F9; border: 1px solid #2C323C; border-radius: 5px; padding: 4px 10px; font-weight: 700;"
         )
         self.btn_sfx.clicked.connect(self._open_sfx_menu)
         self.video_editor.transport_layout.addWidget(self.btn_sfx)
@@ -1536,10 +1536,10 @@ class MainWindow(QMainWindow):
         self.btn_keep_bgm_only.setCursor(Qt.PointingHandCursor)
         self.btn_keep_bgm_only.setFixedHeight(28)
         self.btn_keep_bgm_only.setStyleSheet(
-            "QPushButton { background: #181C24; border: 1px solid #2D3548; border-radius: 6px; "
-            "padding: 3px 8px; color: #CBD5E1; font-size: 10.5px; font-weight: 700; } "
-            "QPushButton:hover { border-color: #10B981; color: #34D399; } "
-            "QPushButton:checked { background: #064E3B; border: 1.5px solid #10B981; color: #34D399; }"
+            "QPushButton { background: #20242C; border: 1px solid #2C323C; border-radius: 6px; "
+            "padding: 3px 8px; color: #F1F5F9; font-size: 10.5px; font-weight: 600; } "
+            "QPushButton:hover { border-color: #3B82F6; color: #FFFFFF; } "
+            "QPushButton:checked { background: #1E3A8A; border: 1.5px solid #3B82F6; color: #FFFFFF; }"
         )
         self.btn_keep_bgm_only.setToolTip(
             "បំបាត់សំឡេងនិយាយចិនដើម (AI Vocal Remover) ដោយរក្សាទុកតែភ្លេង BGM និងសំឡេង Effect ដើមនៅក្រោមសំឡេងខ្មែរ"
@@ -1677,13 +1677,13 @@ class MainWindow(QMainWindow):
                 self.lbl_encoder.setText(tr(self.lang, "mode_fast_copy"))
         if is_rendering:
             self.lbl_encoder.setStyleSheet(
-                "background-color: #1E293B; color: #34D399; border: 1.5px solid #10B981; "
+                "background-color: #20242C; color: #3B82F6; border: 1px solid #3B82F6; "
                 "border-radius: 6px; padding: 3px 9px; font-size: 11px; font-weight: 700;"
             )
         else:
             self.lbl_encoder.setStyleSheet(
-                "background-color: #181C24; color: #00E5FF; border: 1px solid #252A36; "
-                "border-radius: 6px; padding: 3px 9px; font-size: 11px; font-weight: 700;"
+                "background-color: #20242C; color: #94A3B8; border: 1px solid #2C323C; "
+                "border-radius: 6px; padding: 3px 9px; font-size: 11px; font-weight: 600;"
             )
 
     def _set_theme(self, theme_key: str):
@@ -1879,7 +1879,7 @@ class MainWindow(QMainWindow):
             self.btn_extract.setEnabled(True)
             self.btn_translate.setEnabled(False)
             self.btn_dub.setEnabled(False)
-            self.btn_export.setEnabled(False)
+            self.btn_export.setEnabled(True)
             self.status_lbl.setText(tr(self.lang, "status_loaded", name=Path(path).name))
         finally:
             QApplication.restoreOverrideCursor()
@@ -1925,7 +1925,7 @@ class MainWindow(QMainWindow):
             self.btn_extract.setEnabled(True)
             self.btn_translate.setEnabled(False)
             self.btn_dub.setEnabled(False)
-            self.btn_export.setEnabled(False)
+            self.btn_export.setEnabled(True)
 
         self._run_worker(task, on_merged)
 
@@ -2328,44 +2328,30 @@ class MainWindow(QMainWindow):
         self.btn_translate.setEnabled(has_lines)
         self.btn_dub.setEnabled(has_kh)
         self.btn_anti_copyright.setEnabled(has_video)
-        self.btn_export.setEnabled(has_video and has_voiced)
+        self.btn_export.setEnabled(has_video)
 
-        # Style Stepper Pills: Completed (#10B981 green), Active/Next (#00E5FF / #7C3AED), Pending (#8E95A5)
-        # Includes attractive tactile lift on hover and pointer cursor
+        # Style Stepper Pills strictly in 3-Color Studio Palette (Completed check, Active Blue, Pending Slate)
         style_completed = (
-            "QPushButton { background: #181C24; color: #34D399; border: 1.5px solid #10B981; "
+            "QPushButton { background: #181B21; color: #3B82F6; border: 1px solid #3B82F6; "
             "border-radius: 6px; padding: 4px 12px; font-weight: 700; font-size: 11.5px; } "
-            "QPushButton:hover { background: #202632; border: 1.5px solid #34D399; color: #6EE7B7; padding: 3px 13px 5px 11px; } "
+            "QPushButton:hover { background: #20242C; border: 1.5px solid #3B82F6; color: #FFFFFF; padding: 3px 13px 5px 11px; } "
             "QPushButton:pressed { padding: 5px 11px 3px 13px; }"
         )
-        style_active_cyan = (
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0891B2, stop:1 #06B6D4); "
-            "color: #FFFFFF; border: 1.5px solid #00E5FF; border-radius: 6px; padding: 4px 12px; "
-            "font-weight: 800; font-size: 11.5px; } "
-            "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #06B6D4, stop:1 #22D3EE); "
-            "border: 1.5px solid #67E8F9; padding: 3px 13px 5px 11px; } "
+        style_active_blue = (
+            "QPushButton { background: #3B82F6; "
+            "color: #FFFFFF; border: 1px solid #3B82F6; border-radius: 6px; padding: 4px 12px; "
+            "font-weight: 700; font-size: 11.5px; } "
+            "QPushButton:hover { background: #2563EB; "
+            "border: 1px solid #2563EB; padding: 3px 13px 5px 11px; } "
             "QPushButton:pressed { padding: 5px 11px 3px 13px; }"
         )
-        style_active_violet = (
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7C3AED, stop:1 #6D28D9); "
-            "color: #FFFFFF; border: 1.5px solid #A78BFA; border-radius: 6px; padding: 4px 12px; "
-            "font-weight: 800; font-size: 11.5px; } "
-            "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #8B5CF6, stop:1 #7C3AED); "
-            "border: 1.5px solid #C4B5FD; padding: 3px 13px 5px 11px; } "
-            "QPushButton:pressed { padding: 5px 11px 3px 13px; }"
-        )
-        style_active_amber = (
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #D97706, stop:1 #B45309); "
-            "color: #FFFFFF; border: 1.5px solid #FBBF24; border-radius: 6px; padding: 4px 12px; "
-            "font-weight: 800; font-size: 11.5px; } "
-            "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #F59E0B, stop:1 #D97706); "
-            "border: 1.5px solid #FDE68A; padding: 3px 13px 5px 11px; } "
-            "QPushButton:pressed { padding: 5px 11px 3px 13px; }"
-        )
+        style_active_cyan = style_active_blue
+        style_active_violet = style_active_blue
+        style_active_amber = style_active_blue
         style_pending = (
-            "QPushButton { background: #12151B; color: #8E95A5; border: 1px solid #252A36; "
+            "QPushButton { background: #20242C; color: #94A3B8; border: 1px solid #2C323C; "
             "border-radius: 6px; padding: 4px 10px; font-weight: 600; font-size: 11.5px; } "
-            "QPushButton:hover { background: #181C24; border: 1px solid #3E4656; color: #BAC2D1; padding: 3px 11px 5px 9px; } "
+            "QPushButton:hover { background: #282D37; border: 1px solid #3B82F6; color: #F1F5F9; padding: 3px 11px 5px 9px; } "
             "QPushButton:pressed { padding: 5px 9px 3px 11px; }"
         )
 
@@ -2725,14 +2711,14 @@ class MainWindow(QMainWindow):
         if ok:
             if days >= 30000:
                 self.btn_license.setText("🛡️ Lifetime VIP")
-                self.btn_license.setStyleSheet("border: 1px solid #10B981; color: #10B981; font-weight: 700; border-radius: 6px; padding: 4px 10px;")
+                self.btn_license.setStyleSheet("border: 1px solid #2C323C; color: #F1F5F9; font-weight: 600; border-radius: 6px; padding: 4px 10px;")
             else:
                 self.btn_license.setText(f"🛡️ {days} ថ្ងៃ" if self.lang == "kh" else f"🛡️ {days} Days")
-                color = "#10B981" if days > 7 else ("#F59E0B" if days > 2 else "#EF4444")
-                self.btn_license.setStyleSheet(f"border: 1px solid {color}; color: {color}; font-weight: 700; border-radius: 6px; padding: 4px 10px;")
+                color = "#F1F5F9" if days > 7 else "#94A3B8"
+                self.btn_license.setStyleSheet(f"border: 1px solid #2C323C; color: {color}; font-weight: 600; border-radius: 6px; padding: 4px 10px;")
         else:
             self.btn_license.setText("🛡️ ផុតកំណត់" if self.lang == "kh" else "🛡️ Expired")
-            self.btn_license.setStyleSheet("border: 1px solid #EF4444; color: #EF4444; font-weight: 700; border-radius: 6px; padding: 4px 10px;")
+            self.btn_license.setStyleSheet("border: 1px solid #3B82F6; color: #3B82F6; font-weight: 700; border-radius: 6px; padding: 4px 10px;")
 
     def _open_license_dialog(self):
         dlg = LicenseActivationDialog(parent=self, is_forced=False)
@@ -2764,7 +2750,7 @@ class MainWindow(QMainWindow):
     def _apply_update_badge(self, rem_v: str, kh: bool):
         try:
             self.btn_update_pkg.setText(f"🔔 កំណែថ្មី v{rem_v}" if kh else f"🔔 Update v{rem_v}")
-            self.btn_update_pkg.setStyleSheet("background-color: #059669; color: #FFFFFF; font-weight: bold; border-radius: 6px; padding: 4px 10px;")
+            self.btn_update_pkg.setStyleSheet("background-color: #3B82F6; color: #FFFFFF; font-weight: bold; border-radius: 6px; padding: 4px 10px;")
             self.btn_update_pkg.setToolTip(
                 f"មានកំណែអាប់ដេតថ្មី v{rem_v} នៅលើ GitHub!\nចុចទីនេះដើម្បីទាញយកកូដថ្មីភ្លាមៗ" if kh
                 else f"New version v{rem_v} available on GitHub!\nClick here to update code."
@@ -2824,10 +2810,10 @@ class MainWindow(QMainWindow):
 
     def _refresh_top_workspace_buttons(self, active_mode: str):
         mapping = [
-            (getattr(self, "btn_top_dub", None), "dub", "#00E5FF"),
+            (getattr(self, "btn_top_dub", None), "dub", "#3B82F6"),
             (getattr(self, "btn_top_aio", None), "ai_studio", "#3B82F6"),
-            (getattr(self, "btn_top_videofx", None), "videofx", "#A855F7"),
-            (getattr(self, "btn_top_combined", None), "combined", "#10B981"),
+            (getattr(self, "btn_top_videofx", None), "videofx", "#3B82F6"),
+            (getattr(self, "btn_top_combined", None), "combined", "#3B82F6"),
         ]
         for btn, key, color in mapping:
             if btn is None:
@@ -2838,14 +2824,14 @@ class MainWindow(QMainWindow):
             btn.blockSignals(False)
             if is_act:
                 btn.setStyleSheet(
-                    f"QPushButton {{ background: {color}; color: #0B0D12; border: 1px solid {color}; "
-                    f"border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 800; }}"
+                    f"QPushButton {{ background: {color}; color: #FFFFFF; border: 1px solid {color}; "
+                    f"border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 700; }}"
                 )
             else:
                 btn.setStyleSheet(
-                    "QPushButton { background: transparent; color: #CBD5E1; border: 1px solid transparent; "
-                    "border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 700; } "
-                    f"QPushButton:hover {{ color: {color}; background: #1A202C; }}"
+                    "QPushButton { background: transparent; color: #94A3B8; border: 1px solid transparent; "
+                    "border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 600; } "
+                    "QPushButton:hover { color: #F1F5F9; background: #20242C; }"
                 )
 
     def _switch_workspace_mode(self, mode: str):
@@ -3673,9 +3659,9 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self)
         menu.setStyleSheet("""
-            QMenu { background: #161920; color: #F4F6FB; border: 1px solid #343B4C; border-radius: 6px; padding: 4px; }
+            QMenu { background: #181B21; color: #F1F5F9; border: 1px solid #2C323C; border-radius: 6px; padding: 4px; }
             QMenu::item { padding: 6px 14px; border-radius: 4px; font-size: 11px; }
-            QMenu::item:selected { background: #202530; color: #00E5FF; }
+            QMenu::item:selected { background: #20242C; color: #3B82F6; }
         """)
         kh = self.lang == "kh"
         act_missing = menu.addAction("🌐 បកប្រែតែជួរដែលខ្វះ (Translate Missing)" if kh else "🌐 Translate Missing Lines")
@@ -3695,9 +3681,9 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self)
         menu.setStyleSheet("""
-            QMenu { background: #161920; color: #F4F6FB; border: 1px solid #343B4C; border-radius: 6px; padding: 4px; }
+            QMenu { background: #181B21; color: #F1F5F9; border: 1px solid #2C323C; border-radius: 6px; padding: 4px; }
             QMenu::item { padding: 6px 14px; border-radius: 4px; font-size: 11px; }
-            QMenu::item:selected { background: #202530; color: #00E5FF; }
+            QMenu::item:selected { background: #20242C; color: #3B82F6; }
         """)
         kh = self.lang == "kh"
         act_missing = menu.addAction("🎙️ បង្កើតតែសំឡេងដែលខ្វះ (Dub Missing Audio)" if kh else "🎙️ Dub Missing Audio")
@@ -3714,9 +3700,9 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self)
         menu.setStyleSheet("""
-            QMenu { background: #161920; color: #F4F6FB; border: 1px solid #343B4C; border-radius: 6px; padding: 4px; }
+            QMenu { background: #181B21; color: #F1F5F9; border: 1px solid #2C323C; border-radius: 6px; padding: 4px; }
             QMenu::item { padding: 6px 14px; border-radius: 4px; font-size: 11px; }
-            QMenu::item:selected { background: #202530; color: #00E5FF; }
+            QMenu::item:selected { background: #20242C; color: #3B82F6; }
         """)
         kh = self.lang == "kh"
         act_missing = menu.addAction("🎙️ បង្កើតតែសំឡេងដែលខ្វះ (Dub Missing)" if kh else "🎙️ Dub Missing Audio")
@@ -5111,18 +5097,20 @@ class MainWindow(QMainWindow):
 
     def _open_export_with_anti_copyright(self):
         """Enable Anti-Copyright and open Export Video Dialog."""
-        if not self.project_id:
+        if not self.project_id or not self.video_path or not Path(self.video_path).exists():
             QMessageBox.warning(self, "Ai Summarai", "សូមបើកវីដេអូជាមុនសិន!")
             return
         if hasattr(self, "video_editor") and hasattr(self.video_editor, "edits"):
             self.video_editor.edits["anti_copyright_enabled"] = 1
             self.video_editor.edits["auto_blur_chinese"] = 1
+            if "auto_timed_blur" not in self.video_editor.edits or self.video_editor.edits.get("auto_timed_blur") is None:
+                self.video_editor.edits["auto_timed_blur"] = 1
             if not self.video_editor.edits.get("mask_enabled", 0):
                 self.video_editor.toggle_bottom_blur_mask()
             if hasattr(self, "btn_bottom_blur"):
                 self.btn_bottom_blur.setChecked(True)
         if self.db and self.project_id:
-            self.db.update_project_edits(self.project_id, anti_copyright_enabled=1, auto_blur_chinese=1)
+            self.db.update_project_edits(self.project_id, anti_copyright_enabled=1, auto_blur_chinese=1, auto_timed_blur=1)
         self._run_export_video()
 
     def _apply_anti_copyright_preset(self, level: str):
@@ -5235,7 +5223,7 @@ class MainWindow(QMainWindow):
         lay.setSpacing(12)
 
         lbl_title = QLabel("🛡️ កំណត់កម្រិត AI Anti-Copyright (Content ID Bypass)")
-        lbl_title.setStyleSheet("font-size: 13.5px; font-weight: 800; color: #00E5FF;")
+        lbl_title.setStyleSheet("font-size: 13.5px; font-weight: 800; color: #3B82F6;")
         lay.addWidget(lbl_title)
 
         lbl_desc = QLabel(
@@ -5280,7 +5268,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(chk_auto_blur)
 
         chk_preview_now = QCheckBox("🎬 អនុវត្តលើ Live Preview Player ឥឡូវនេះ (ដើម្បីចាក់មើលភ្លាមៗ)")
-        chk_preview_now.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #34D399;")
+        chk_preview_now.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #3B82F6;")
         chk_preview_now.setChecked(True)
         lay.addWidget(chk_preview_now)
 
@@ -5499,22 +5487,22 @@ class MainWindow(QMainWindow):
         item.setFlags(item.flags() & ~Qt.ItemIsEditable)
         item.setTextAlignment(Qt.AlignCenter)
         if st == "Voiced":
-            item.setForeground(QBrush(QColor("#34D399")))
+            item.setForeground(QBrush(QColor("#3B82F6")))
             item.setText("● Voiced")
         elif st == "NEEDS REVIEW":
-            item.setForeground(QBrush(QColor("#F87171")))
+            item.setForeground(QBrush(QColor("#F1F5F9")))
             item.setText("● NEEDS REVIEW")
         elif st == "TIMING REVIEW":
-            item.setForeground(QBrush(QColor("#FBBF24")))
+            item.setForeground(QBrush(QColor("#94A3B8")))
             item.setText("● TIMING REVIEW")
         elif st == "REWRITTEN":
-            item.setForeground(QBrush(QColor("#60A5FA")))
+            item.setForeground(QBrush(QColor("#3B82F6")))
             item.setText("● REWRITTEN")
         elif st == "Ready":
-            item.setForeground(QBrush(QColor("#60A5FA")))
+            item.setForeground(QBrush(QColor("#F1F5F9")))
             item.setText("● Ready")
         elif "Updating" in st or "Edited" in st:
-            item.setForeground(QBrush(QColor("#FBBF24")))
+            item.setForeground(QBrush(QColor("#3B82F6")))
             item.setText(f"● {st}")
         elif st.lower() in ("pending", "waiting", ""):
             item.setForeground(QBrush(QColor("#94A3B8")))

@@ -324,17 +324,17 @@ class MediaEngine:
         """Returns True if any visual filter, logo, crop, or trim requires video encoding."""
         if not edits:
             return False
-        bright = float(edits.get("brightness", 0.0))
-        contrast = float(edits.get("contrast", 1.0))
-        sat = float(edits.get("saturation", 1.0))
+        bright = cls._num(edits.get("brightness"), 0.0)
+        contrast = cls._num(edits.get("contrast"), 1.0)
+        sat = cls._num(edits.get("saturation"), 1.0)
         has_eq = abs(bright) > 0.01 or abs(contrast - 1.0) > 0.01 or abs(sat - 1.0) > 0.01
-        has_ratio = edits.get("aspect_ratio", "original") != "original"
+        has_ratio = (edits.get("aspect_ratio") or "original") != "original"
         has_burn = bool(edits.get("burn_subs", 0))
-        logo_path = edits.get("logo_path", "")
+        logo_path = edits.get("logo_path") or ""
         has_logo = bool(logo_path and Path(logo_path).exists())
-        has_trim = int(edits.get("trim_start_ms", 0)) > 0 or (
-            int(edits.get("trim_end_ms", 0)) > int(edits.get("trim_start_ms", 0))
-        )
+        t_s = cls._int_num(edits.get("trim_start_ms"), 0)
+        t_e = cls._int_num(edits.get("trim_end_ms"), 0)
+        has_trim = t_s > 0 or (t_e > t_s)
         has_mask = bool(cls._parse_masks(edits))
         has_ac = bool(edits.get("anti_copyright_enabled", 0))
         has_auto_blur = bool(edits.get("auto_blur_chinese", 0))
@@ -1025,6 +1025,33 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         return True
 
     @staticmethod
+    def _escape_ff_filter_path(file_path: str) -> str:
+        """Escapes a filesystem path safely for FFmpeg `-filter_complex` filter arguments."""
+        return (
+            str(file_path)
+            .replace("\\", "/")
+            .replace(":", "\\:")
+            .replace("'", "\\'")
+            .replace("[", "\\[")
+            .replace("]", "\\]")
+        )
+
+    @classmethod
+    def _make_ascii_temp_ass(cls, prefix: str = "aisum_ass_") -> str:
+        """Creates an ASCII-only temp .ass path in system temp so libass never breaks on quotes/brackets/Unicode dirs."""
+        import tempfile
+        import uuid
+        return str(Path(tempfile.gettempdir()) / f"{prefix}{os.getpid()}_{uuid.uuid4().hex[:8]}.ass")
+
+    @staticmethod
+    def _num(val: Any, default: float) -> float:
+        return float(default if val is None else val)
+
+    @staticmethod
+    def _int_num(val: Any, default: int) -> int:
+        return int(default if val is None else val)
+
+    @staticmethod
     def _probe_resolution(video_path: str) -> tuple[int, int]:
         try:
             out = subprocess.check_output(
@@ -1036,9 +1063,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 stderr=subprocess.DEVNULL,
                 timeout=3.0,
                 creationflags=CREATE_NO_WINDOW,
-            ).decode().strip()
-            w_s, h_s = out.split("x")
-            return max(200, int(w_s)), max(200, int(h_s))
+            ).decode("utf-8", errors="ignore").strip()
+            first_line = next((l.strip() for l in out.splitlines() if "x" in l), "")
+            w_s, h_s = first_line.split("x")[:2]
+            return max(16, int(w_s)), max(16, int(h_s))
         except Exception:
             return 1080, 1920
 
@@ -1579,9 +1607,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if edits.get("dub_volume") is not None:
             voice_gain = float(edits["dub_volume"]) * 1.9
 
-        ducking_db = int(edits.get("ducking_db", -18))
-        ducking_smoothness = edits.get("ducking_smoothness", "smooth")
-        voice_fx = edits.get("voice_fx", "clean")
+        ducking_db = cls._int_num(edits.get("ducking_db"), -18)
+        ducking_smoothness = str(edits.get("ducking_smoothness") or "smooth")
+        voice_fx = str(edits.get("voice_fx") or "clean")
 
         if ducking_smoothness == "fast":
             atk, rel = 20, 100
@@ -1990,7 +2018,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             filter_parts.append(
                 f"[0:v]{v_chain}[v_trans];"
                 f"[v_trans]split[v_bg][v_fg];"
-                f"[v_bg]scale={bg_w}:{bg_h},boxblur=8:1,scale={vw}:{vh}[v_blur_bg];"
+                f"[v_bg]scale={bg_w}:{bg_h},gblur=sigma=8:steps=1,scale={vw}:{vh}[v_blur_bg];"
                 f"[v_fg]scale={in_w}:{in_h}[v_inner];"
                 f"[v_blur_bg][v_inner]overlay=(W-w)/2:(H-h)/2,format=yuv420p{current_v}"
             )
@@ -2005,7 +2033,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 {"id": 93, "name": "Auto Right Character Name", "enabled": 1, "mode": "blur", "x": 0.80, "y": 0.20, "w": 0.18, "h": 0.45},
                 {"id": 94, "name": "Auto Top Title Card", "enabled": 1, "mode": "blur", "x": 0.02, "y": 0.02, "w": 0.38, "h": 0.12},
             ]
-            mask_ass = str(out_p.parent / f"_ac_dyn_mask_{int(time.time()*1000)}.ass")
+            mask_ass = cls._make_ascii_temp_ass("aisum_ac_mask_")
             has_dyn = bool(
                 auto_timed_blur
                 and segments
@@ -2013,26 +2041,26 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             )
 
             if has_dyn:
-                safe_ass = mask_ass.replace("\\", "/").replace(":", "\\:")
+                safe_ass = cls._escape_ff_filter_path(mask_ass)
                 filter_parts.append(
                     f"{current_v}split=3[vac_clean][vac_to_blur][vac_for_mask];"
-                    f"[vac_to_blur]boxblur=12:2[vac_blurred];"
+                    f"[vac_to_blur]gblur=sigma=10:steps=2[vac_blurred];"
                     f"[vac_for_mask]drawbox=color=black:t=fill,ass='{safe_ass}'[vac_mtimed];"
                     f"[vac_clean][vac_blurred][vac_mtimed]maskedmerge[vout]"
                 )
             else:
                 filter_parts.append(
                     f"{current_v}split[vm_m0][vm_c0];"
-                    f"[vm_c0]crop=w=trunc(iw*0.94/2)*2:h=trunc(ih*0.20/2)*2:x=trunc(iw*0.03/2)*2:y=trunc(ih*0.74/2)*2,boxblur=12:2[vm_b0];"
+                    f"[vm_c0]crop=w=trunc(iw*0.94/2)*2:h=trunc(ih*0.20/2)*2:x=trunc(iw*0.03/2)*2:y=trunc(ih*0.74/2)*2,gblur=sigma=10:steps=2[vm_b0];"
                     f"[vm_m0][vm_b0]overlay=x=trunc(main_w*0.03/2)*2:y=trunc(main_h*0.74/2)*2[vm_m1];"
                     f"[vm_m1]split[vm_m1_m][vm_c1];"
-                    f"[vm_c1]crop=w=trunc(iw*0.18/2)*2:h=trunc(ih*0.45/2)*2:x=trunc(iw*0.02/2)*2:y=trunc(ih*0.20/2)*2,boxblur=12:2[vm_b1];"
+                    f"[vm_c1]crop=w=trunc(iw*0.18/2)*2:h=trunc(ih*0.45/2)*2:x=trunc(iw*0.02/2)*2:y=trunc(ih*0.20/2)*2,gblur=sigma=10:steps=2[vm_b1];"
                     f"[vm_m1_m][vm_b1]overlay=x=trunc(main_w*0.02/2)*2:y=trunc(main_h*0.20/2)*2[vm_m2];"
                     f"[vm_m2]split[vm_m2_m][vm_c2];"
-                    f"[vm_c2]crop=w=trunc(iw*0.18/2)*2:h=trunc(ih*0.45/2)*2:x=trunc(iw*0.80/2)*2:y=trunc(ih*0.20/2)*2,boxblur=12:2[vm_b2];"
+                    f"[vm_c2]crop=w=trunc(iw*0.18/2)*2:h=trunc(ih*0.45/2)*2:x=trunc(iw*0.80/2)*2:y=trunc(ih*0.20/2)*2,gblur=sigma=10:steps=2[vm_b2];"
                     f"[vm_m2_m][vm_b2]overlay=x=trunc(main_w*0.80/2)*2:y=trunc(main_h*0.20/2)*2[vm_m3];"
                     f"[vm_m3]split[vm_m3_m][vm_c3];"
-                    f"[vm_c3]crop=w=trunc(iw*0.38/2)*2:h=trunc(ih*0.12/2)*2:x=trunc(iw*0.02/2)*2:y=trunc(ih*0.02/2)*2,boxblur=12:2[vm_b3];"
+                    f"[vm_c3]crop=w=trunc(iw*0.38/2)*2:h=trunc(ih*0.12/2)*2:x=trunc(iw*0.02/2)*2:y=trunc(ih*0.02/2)*2,gblur=sigma=10:steps=2[vm_b3];"
                     f"[vm_m3_m][vm_b3]overlay=x=trunc(main_w*0.02/2)*2:y=trunc(main_h*0.02/2)*2[vout]"
                 )
         else:
@@ -2121,7 +2149,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             edits["anti_copyright_enabled"] = 1
         if "auto_blur_chinese" not in edits:
             edits["auto_blur_chinese"] = 1
-        valid = [s for s in segments if s.get("tts_audio_path") and Path(s["tts_audio_path"]).exists()]
+        valid = [
+            s for s in (segments or [])
+            if s.get("tts_audio_path")
+            and Path(s["tts_audio_path"]).exists()
+            and Path(s["tts_audio_path"]).stat().st_size > 128
+        ]
+        valid_sfx = [
+            s for s in (sfx_events or [])
+            if (s.get("audio_path") or s.get("tts_audio_path"))
+            and Path(s.get("audio_path") or s.get("tts_audio_path")).exists()
+            and Path(s.get("audio_path") or s.get("tts_audio_path")).stat().st_size > 128
+        ]
 
         if progress_cb:
             progress_cb(15, "កំពុងលាយសំឡេងខ្មែរ និង BGM...")
@@ -2136,11 +2175,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             out_mixed_wav=mixed_wav,
             bgm_volume=bgm_volume,
             voice_gain=voice_gain,
-            custom_bgm_path=edits.get("custom_bgm_path", ""),
-            custom_bgm_vol=float(edits.get("custom_bgm_vol", 0.18)),
+            custom_bgm_path=edits.get("custom_bgm_path") or "",
+            custom_bgm_vol=cls._num(edits.get("custom_bgm_vol"), 0.18),
             chunk_size=50,
             auto_ducking=bool(edits.get("auto_ducking", 1)),
-            sfx_events=sfx_events,
+            sfx_events=valid_sfx,
             edits=edits,
         )
 
@@ -2153,23 +2192,23 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         # 2. Probe Resolution and Calculate Target Dimensions
         vw, vh = cls._probe_resolution(video_path)
-        ratio = edits.get("aspect_ratio", "original")
+        ratio = str(edits.get("aspect_ratio") or "original").strip()
 
         v_filters = []
-        bright = float(edits.get("brightness", 0.0))
-        contrast = float(edits.get("contrast", 1.0))
-        sat = float(edits.get("saturation", 1.0))
+        bright = cls._num(edits.get("brightness"), 0.0)
+        contrast = cls._num(edits.get("contrast"), 1.0)
+        sat = cls._num(edits.get("saturation"), 1.0)
         if bright != 0.0 or contrast != 1.0 or sat != 1.0:
             v_filters.append(f"eq=brightness={bright:.2f}:contrast={contrast:.2f}:saturation={sat:.2f}")
 
         # 20+ Cinematic Adjustments & LUT Presets
-        lut_vf = get_lut_ffmpeg_filter(edits.get("lut_preset", "none"))
+        lut_vf = get_lut_ffmpeg_filter(str(edits.get("lut_preset") or "none"))
         if lut_vf:
             v_filters.append(lut_vf)
 
         # AI Anti-Copyright Video Transformations
         ac_enabled = bool(edits.get("anti_copyright_enabled", 1))
-        ac_level = str(edits.get("anti_copyright_level", "medium")).lower().strip()
+        ac_level = str(edits.get("anti_copyright_level") or "medium").lower().strip()
         ac_flip = bool(edits.get("anti_copyright_flip", 0) or ac_level == "strong")
         ac_border = bool(edits.get("anti_copyright_border", 0))
 
@@ -2306,10 +2345,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         # Burn subtitles stage prepared separately so subtitles ALWAYS render IN FRONT OF ALL masks!
         burn_ass_filter = ""
+        temp_burn_ass_path = ""
         if edits.get("burn_subs", 0):
-            ass_path = ass_sub_path if (ass_sub_path and Path(ass_sub_path).exists()) else str(Path(output_mp4).with_suffix(".ass"))
-            cls.write_khmer_ass(segments, ass_path, edits, vid_w=target_w, vid_h=target_h)
-            safe_ass = ass_path.replace("\\", "/").replace(":", "\\:")
+            if ass_sub_path and Path(ass_sub_path).exists():
+                import shutil
+                temp_burn_ass_path = cls._make_ascii_temp_ass("aisum_sub_")
+                shutil.copy2(ass_sub_path, temp_burn_ass_path)
+                ff_ass_path = temp_burn_ass_path
+            else:
+                temp_burn_ass_path = cls._make_ascii_temp_ass("aisum_sub_")
+                cls.write_khmer_ass(segments, temp_burn_ass_path, edits, vid_w=target_w, vid_h=target_h)
+                ff_ass_path = temp_burn_ass_path
+            safe_ass = cls._escape_ff_filter_path(ff_ass_path)
             burn_ass_filter = f"ass='{safe_ass}'"
 
         logo_path = edits.get("logo_path", "")
@@ -2329,8 +2376,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             or edits.get("burn_subs", 0)
             or res_key != "original"
             or fps_val in ("60", "30")
-            or int(edits.get("trim_start_ms", 0)) > 0
-            or int(edits.get("trim_end_ms", 0)) > 0
+            or cls._int_num(edits.get("trim_start_ms"), 0) > 0
+            or cls._int_num(edits.get("trim_end_ms"), 0) > 0
             or ac_enabled
             or bool(lut_vf)
         )
@@ -2345,31 +2392,32 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         if needs_reencode:
             # Explicit Layer Order Guarantee:
-            #   1) Base + Color/LUT/Scale + Solid Mask drawbox -> [vbase]
-            #   2) Blur Masks (downscale-blur-upscale ~3.5x faster!) -> [vmasked]
+            #   1) Base + Color/LUT/Scale + Solid Mask drawbox -> [vbase] (yuv420p + sar 1)
+            #   2) Blur Masks (gblur safe on any crop/mask size!) -> [vmasked]
             #   3) Subtitles (.ass) ALWAYS IN FRONT OF ALL MASKS -> [vsubbed]
             #   4) Hook Banner -> Image Logo Watermark -> Text Loop Watermark -> [vout]
-            v_chain = "[0:v]" + ",".join(v_filters) + "[vbase]" if v_filters else "[0:v]null[vbase]"
+            v_filters_norm = list(v_filters) + ["setsar=1,format=yuv420p"]
+            v_chain = "[0:v]" + ",".join(v_filters_norm) + "[vbase]"
             filter_parts.append(v_chain)
             current_v = "[vbase]"
 
             if blur_masks:
                 auto_timed_blur = bool(edits.get("auto_timed_blur", 1))
-                mask_ass_path = str(work_dir / f"_dynamic_blur_mask_{int(time.time()*1000)}.ass")
+                mask_ass_path = cls._make_ascii_temp_ass("aisum_dmask_")
                 has_timed_segments = bool(
                     auto_timed_blur
                     and segments
-                    and any(int(s.get("end_ms", 0)) > int(s.get("start_ms", 0)) for s in segments)
+                    and any(cls._int_num(s.get("end_ms"), 0) > cls._int_num(s.get("start_ms"), 0) for s in segments)
                 )
                 has_dynamic_ass = has_timed_segments and cls.write_dynamic_blur_mask_ass(
                     segments, blur_masks, target_w, target_h, mask_ass_path
                 )
 
                 if has_dynamic_ass:
-                    safe_mask_ass = mask_ass_path.replace("\\", "/").replace(":", "\\:")
+                    safe_mask_ass = cls._escape_ff_filter_path(mask_ass_path)
                     filter_parts.append(
                         f"{current_v}split=3[v_base_clean][v_base_to_blur][v_for_mask];"
-                        f"[v_base_to_blur]scale=trunc(iw/4)*2:trunc(ih/4)*2,boxblur=6:1[v_b_small];"
+                        f"[v_base_to_blur]scale=trunc(iw/4)*2:trunc(ih/4)*2,gblur=sigma=6:steps=1[v_b_small];"
                         f"[v_b_small][v_base_clean]scale2ref[v_base_blurred][v_base_clean_s];"
                         f"[v_for_mask]drawbox=color=black:t=fill,ass='{safe_mask_ass}'[mask_timed];"
                         f"[v_base_clean_s][v_base_blurred][mask_timed]maskedmerge[vmasked]"
@@ -2377,10 +2425,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     current_v = "[vmasked]"
                 else:
                     for idx, bm in enumerate(blur_masks):
-                        mx = max(0.0, min(0.98, float(bm.get("x", 0.05))))
-                        my = max(0.0, min(0.98, float(bm.get("y", 0.78))))
-                        mw = max(0.02, min(1.0, float(bm.get("w", 0.90))))
-                        mh = max(0.02, min(1.0, float(bm.get("h", 0.14))))
+                        mx = max(0.0, min(0.98, cls._num(bm.get("x"), 0.05)))
+                        my = max(0.0, min(0.98, cls._num(bm.get("y"), 0.78)))
+                        mw = max(0.02, min(1.0, cls._num(bm.get("w"), 0.90)))
+                        mh = max(0.02, min(1.0, cls._num(bm.get("h"), 0.14)))
                         if mx + mw > 1.0:
                             mw = max(0.02, round(1.0 - mx, 3))
                         if my + mh > 1.0:
@@ -2390,7 +2438,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         filter_parts.append(
                             f"{current_v}split[vm_main_{idx}][vm_crop_{idx}];"
                             f"[vm_crop_{idx}]crop=w=trunc(iw*{mw:.3f}/2)*2:h=trunc(ih*{mh:.3f}/2)*2:x=trunc(iw*{mx:.3f}/2)*2:y=trunc(ih*{my:.3f}/2)*2,"
-                            f"boxblur=8:1[vm_blurred_{idx}];"
+                            f"gblur=sigma=8:steps=1[vm_blurred_{idx}];"
                             f"[vm_main_{idx}][vm_blurred_{idx}]overlay=x=trunc(main_w*{mx:.3f}/2)*2:y=trunc(main_h*{my:.3f}/2)*2{next_v}"
                         )
                         current_v = next_v
@@ -2413,11 +2461,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     )
                     current_v = "[vhook]"
                 else:
-                    hook_ass_candidate = str(work_dir / f"_hook_banner_{int(time.time()*1000)}.ass")
+                    hook_ass_candidate = cls._make_ascii_temp_ass("aisum_hook_")
                     rendered_ass = cls.write_hook_banner_ass(edits, target_w, target_h, vid_dur_ms, hook_ass_candidate)
                     if rendered_ass and Path(rendered_ass).exists():
                         hook_ass_path = rendered_ass
-                        safe_hk_ass = hook_ass_path.replace("\\", "/").replace(":", "\\:")
+                        safe_hk_ass = cls._escape_ff_filter_path(hook_ass_path)
                         filter_parts.append(f"{current_v}ass='{safe_hk_ass}'[vhook]")
                         current_v = "[vhook]"
 
@@ -2425,11 +2473,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 logo_idx = next_input_idx
                 next_input_idx += 1
                 inputs.extend(["-loop", "1", "-i", str(Path(logo_path).resolve())])
-                scale = max(0.03, min(0.80, float(edits.get("logo_scale", 0.15))))
+                scale = max(0.03, min(0.80, cls._num(edits.get("logo_scale"), 0.15)))
                 target_logo_w = max(24, int(round(target_w * scale / 2.0) * 2))
-                opacity = max(0.05, min(1.0, float(edits.get("logo_opacity", 0.90))))
-                lx = max(0.0, min(0.95, float(edits.get("logo_x", 0.05))))
-                ly = max(0.0, min(0.95, float(edits.get("logo_y", 0.05))))
+                opacity = max(0.05, min(1.0, cls._num(edits.get("logo_opacity"), 0.90)))
+                lx = max(0.0, min(0.95, cls._num(edits.get("logo_x"), 0.05)))
+                ly = max(0.0, min(0.95, cls._num(edits.get("logo_y"), 0.05)))
                 filter_parts.append(
                     f"[{logo_idx}:v]format=rgba,scale={target_logo_w}:-2:flags=lanczos,setsar=1,"
                     f"colorchannelmixer=aa={opacity:.2f}[lg_a];"
@@ -2438,11 +2486,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 current_v = "[vlogo]"
 
             if has_text_wm:
-                tw_ass_candidate = str(work_dir / f"_text_loop_wm_{int(time.time()*1000)}.ass")
+                tw_ass_candidate = cls._make_ascii_temp_ass("aisum_twm_")
                 rendered_tw = cls.write_text_watermark_ass(edits, target_w, target_h, vid_dur_ms, tw_ass_candidate)
                 if rendered_tw and Path(rendered_tw).exists():
                     text_wm_ass_path = rendered_tw
-                    safe_tw_ass = text_wm_ass_path.replace("\\", "/").replace(":", "\\:")
+                    safe_tw_ass = cls._escape_ff_filter_path(text_wm_ass_path)
                     filter_parts.append(f"{current_v}ass='{safe_tw_ass}'[vtextwm]")
                     current_v = "[vtextwm]"
 
@@ -2453,7 +2501,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 fg_h = (int(target_h * 0.94) // 2) * 2
                 filter_parts.append(
                     f"{current_v}split[vac_bg][vac_fg];"
-                    f"[vac_bg]scale={bg_w}:{bg_h},boxblur=8:1,scale={target_w}:{target_h}[vac_blur];"
+                    f"[vac_bg]scale={bg_w}:{bg_h},gblur=sigma=8:steps=1,scale={target_w}:{target_h}[vac_blur];"
                     f"[vac_fg]scale={fg_w}:{fg_h}[vac_inner];"
                     f"[vac_blur][vac_inner]overlay=(W-w)/2:(H-h)/2[vout]"
                 )
@@ -2469,7 +2517,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
             if "nvenc" in target_codec:
                 if q_p in ("ultrafast", "speed"):
-                    enc_flags = ["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "fastdecode", "-cq", "28", "-b:v", "5M" if is_2k else "3.5M"]
+                    enc_flags = ["-c:v", "h264_nvenc", "-preset", "p1", "-cq", "28", "-b:v", "5M" if is_2k else "3.5M"]
                 elif q_p == "high":
                     enc_flags = ["-c:v", "h264_nvenc", "-preset", "p2", "-cq", "19", "-b:v", "14M" if is_2k else "10M"]
                 elif q_p == "small":
@@ -2521,13 +2569,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         # Optional Trim Flags
         trim_flags = []
-        t_start = int(edits.get("trim_start_ms", 0))
-        t_end = int(edits.get("trim_end_ms", 0))
+        t_start = cls._int_num(edits.get("trim_start_ms"), 0)
+        t_end = cls._int_num(edits.get("trim_end_ms"), 0)
         if t_start > 0:
             trim_flags.extend(["-ss", f"{t_start / 1000:.3f}"])
         if t_end > t_start:
             trim_flags.extend(["-to", f"{t_end / 1000:.3f}"])
 
+        Path(output_mp4).parent.mkdir(parents=True, exist_ok=True)
         fc_args = ["-filter_complex", ";".join(filter_parts)] if filter_parts else []
 
         meta_flags = [
@@ -2585,6 +2634,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             return output_mp4
         finally:
             Path(mixed_wav).unlink(missing_ok=True)
+            if temp_burn_ass_path:
+                Path(temp_burn_ass_path).unlink(missing_ok=True)
             if mask_ass_path:
                 Path(mask_ass_path).unlink(missing_ok=True)
             if hook_png_path:

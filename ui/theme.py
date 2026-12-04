@@ -9,50 +9,50 @@ Theme Tokens & QSS Engine supporting:
 
 THEMES = {
     "obsidian": {
-        "name_en": "Obsidian Neon (Studio)",
-        "name_kh": "Obsidian Neon (CapCut Pro)",
-        "bg_canvas": "#0B0D10",
-        "bg_surface": "#12151B",
-        "bg_elevated": "#181C24",
-        "bg_hover": "#202530",
-        "border_subtle": "#252A36",
-        "border_focus": "#343B4C",
-        "text_primary": "#F4F6FB",
-        "text_secondary": "#8E95A5",
-        "accent_primary": "#00E5FF",      # Electric Cyan
-        "accent_primary_hover": "#33EBFF",
-        "accent_ai": "#7C3AED",           # Cyber Violet
-        "accent_ai_hover": "#8B5CF6",
-        "accent_success": "#10B981",      # Emerald Green
-        "accent_success_hover": "#34D399",
-        "accent_warning": "#F59E0B",      # Amber
-        "accent_danger": "#EF4444",       # Crimson Rose
-        "selection": "rgba(0, 229, 255, 0.15)",
-        "glass_btn": "#181C24",
-        "glass_btn_hover": "#222733",
+        "name_en": "Studio Slate (3-Color Clean)",
+        "name_kh": "Studio Slate (៣ ពណ៌ស្អាត)",
+        "bg_canvas": "#111318",
+        "bg_surface": "#181B21",
+        "bg_elevated": "#20242C",
+        "bg_hover": "#282D37",
+        "border_subtle": "#2C323C",
+        "border_focus": "#3B82F6",
+        "text_primary": "#F1F5F9",
+        "text_secondary": "#94A3B8",
+        "accent_primary": "#3B82F6",      # Studio Blue (Only Accent)
+        "accent_primary_hover": "#2563EB",
+        "accent_ai": "#3B82F6",
+        "accent_ai_hover": "#2563EB",
+        "accent_success": "#3B82F6",
+        "accent_success_hover": "#2563EB",
+        "accent_warning": "#94A3B8",
+        "accent_danger": "#94A3B8",
+        "selection": "rgba(59, 130, 246, 0.16)",
+        "glass_btn": "#20242C",
+        "glass_btn_hover": "#282D37",
     },
     "midnight": {
-        "name_en": "Midnight Lime",
-        "name_kh": "Midnight Lime (បៃតងខ្ចី)",
-        "bg_canvas": "#0D1117",
-        "bg_surface": "#161B22",
-        "bg_elevated": "#21262D",
-        "bg_hover": "#30363D",
-        "border_subtle": "#30363D",
-        "border_focus": "#8B949E",
-        "text_primary": "#F0F6FC",
-        "text_secondary": "#8B949E",
-        "accent_primary": "#A3E635",      # Cyber Lime
-        "accent_primary_hover": "#BEF264",
-        "accent_ai": "#8B5CF6",           # Violet
-        "accent_ai_hover": "#A78BFA",
-        "accent_success": "#10B981",      # Emerald
-        "accent_success_hover": "#34D399",
-        "accent_warning": "#F59E0B",
-        "accent_danger": "#F43F5E",
-        "selection": "rgba(163, 230, 53, 0.15)",
-        "glass_btn": "#21262D",
-        "glass_btn_hover": "#30363D",
+        "name_en": "Midnight Monochrome",
+        "name_kh": "Midnight Monochrome",
+        "bg_canvas": "#0E1015",
+        "bg_surface": "#161920",
+        "bg_elevated": "#1E222B",
+        "bg_hover": "#262B36",
+        "border_subtle": "#2C323C",
+        "border_focus": "#60A5FA",
+        "text_primary": "#F1F5F9",
+        "text_secondary": "#94A3B8",
+        "accent_primary": "#60A5FA",
+        "accent_primary_hover": "#3B82F6",
+        "accent_ai": "#60A5FA",
+        "accent_ai_hover": "#3B82F6",
+        "accent_success": "#60A5FA",
+        "accent_success_hover": "#3B82F6",
+        "accent_warning": "#94A3B8",
+        "accent_danger": "#94A3B8",
+        "selection": "rgba(96, 165, 250, 0.16)",
+        "glass_btn": "#1E222B",
+        "glass_btn_hover": "#262B36",
     },
     "daylight": {
         "name_en": "Studio Daylight",
@@ -62,18 +62,18 @@ THEMES = {
         "bg_elevated": "#F8FAFC",
         "bg_hover": "#E2E8F0",
         "border_subtle": "#CBD5E1",
-        "border_focus": "#64748B",
+        "border_focus": "#2563EB",
         "text_primary": "#0F172A",
         "text_secondary": "#475569",
-        "accent_primary": "#0284C7",      # Sky Blue
-        "accent_primary_hover": "#0369A1",
-        "accent_ai": "#7C3AED",           # Violet
-        "accent_ai_hover": "#6D28D9",
-        "accent_success": "#059669",      # Green
-        "accent_success_hover": "#047857",
-        "accent_warning": "#D97706",
-        "accent_danger": "#E11D48",
-        "selection": "rgba(2, 132, 199, 0.12)",
+        "accent_primary": "#2563EB",
+        "accent_primary_hover": "#1D4ED8",
+        "accent_ai": "#2563EB",
+        "accent_ai_hover": "#1D4ED8",
+        "accent_success": "#2563EB",
+        "accent_success_hover": "#1D4ED8",
+        "accent_warning": "#475569",
+        "accent_danger": "#475569",
+        "selection": "rgba(37, 99, 235, 0.14)",
         "glass_btn": "#F1F5F9",
         "glass_btn_hover": "#E2E8F0",
     },
@@ -264,145 +264,57 @@ def build_stylesheet(theme_key: str = "obsidian") -> str:
         padding: 6px 11px 4px 13px;
     }}
 
-    /* Primary Export CTA Button (Always Emerald Green, prominent & unclipped) */
-    QPushButton#BtnGreen {{
+    /* Primary CTA Button (Studio Blue Accent) */
+    QPushButton#BtnGreen, QPushButton#BtnBlue {{
         cursor: pointer;
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #059669);
+        background-color: {t['accent_primary']};
         color: #FFFFFF;
-        border: 1px solid #34D399;
+        border: 1px solid {t['accent_primary']};
         border-radius: 6px;
-        font-weight: 800;
-        font-size: 12.5px;
-        padding: 5px 16px;
+        font-weight: 700;
+        font-size: 12px;
+        padding: 5px 14px;
     }}
-    QPushButton#BtnGreen:hover {{
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #34D399, stop:1 #10B981);
-        border: 1.5px solid #6EE7B7;
+    QPushButton#BtnGreen:hover, QPushButton#BtnBlue:hover {{
+        background-color: {t['accent_primary_hover']};
+        border-color: {t['accent_primary_hover']};
         color: #FFFFFF;
-        padding: 4px 17px 6px 15px;
+        padding: 4px 15px 6px 13px;
     }}
-    QPushButton#BtnGreen:pressed {{
-        padding: 6px 15px 4px 17px;
+    QPushButton#BtnGreen:pressed, QPushButton#BtnBlue:pressed {{
+        padding: 6px 13px 4px 15px;
     }}
-    QPushButton#BtnGreen:disabled {{
-        background: {t['bg_elevated']};
+    QPushButton#BtnGreen:disabled, QPushButton#BtnBlue:disabled {{
+        background-color: {t['bg_elevated']};
         color: {t['text_secondary']};
         border: 1px solid {t['border_subtle']};
-        padding: 5px 16px;
+        padding: 5px 14px;
     }}
 
-    /* Step 1: Open Video (Electric Sky/Blue) */
-    QPushButton#BtnBlue {{
-        cursor: pointer;
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0284C7, stop:1 #0369A1);
-        color: #FFFFFF;
-        border: 1px solid #38BDF8;
-        border-radius: 6px;
-        font-weight: 700;
-        padding: 5px 12px;
-    }}
-    QPushButton#BtnBlue:hover {{
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #38BDF8, stop:1 #0284C7);
-        border: 1.5px solid #7DD3FC;
-        padding: 4px 13px 6px 11px;
-    }}
-    QPushButton#BtnBlue:pressed {{
-        padding: 6px 11px 4px 13px;
-    }}
-
-    /* Step 2: Scan Subtitles (Cyan) */
-    QPushButton#BtnCyan {{
-        cursor: pointer;
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0891B2, stop:1 #0E7490);
-        color: #FFFFFF;
-        border: 1px solid #22D3EE;
-        border-radius: 6px;
-        font-weight: 700;
-        padding: 5px 12px;
-    }}
-    QPushButton#BtnCyan:hover {{
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #22D3EE, stop:1 #0891B2);
-        border: 1.5px solid #67E8F9;
-        padding: 4px 13px 6px 11px;
-    }}
-    QPushButton#BtnCyan:pressed {{
-        padding: 6px 11px 4px 13px;
-    }}
-
-    /* Step 3: AI Translate (Cyber Violet) */
-    QPushButton#BtnViolet {{
-        cursor: pointer;
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #7C3AED, stop:1 #6D28D9);
-        color: #FFFFFF;
-        border: 1px solid #A78BFA;
-        border-radius: 6px;
-        font-weight: 700;
-        padding: 5px 12px;
-    }}
-    QPushButton#BtnViolet:hover {{
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #A78BFA, stop:1 #7C3AED);
-        border: 1.5px solid #C4B5FD;
-        padding: 4px 13px 6px 11px;
-    }}
-    QPushButton#BtnViolet:pressed {{
-        padding: 6px 11px 4px 13px;
-    }}
-
-    /* Step 4: AI Dubbing (Warm Amber / Gold) */
-    QPushButton#BtnAmber {{
-        cursor: pointer;
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #D97706, stop:1 #B45309);
-        color: #FFFFFF;
-        border: 1px solid #FBBF24;
-        border-radius: 6px;
-        font-weight: 700;
-        padding: 5px 12px;
-    }}
-    QPushButton#BtnAmber:hover {{
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #FBBF24, stop:1 #D97706);
-        border: 1.5px solid #FDE68A;
-        padding: 4px 13px 6px 11px;
-    }}
-    QPushButton#BtnAmber:pressed {{
-        padding: 6px 11px 4px 13px;
-    }}
-
-    /* Secondary Soft Purple & Rose buttons */
-    QPushButton#BtnPurple {{
+    /* Unified Secondary Step & Utility Buttons (Clean Slate + Border + Accent Hover) */
+    QPushButton#BtnCyan, QPushButton#BtnViolet, QPushButton#BtnAmber, QPushButton#BtnPurple, QPushButton#BtnRose {{
         cursor: pointer;
         background-color: {t['bg_elevated']};
-        color: #C4B5FD;
-        border: 1px solid #4C1D95;
+        color: {t['text_primary']};
+        border: 1px solid {t['border_subtle']};
         border-radius: 6px;
         font-weight: 700;
         padding: 5px 12px;
     }}
-    QPushButton#BtnPurple:hover {{
-        background-color: #312E81;
-        border-color: #8B5CF6;
+    QPushButton#BtnCyan:hover, QPushButton#BtnViolet:hover, QPushButton#BtnAmber:hover, QPushButton#BtnPurple:hover, QPushButton#BtnRose:hover {{
+        background-color: {t['bg_hover']};
+        border-color: {t['accent_primary']};
         color: #FFFFFF;
         padding: 4px 13px 6px 11px;
     }}
-    QPushButton#BtnPurple:pressed {{
+    QPushButton#BtnCyan:pressed, QPushButton#BtnViolet:pressed, QPushButton#BtnAmber:pressed, QPushButton#BtnPurple:pressed, QPushButton#BtnRose:pressed {{
         padding: 6px 11px 4px 13px;
     }}
-
-    QPushButton#BtnRose {{
-        cursor: pointer;
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #E11D48, stop:1 #BE123C);
-        color: #FFFFFF;
-        border: 1px solid #FB7185;
-        border-radius: 6px;
-        font-weight: 700;
+    QPushButton#BtnCyan:disabled, QPushButton#BtnViolet:disabled, QPushButton#BtnAmber:disabled, QPushButton#BtnPurple:disabled, QPushButton#BtnRose:disabled {{
+        background-color: {t['bg_surface']};
+        color: {t['text_secondary']};
+        border-color: {t['border_subtle']};
         padding: 5px 12px;
-    }}
-    QPushButton#BtnRose:hover {{
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #FB7185, stop:1 #E11D48);
-        border: 1.5px solid #FDA4AF;
-        padding: 4px 13px 6px 11px;
-    }}
-    QPushButton#BtnRose:pressed {{
-        padding: 6px 11px 4px 13px;
     }}
 
     QPushButton#BtnGlass {{
@@ -470,15 +382,15 @@ def build_stylesheet(theme_key: str = "obsidian") -> str:
     /* Circular Play/Pause button in center transport */
     QPushButton#PlayCircleBtn {{
         cursor: pointer;
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t['accent_primary']}, stop:1 #00B8D4);
-        color: #0B0D10;
+        background-color: {t['accent_primary']};
+        color: #FFFFFF;
         border: none;
         border-radius: 18px;
         font-size: 14px;
         font-weight: 800;
     }}
     QPushButton#PlayCircleBtn:hover {{
-        background: {t['accent_primary_hover']};
+        background-color: {t['accent_primary_hover']};
     }}
 
     /* =========================================================================
@@ -663,7 +575,7 @@ def build_stylesheet(theme_key: str = "obsidian") -> str:
     }}
 
     QProgressBar::chunk {{
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t['accent_ai']}, stop:1 {t['accent_primary']});
+        background-color: {t['accent_primary']};
         border-radius: 5px;
     }}
 

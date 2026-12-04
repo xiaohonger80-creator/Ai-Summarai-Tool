@@ -84,7 +84,7 @@ class ExportPreviewOverlay(QWidget):
             if m_type == "blur" or edits.get("auto_timed_blur"):
                 # Frosted glass dark blur block with cyan border
                 painter.fillRect(mx, my, mw, mh, QColor(11, 14, 20, 235))
-                painter.setPen(QPen(QColor("#00E5FF"), 1.0, Qt.DotLine))
+                painter.setPen(QPen(QColor("#3B82F6"), 1.0, Qt.DotLine))
                 painter.drawRect(mx, my, mw, mh)
             else:
                 c = QColor(m_color)
@@ -244,12 +244,12 @@ class ExportVideoDialog(QDialog):
         self.resize(win_w, win_h)
         self.setStyleSheet("""
             QDialog {
-                background-color: #0B0D10;
-                color: #F4F6FB;
+                background-color: #111318;
+                color: #F1F5F9;
             }
             QFrame#PanelCard {
-                background-color: #12151B;
-                border: 1px solid #252A36;
+                background-color: #181B21;
+                border: 1px solid #2C323C;
                 border-radius: 8px;
             }
             QScrollArea#ExportSettingsScroll {
@@ -257,30 +257,30 @@ class ExportVideoDialog(QDialog):
                 border: none;
             }
             QScrollArea#ExportSettingsScroll QScrollBar:vertical {
-                background: #12151B;
+                background: #181B21;
                 width: 6px;
                 margin: 2px 0;
                 border-radius: 3px;
             }
             QScrollArea#ExportSettingsScroll QScrollBar::handle:vertical {
-                background: #343B4C;
+                background: #2C323C;
                 min-height: 28px;
                 border-radius: 3px;
             }
             QScrollArea#ExportSettingsScroll QScrollBar::handle:vertical:hover {
-                background: #00E5FF;
+                background: #3B82F6;
             }
             QScrollArea#ExportSettingsScroll QScrollBar::add-line:vertical,
             QScrollArea#ExportSettingsScroll QScrollBar::sub-line:vertical {
                 height: 0px;
             }
             QLabel {
-                color: #F4F6FB;
+                color: #F1F5F9;
             }
             QComboBox {
-                background-color: #181C24;
-                color: #F4F6FB;
-                border: 1px solid #343B4C;
+                background-color: #20242C;
+                color: #F1F5F9;
+                border: 1px solid #2C323C;
                 border-radius: 6px;
                 padding: 5px 10px;
                 min-height: 22px;
@@ -291,22 +291,22 @@ class ExportVideoDialog(QDialog):
                 width: 24px;
             }
             QComboBoxPrivateContainer {
-                background-color: #161920;
-                border: 1px solid #343B4C;
+                background-color: #181B21;
+                border: 1px solid #2C323C;
                 border-radius: 6px;
             }
             QComboBox QAbstractItemView, QComboBox QListView {
-                background-color: #161920;
-                color: #F4F6FB;
-                selection-background-color: #00E5FF;
-                selection-color: #0B0D10;
-                border: 1px solid #343B4C;
+                background-color: #181B21;
+                color: #F1F5F9;
+                selection-background-color: #3B82F6;
+                selection-color: #FFFFFF;
+                border: 1px solid #2C323C;
                 outline: none;
                 padding: 4px;
             }
             QComboBox QAbstractItemView::item, QComboBox QListView::item {
-                background-color: #161920;
-                color: #F4F6FB;
+                background-color: #181B21;
+                color: #F1F5F9;
                 padding: 6px 10px;
                 min-height: 24px;
                 border-radius: 4px;
@@ -315,14 +315,14 @@ class ExportVideoDialog(QDialog):
             QComboBox QAbstractItemView::item:selected,
             QComboBox QListView::item:hover,
             QComboBox QListView::item:selected {
-                background-color: #00E5FF;
-                color: #0B0D10;
+                background-color: #3B82F6;
+                color: #FFFFFF;
                 font-weight: 700;
             }
             QLineEdit {
-                background-color: #181C24;
-                color: #F4F6FB;
-                border: 1px solid #343B4C;
+                background-color: #20242C;
+                color: #F1F5F9;
+                border: 1px solid #2C323C;
                 border-radius: 6px;
                 padding: 6px 10px;
                 font-size: 12px;
@@ -332,16 +332,16 @@ class ExportVideoDialog(QDialog):
                 padding: 2px 0px;
             }
             QProgressBar {
-                background-color: #181C24;
-                border: 1px solid #252A36;
+                background-color: #20242C;
+                border: 1px solid #2C323C;
                 border-radius: 6px;
                 text-align: center;
-                color: #F4F6FB;
+                color: #F1F5F9;
                 font-weight: bold;
                 height: 18px;
             }
             QProgressBar::chunk {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00E5FF, stop:1 #10B981);
+                background-color: #3B82F6;
                 border-radius: 5px;
             }
         """)
@@ -357,22 +357,22 @@ class ExportVideoDialog(QDialog):
     def _apply_dark_combo_popups(self):
         """Forces dark QListView + QPalette on every QComboBox popup so Windows never paints a white menu."""
         pal = QPalette()
-        pal.setColor(QPalette.Window, QColor("#161920"))
-        pal.setColor(QPalette.WindowText, QColor("#F4F6FB"))
-        pal.setColor(QPalette.Base, QColor("#161920"))
-        pal.setColor(QPalette.AlternateBase, QColor("#1C212C"))
-        pal.setColor(QPalette.ToolTipBase, QColor("#161920"))
-        pal.setColor(QPalette.ToolTipText, QColor("#F4F6FB"))
-        pal.setColor(QPalette.Text, QColor("#F4F6FB"))
-        pal.setColor(QPalette.Button, QColor("#181C24"))
-        pal.setColor(QPalette.ButtonText, QColor("#F4F6FB"))
+        pal.setColor(QPalette.Window, QColor("#181B21"))
+        pal.setColor(QPalette.WindowText, QColor("#F1F5F9"))
+        pal.setColor(QPalette.Base, QColor("#181B21"))
+        pal.setColor(QPalette.AlternateBase, QColor("#20242C"))
+        pal.setColor(QPalette.ToolTipBase, QColor("#181B21"))
+        pal.setColor(QPalette.ToolTipText, QColor("#F1F5F9"))
+        pal.setColor(QPalette.Text, QColor("#F1F5F9"))
+        pal.setColor(QPalette.Button, QColor("#20242C"))
+        pal.setColor(QPalette.ButtonText, QColor("#F1F5F9"))
         pal.setColor(QPalette.BrightText, QColor("#FFFFFF"))
-        pal.setColor(QPalette.Highlight, QColor("#00E5FF"))
-        pal.setColor(QPalette.HighlightedText, QColor("#0B0D10"))
+        pal.setColor(QPalette.Highlight, QColor("#3B82F6"))
+        pal.setColor(QPalette.HighlightedText, QColor("#FFFFFF"))
         popup_qss = (
-            "QListView, QAbstractItemView { background-color: #161920; color: #F4F6FB; border: 1px solid #343B4C; outline: none; padding: 3px; font-size: 12px; font-weight: 500; }"
-            "QListView::item, QAbstractItemView::item { background-color: #161920; color: #F4F6FB; padding: 7px 10px; min-height: 24px; border-radius: 4px; }"
-            "QListView::item:hover, QListView::item:selected, QAbstractItemView::item:hover, QAbstractItemView::item:selected { background-color: #00E5FF; color: #0B0D10; font-weight: 700; }"
+            "QListView, QAbstractItemView { background-color: #181B21; color: #F1F5F9; border: 1px solid #2C323C; outline: none; padding: 3px; font-size: 12px; font-weight: 500; }"
+            "QListView::item, QAbstractItemView::item { background-color: #181B21; color: #F1F5F9; padding: 7px 10px; min-height: 24px; border-radius: 4px; }"
+            "QListView::item:hover, QListView::item:selected, QAbstractItemView::item:hover, QAbstractItemView::item:selected { background-color: #3B82F6; color: #FFFFFF; font-weight: 700; }"
         )
         for cb in (
             self.cb_resolution, self.cb_quality, self.cb_fps,
@@ -417,7 +417,7 @@ class ExportVideoDialog(QDialog):
         left_v.setSpacing(8)
 
         lbl_pv_title = QLabel("👁️ មើលវីដេអូសាកល្បងមុននឹង Export (Preview Before Export)")
-        lbl_pv_title.setStyleSheet("color: #00E5FF; font-weight: bold; font-size: 11px;")
+        lbl_pv_title.setStyleSheet("color: #3B82F6; font-weight: bold; font-size: 11px;")
         left_v.addWidget(lbl_pv_title)
 
         # Video Player Widget
@@ -441,9 +441,9 @@ class ExportVideoDialog(QDialog):
         self.slider_time = QSlider(Qt.Horizontal)
         self.slider_time.setRange(0, 1000)
         self.slider_time.setStyleSheet("""
-            QSlider::groove:horizontal { height: 4px; background: #252A36; border-radius: 2px; }
-            QSlider::sub-page:horizontal { background: #00E5FF; border-radius: 2px; }
-            QSlider::handle:horizontal { width: 12px; margin-top: -4px; margin-bottom: -4px; border-radius: 6px; background: #00E5FF; }
+            QSlider::groove:horizontal { height: 4px; background: #2C323C; border-radius: 2px; }
+            QSlider::sub-page:horizontal { background: #3B82F6; border-radius: 2px; }
+            QSlider::handle:horizontal { width: 12px; margin-top: -4px; margin-bottom: -4px; border-radius: 6px; background: #3B82F6; }
         """)
         self.slider_time.sliderMoved.connect(self._on_seek_moved)
         ctrl_box.addWidget(self.slider_time, 1)
@@ -468,7 +468,7 @@ class ExportVideoDialog(QDialog):
 
         self.chk_live_overlay = QCheckBox("👁️ បង្ហាញអក្សររត់ ម៉ាស់ ឡូហ្គោ & LUTs លើ Preview (Live WYSIWYG)")
         self.chk_live_overlay.setChecked(True)
-        self.chk_live_overlay.setStyleSheet("color: #00E5FF; font-weight: 600; font-size: 11px;")
+        self.chk_live_overlay.setStyleSheet("color: #3B82F6; font-weight: 600; font-size: 11px;")
         self.chk_live_overlay.toggled.connect(self._toggle_preview_overlay)
         left_v.addWidget(self.chk_live_overlay)
 
@@ -484,7 +484,7 @@ class ExportVideoDialog(QDialog):
         right_v.setSpacing(10)
 
         lbl_opt_title = QLabel("⚙️ កំណត់គុណភាពវីដេអូនាំចេញ (Export Settings)")
-        lbl_opt_title.setStyleSheet("color: #10B981; font-weight: bold; font-size: 12px;")
+        lbl_opt_title.setStyleSheet("color: #F1F5F9; font-weight: bold; font-size: 12px;")
         right_v.addWidget(lbl_opt_title)
 
         # Scrollable settings body so nothing ever gets squished on any screen height
@@ -574,15 +574,15 @@ class ExportVideoDialog(QDialog):
         ac_card = QFrame()
         ac_card.setObjectName("AcCard")
         ac_card.setStyleSheet(
-            "QFrame#AcCard { background: rgba(0, 229, 255, 0.05); "
-            "border: 1px solid rgba(0, 229, 255, 0.28); border-radius: 8px; }"
+            "QFrame#AcCard { background: rgba(59, 130, 246, 0.06); "
+            "border: 1px solid rgba(59, 130, 246, 0.30); border-radius: 8px; }"
         )
         ac_v = QVBoxLayout(ac_card)
         ac_v.setContentsMargins(10, 9, 10, 9)
         ac_v.setSpacing(7)
 
         self.chk_anti_copyright = QCheckBox("🛡️ បើក AI Anti-Copyright (កាត់ផ្តាច់ Content ID)")
-        self.chk_anti_copyright.setStyleSheet("font-weight: 700; color: #00E5FF; font-size: 11.5px;")
+        self.chk_anti_copyright.setStyleSheet("font-weight: 700; color: #3B82F6; font-size: 11.5px;")
         ac_v.addWidget(self.chk_anti_copyright)
 
         ac_row = QHBoxLayout()
@@ -608,18 +608,23 @@ class ExportVideoDialog(QDialog):
 
         self.chk_ac_blur = QCheckBox("🌫️ Auto-Blur អក្សរចិន (បាំងអក្សររត់ចិនស្វ័យប្រវត្តិ)")
         self.chk_ac_blur.setToolTip("បាំង Blur លើតំបន់អក្សររត់ចិនដោយស្វ័យប្រវត្តិកំឡុងពេល Render")
-        self.chk_ac_blur.setStyleSheet("font-size: 11px; color: #00E5FF; font-weight: 600;")
+        self.chk_ac_blur.setStyleSheet("font-size: 11px; color: #F1F5F9; font-weight: 600;")
         ac_v.addWidget(self.chk_ac_blur)
 
         self.chk_timed_blur = QCheckBox("⏱️ Blur តាមម៉ោង និងទីតាំង (Auto Timed Blur — 0% Blur ពេលគ្មានអក្សរ)")
         self.chk_timed_blur.setToolTip("បាំង Blur តែពេលមានអក្សរលោតលើអេក្រង់ — ពេលគ្មានអក្សរ វីដេអូដើរច្បាស់ ១០០% (Direct Pass-Through)")
-        self.chk_timed_blur.setStyleSheet("font-size: 11px; color: #34D399; font-weight: 700;")
+        self.chk_timed_blur.setStyleSheet("font-size: 11px; color: #F1F5F9; font-weight: 600;")
         ac_v.addWidget(self.chk_timed_blur)
 
         self.chk_hd_upscale = QCheckBox("✨ Smart HD Clarity Enhancer (កែរូបភាពឲ្យច្បាស់មុត 1080p Lanczos)")
         self.chk_hd_upscale.setToolTip("បំបាត់ Noise និងបន្ថែមភាពច្បាស់មុត (hqdn3d + unsharp) លើវីដេអូនាំចេញ")
-        self.chk_hd_upscale.setStyleSheet("font-size: 11px; color: #FBBF24; font-weight: 700;")
+        self.chk_hd_upscale.setStyleSheet("font-size: 11px; color: #94A3B8; font-weight: 600;")
         ac_v.addWidget(self.chk_hd_upscale)
+
+        self.chk_burn_subs = QCheckBox("💬 ដុតជាប់អក្សរខ្មែរចូលវីដេអូ (Burn Khmer Subtitles)")
+        self.chk_burn_subs.setToolTip("បើក/បិទការដុតអក្សររត់ខ្មែរចូលក្នុងវីដេអូនាំចេញ និងលើ Live Preview")
+        self.chk_burn_subs.setStyleSheet("font-size: 11px; color: #F1F5F9; font-weight: 600;")
+        ac_v.addWidget(self.chk_burn_subs)
 
         s_v.addWidget(ac_card)
         s_v.addStretch()
@@ -639,6 +644,7 @@ class ExportVideoDialog(QDialog):
         self.chk_ac_blur.setChecked(bool(init_edits.get("auto_blur_chinese", 1)))
         self.chk_timed_blur.setChecked(bool(init_edits.get("auto_timed_blur", 1)))
         self.chk_hd_upscale.setChecked(bool(init_edits.get("hd_upscale_enabled", 0)))
+        self.chk_burn_subs.setChecked(bool(init_edits.get("burn_subs", 0)))
         lut_id = init_edits.get("lut_preset", "none")
         idx_lut = self.cb_lut_preset.findData(lut_id)
         if idx_lut >= 0:
@@ -670,7 +676,7 @@ class ExportVideoDialog(QDialog):
 
         self.chk_export_social_pack = QCheckBox("📲 រក្សាទុក Social Pack (.txt && .json) ជាមួយវីដេអូ (3 Viral Titles + Recap + Hashtags)")
         self.chk_export_social_pack.setChecked(True)
-        self.chk_export_social_pack.setStyleSheet("font-size: 10.5px; color: #A78BFA; font-weight: 700;")
+        self.chk_export_social_pack.setStyleSheet("font-size: 10.5px; color: #94A3B8; font-weight: 600;")
         right_v.addWidget(self.chk_export_social_pack)
 
         right_v.addSpacing(4)
@@ -694,14 +700,14 @@ class ExportVideoDialog(QDialog):
 
         self.btn_open_folder = QPushButton("📂 បើកថតផ្ទុក (Open Folder)")
         self.btn_open_folder.setStyleSheet(
-            "background: #181C24; border: 1px solid #343B4C; border-radius: 6px; padding: 7px 12px; color: #00E5FF; font-weight: bold; font-size: 11px;"
+            "background: #20242C; border: 1px solid #2C323C; border-radius: 6px; padding: 7px 12px; color: #F1F5F9; font-weight: bold; font-size: 11px;"
         )
         self.btn_open_folder.clicked.connect(self._open_output_folder)
         box_res_l.addWidget(self.btn_open_folder)
 
         self.btn_play_output = QPushButton("▶ ចាក់មើលវីដេអូ (Play Video)")
         self.btn_play_output.setStyleSheet(
-            "background: #181C24; border: 1px solid #343B4C; border-radius: 6px; padding: 7px 12px; color: #10B981; font-weight: bold; font-size: 11px;"
+            "background: #20242C; border: 1px solid #3B82F6; border-radius: 6px; padding: 7px 12px; color: #3B82F6; font-weight: bold; font-size: 11px;"
         )
         self.btn_play_output.clicked.connect(self._play_output_file)
         box_res_l.addWidget(self.btn_play_output)
@@ -717,7 +723,7 @@ class ExportVideoDialog(QDialog):
         self.btn_start.setFixedHeight(40)
         self.btn_start.setStyleSheet("""
             QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10B981);
+                background: #3B82F6;
                 color: #FFFFFF;
                 font-weight: 800;
                 font-size: 13px;
@@ -725,11 +731,11 @@ class ExportVideoDialog(QDialog):
                 border-radius: 6px;
             }
             QPushButton:hover {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #34D399);
+                background: #2563EB;
             }
             QPushButton:disabled {
-                background: #252A36;
-                color: #64748B;
+                background: #20242C;
+                color: #94A3B8;
             }
         """)
         self.btn_start.clicked.connect(self._start_export_process)
@@ -739,7 +745,7 @@ class ExportVideoDialog(QDialog):
         self.btn_cancel_export.setFixedHeight(40)
         self.btn_cancel_export.setFixedWidth(96)
         self.btn_cancel_export.setStyleSheet(
-            "background: #7F1D1D; color: #FFFFFF; font-weight: 700; font-size: 12px; border: 1px solid #EF4444; border-radius: 6px;"
+            "background: #20242C; color: #F1F5F9; font-weight: 700; font-size: 12px; border: 1px solid #2C323C; border-radius: 6px;"
         )
         self.btn_cancel_export.setVisible(False)
         self.btn_cancel_export.clicked.connect(self._cancel_export_process)
@@ -848,9 +854,9 @@ class ExportVideoDialog(QDialog):
         is_playing = (state == QMediaPlayer.PlayingState)
         self.btn_play.setText("⏸ Pause" if is_playing else "▶ Play")
         self.btn_play.setStyleSheet(
-            "background: #202530; border: 1px solid #00E5FF; border-radius: 4px; padding: 4px 8px; color: #00E5FF; font-weight: bold; font-size: 11px;"
+            "background: #20242C; border: 1px solid #3B82F6; border-radius: 4px; padding: 4px 8px; color: #3B82F6; font-weight: bold; font-size: 11px;"
             if is_playing else
-            "background: #181C24; border: 1px solid #343B4C; border-radius: 4px; padding: 4px 8px; color: #F4F6FB; font-weight: bold; font-size: 11px;"
+            "background: #20242C; border: 1px solid #2C323C; border-radius: 4px; padding: 4px 8px; color: #F1F5F9; font-weight: bold; font-size: 11px;"
         )
 
     def _on_player_pos_changed(self, pos_ms: int):
@@ -912,7 +918,7 @@ class ExportVideoDialog(QDialog):
             self.cb_encoder, self.cb_lut_preset, self.btn_browse, self.edit_output_path,
             self.chk_anti_copyright, self.cb_anti_copyright_level,
             self.chk_ac_flip, self.chk_ac_border, self.chk_ac_blur, self.chk_timed_blur,
-            self.chk_hd_upscale, self.chk_export_social_pack,
+            self.chk_hd_upscale, self.chk_burn_subs, self.chk_export_social_pack,
         ):
             if w is not None:
                 w.setEnabled(enabled)
@@ -938,8 +944,16 @@ class ExportVideoDialog(QDialog):
                 QMessageBox.warning(self, "Ai Summarai", f"មិនអាចបង្កើតថតផ្ទុកឯកសារបានទេ: {e}")
                 return
 
-        # Pause preview player to avoid CPU/GPU contention
-        self.player.pause()
+        # Pause & detach preview player handle cleanly so Windows releases file locks during FFmpeg export
+        self.player.stop()
+        self.player.setSource(QUrl())
+        if self.video_path and Path(self.video_path).exists():
+            try:
+                if Path(out_path).resolve() == Path(self.video_path).resolve():
+                    QMessageBox.warning(self, "Ai Summarai", "មិនអាចរក្សាទុកជាន់លើវីដេអូដើមបានទេ! សូមដាក់ឈ្មោះឯកសារថ្មី។")
+                    return
+            except Exception:
+                pass
         self._cancel_event.clear()
         self.btn_cancel_export.setEnabled(True)
 
@@ -953,7 +967,7 @@ class ExportVideoDialog(QDialog):
 
         self.progress_bar.setVisible(True)
         self.progress_bar.setValue(5)
-        self.lbl_status.setStyleSheet("color: #8E95A5; font-size: 11px;")
+        self.lbl_status.setStyleSheet("color: #94A3B8; font-size: 11px;")
         self.lbl_status.setText("កំពុងចាប់ផ្តើមរៀបចំឯកសារ Export...")
         self.box_results.setVisible(False)
 
@@ -966,19 +980,33 @@ class ExportVideoDialog(QDialog):
         edits["auto_blur_chinese"] = 1 if self.chk_ac_blur.isChecked() else 0
         edits["auto_timed_blur"] = 1 if self.chk_timed_blur.isChecked() else 0
         edits["hd_upscale_enabled"] = 1 if self.chk_hd_upscale.isChecked() else 0
+        edits["burn_subs"] = 1 if self.chk_burn_subs.isChecked() else 0
         edits["lut_preset"] = self.cb_lut_preset.currentData() or "none"
+        segments = self.db.get_segments(self.project_id) if self.db else []
+        has_voiced_clips = any(
+            s.get("tts_audio_path")
+            and Path(s["tts_audio_path"]).exists()
+            and Path(s["tts_audio_path"]).stat().st_size > 128
+            for s in segments
+        )
         keep_bgm_only = bool(edits.get("keep_bgm_only", 0))
         if keep_bgm_only:
             edits["mute_original_audio"] = 0
-            saved_bgm_pct = int(self.db.get_setting("bgm_volume_pct", "35")) if self.db else 35
+            raw_bgm_s = self.db.get_setting("bgm_volume_pct", "35") if self.db else "35"
+            try:
+                saved_bgm_pct = int(float(raw_bgm_s or 35))
+            except Exception:
+                saved_bgm_pct = 35
             bgm_vol = round(max(0.15, saved_bgm_pct / 100.0), 2) if saved_bgm_pct <= 5 else round(saved_bgm_pct / 100.0, 2)
+        elif not has_voiced_clips:
+            # No dubbed voice clips -> preserve original video audio cleanly for VideoFX / Anti-Copyright Single Export
+            edits["mute_original_audio"] = 0
+            bgm_vol = 1.0
         else:
             edits["mute_original_audio"] = 1
             bgm_vol = 0.0
         if self.db and self.project_id:
             self.db.update_project_edits(self.project_id, edits)
-
-        segments = self.db.get_segments(self.project_id) if self.db else []
         export_social = bool(hasattr(self, "chk_export_social_pack") and self.chk_export_social_pack.isChecked())
         api_url = self.db.get_setting("api_url", "https://generativelanguage.googleapis.com/v1beta/openai/") if self.db else "google-free"
         api_key = self.db.get_setting("api_key", "") if self.db else ""
@@ -1027,7 +1055,7 @@ class ExportVideoDialog(QDialog):
         self.exported_file_path = out_file
         self.progress_bar.setValue(100)
         self.lbl_status.setText(f"🎉 ជោគជ័យ! វីដេអូត្រូវបាន Export ទៅកាន់:\n{Path(out_file).name}")
-        self.lbl_status.setStyleSheet("color: #10B981; font-weight: bold; font-size: 11px;")
+        self.lbl_status.setStyleSheet("color: #3B82F6; font-weight: bold; font-size: 11px;")
 
         self._set_controls_enabled(True)
         self.btn_start.setText("✅ Export បានជោគជ័យ!")
@@ -1041,7 +1069,7 @@ class ExportVideoDialog(QDialog):
         self._set_controls_enabled(True)
         if was_cancelled:
             self.lbl_status.setText("⏹ បានបញ្ឈប់ការ Export ដោយសុវត្ថិភាព។")
-            self.lbl_status.setStyleSheet("color: #F59E0B; font-size: 11px;")
+            self.lbl_status.setStyleSheet("color: #94A3B8; font-size: 11px;")
             self.workflow_failed.emit("Export cancelled by user")
             return
         self.lbl_status.setText(f"❌ បរាជ័យក្នុងការ Export: {err_msg}")
@@ -1073,4 +1101,9 @@ class ExportVideoDialog(QDialog):
             self._worker.wait(2000)
         if hasattr(self, "player") and self.player:
             self.player.stop()
+            self.player.setSource(QUrl())
+            try:
+                self.player.setVideoOutput(None)
+            except Exception:
+                pass
         super().closeEvent(event)

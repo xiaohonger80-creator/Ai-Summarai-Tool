@@ -193,8 +193,8 @@ class TimelineCanvas(QWidget):
                 font-size: 11px;
             }
             QMenu::item:selected {
-                background-color: #202530;
-                color: #00E5FF;
+                background-color: #20242C;
+                color: #3B82F6;
             }
             QMenu::separator {
                 height: 1px;
@@ -301,14 +301,14 @@ class TimelineCanvas(QWidget):
             p.setPen(QColor("#8E95A5"))
             p.drawText(x + 3, 14, f"{sec // 60:02d}:{sec % 60:02d}")
 
-        # Track horizontal dividers
+        # Track horizontal dividers (3-Color Unified Slate + Neutral + Studio Blue)
         tracks = [
             (28, 28, "🎬 Video", QColor("#3B82F6"), self.mute_video),
-            (64, 30, "💬 KH Sub", QColor("#F59E0B"), self.mute_sub),
-            (102, 30, "🎙 KH Dub", QColor("#00E5FF"), self.mute_dub),
+            (64, 30, "💬 KH Sub", QColor("#94A3B8"), self.mute_sub),
+            (102, 30, "🎙 KH Dub", QColor("#3B82F6"), self.mute_dub),
         ]
         for y, th, _, _, _ in tracks:
-            p.setPen(QPen(QColor("#181C24"), 1))
+            p.setPen(QPen(QColor("#181B21"), 1))
             p.drawLine(left_m, y + th, w, y + th)
 
         # 3. TRACK 1: VIDEO STRIP
@@ -320,17 +320,17 @@ class TimelineCanvas(QWidget):
                 cw = cx2 - cx1
                 if cx2 < left_m or cx1 > w:
                     continue
-                p.setBrush(QColor("#1E293B") if cm["index"] % 2 == 1 else QColor("#182234"))
-                p.setPen(QPen(QColor("#38BDF8"), 1))
+                p.setBrush(QColor("#1E2430") if cm["index"] % 2 == 1 else QColor("#181C24"))
+                p.setPen(QPen(QColor("#3B82F6"), 1))
                 p.drawRoundedRect(cx1, 28, max(2, cw - 1), 26, 4, 4)
                 if cw > 34:
-                    p.setPen(QColor("#E0F2FE"))
+                    p.setPen(QColor("#F1F5F9"))
                     p.drawText(cx1 + 6, 45, f"#{cm['index']} {cm['name'][:12]}")
         else:
-            p.setBrush(QColor("#182234"))
+            p.setBrush(QColor("#1E2430"))
             p.setPen(QPen(QColor("#3B82F6"), 1))
             p.drawRoundedRect(left_m + 2, 28, max(10, w - left_m - 16), 26, 4, 4)
-            p.setPen(QColor("#93C5FD"))
+            p.setPen(QColor("#F1F5F9"))
             p.drawText(left_m + 12, 45, "🎬 Original Video Track")
 
         # 4. TRACK 2 (SUBTITLES) & TRACK 3 (KHMER DUB AUDIO)
@@ -342,23 +342,23 @@ class TimelineCanvas(QWidget):
             if x2 < left_m or x1 > w:
                 continue
 
-            # Subtitle Block (Amber with glow border when selected or currently playing)
+            # Subtitle Block (Neutral Slate, Blue highlight when selected)
             is_active = (idx == self.selected_idx or idx == getattr(self, "active_idx", -1))
             if is_active:
-                sub_col = QColor("#D97706")
-                sub_pen = QPen(QColor("#00E5FF"), 1.5)
+                sub_col = QColor("#2563EB")
+                sub_pen = QPen(QColor("#F1F5F9"), 1.5)
             else:
-                sub_col = QColor("#542B0D")
-                sub_pen = QPen(QColor("#F59E0B"), 1)
+                sub_col = QColor("#20242C")
+                sub_pen = QPen(QColor("#94A3B8"), 1)
 
             p.setBrush(sub_col)
             p.setPen(sub_pen)
             p.drawRoundedRect(x1, 65, bw, 27, 4, 4)
             if bw > 24:
-                p.setPen(QColor("#FEF3C7"))
+                p.setPen(QColor("#F1F5F9"))
                 p.drawText(x1 + 4, 83, (seg.get("kh_text") or seg.get("zh_text") or "")[:20])
 
-            # Khmer Dub Voice Audio Block (Emerald / Cyan accent with #A7F3D0 Waveform)
+            # Khmer Dub Voice Audio Block (Studio Blue accent with #93C5FD Waveform)
             tts_path = seg.get("tts_audio_path")
             has_tts = False
             if tts_path:
@@ -375,19 +375,19 @@ class TimelineCanvas(QWidget):
                         cache[tts_key] = has_tts
             if has_tts:
                 if is_active:
-                    dub_col = QColor("#059669")
-                    dub_pen = QPen(QColor("#00E5FF"), 1.5)
+                    dub_col = QColor("#2563EB")
+                    dub_pen = QPen(QColor("#F1F5F9"), 1.5)
                 else:
-                    dub_col = QColor("#064E3B")
-                    dub_pen = QPen(QColor("#10B981"), 1)
+                    dub_col = QColor("#1B2840")
+                    dub_pen = QPen(QColor("#3B82F6"), 1)
 
                 p.setBrush(dub_col)
                 p.setPen(dub_pen)
                 p.drawRoundedRect(x1, 103, bw, 27, 4, 4)
 
-                # Draw stylized audio waveform vertical bars (#A7F3D0)
+                # Draw stylized audio waveform vertical bars (#93C5FD)
                 if bw > 14:
-                    p.setPen(QPen(QColor("#A7F3D0"), 1))
+                    p.setPen(QPen(QColor("#93C5FD"), 1))
                     y_mid = 103 + 13
                     wf_start = x1 + 4
                     wf_end = x1 + bw - 4
@@ -398,37 +398,37 @@ class TimelineCanvas(QWidget):
                         p.drawLine(bx, y_mid - h_amp // 2, bx, y_mid + h_amp // 2)
                         bx += 3
                 if bw > 28:
-                    p.setPen(QColor("#D1FAE5"))
+                    p.setPen(QColor("#F1F5F9"))
                     p.drawText(x1 + 4, 121, "🎙️ Dub")
             elif seg.get("kh_text") or seg.get("zh_text"):
-                # Unvoiced / Missing audio with text -> Dashed Red Warning Block (#F87171)
-                p.setBrush(QColor(239, 68, 68, 35))
-                p.setPen(QPen(QColor("#F87171"), 1.2, Qt.DashLine))
+                # Unvoiced / Missing audio with text -> Muted Dashed Slate Block
+                p.setBrush(QColor(148, 163, 184, 24))
+                p.setPen(QPen(QColor("#94A3B8"), 1, Qt.DashLine))
                 p.drawRoundedRect(x1, 103, bw, 27, 4, 4)
                 if bw > 24:
-                    p.setPen(QColor("#FCA5A5"))
+                    p.setPen(QColor("#94A3B8"))
                     p.drawText(x1 + 4, 120, "⚠️ Missing")
 
-        # SFX Events (Cyber Violet pill)
+        # SFX Events (Neutral Dark Blue-Slate pill)
         if self.sfx_events:
             p.setFont(self._font_sfx)
             for sfx in self.sfx_events:
                 sx = int(self._ms_to_x(sfx.get("start_ms") or 0))
                 if sx + 42 < left_m or sx > w:
                     continue
-                p.setBrush(QColor("#6D28D9"))
-                p.setPen(QPen(QColor("#A78BFA"), 1))
+                p.setBrush(QColor("#20242C"))
+                p.setPen(QPen(QColor("#3B82F6"), 1))
                 p.drawRoundedRect(sx, 107, 42, 21, 4, 4)
-                p.setPen(QColor("#EDE9FE"))
+                p.setPen(QColor("#F1F5F9"))
                 p.drawText(sx + 4, 121, "🔔SFX")
 
-        # 5. PLAYHEAD NEEDLE (2px Electric Cyan)
+        # 5. PLAYHEAD NEEDLE (2px Studio Blue)
         px = int(self._ms_to_x(self.current_ms))
-        p.setPen(QPen(QColor("#00E5FF"), 2))
+        p.setPen(QPen(QColor("#3B82F6"), 2))
         p.drawLine(px, 0, px, h)
 
         # Top scrubber handle triangle
-        p.setBrush(QColor("#00E5FF"))
+        p.setBrush(QColor("#3B82F6"))
         p.setPen(Qt.NoPen)
         p.drawPolygon([
             QPoint(px - 6, 0),
@@ -458,8 +458,8 @@ class TimelineCanvas(QWidget):
             p.drawText(8, y + 19, label)
 
             # Mute / Solo Pills on right edge of header
-            m_col = QColor("#EF4444") if is_muted else QColor("#252A36")
-            m_text_col = QColor("#FFFFFF") if is_muted else QColor("#8E95A5")
+            m_col = QColor("#3B82F6") if is_muted else QColor("#20242C")
+            m_text_col = QColor("#FFFFFF") if is_muted else QColor("#94A3B8")
             p.setBrush(m_col)
             p.setPen(Qt.NoPen)
             p.drawRoundedRect(left_m - 34, y + 6, 14, 16, 3, 3)
@@ -507,37 +507,37 @@ class CapCutTimelineWidget(QWidget):
         self.btn_play_tl = QPushButton("▶ Play")
         self.btn_play_tl.setToolTip("Play / Pause Video (Space)")
         self.btn_play_tl.setStyleSheet(
-            "background: #181C24; border: 1px solid #343B4C; border-radius: 4px; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #F4F6FB;"
+            "background: #20242C; border: 1px solid #2C323C; border-radius: 4px; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #F1F5F9;"
         )
         self.btn_play_tl.clicked.connect(self.play_pause_requested.emit)
 
         self.btn_select = QPushButton("🖱️ Select (V)")
-        self.btn_select.setStyleSheet("background: #181C24; border: 1px solid #343B4C; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 700; color: #00E5FF;")
+        self.btn_select.setStyleSheet("background: #20242C; border: 1px solid #3B82F6; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 700; color: #F1F5F9;")
 
         self.btn_split = QPushButton("✂️ Razor (C)")
-        self.btn_split.setStyleSheet("background: #181C24; border: 1px solid #252A36; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 600; color: #8E95A5;")
+        self.btn_split.setStyleSheet("background: #20242C; border: 1px solid #2C323C; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 600; color: #94A3B8;")
 
         self.btn_snap = QPushButton("🧲 Snap: ON")
-        self.btn_snap.setStyleSheet("background: #181C24; border: 1px solid #252A36; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 600; color: #34D399;")
+        self.btn_snap.setStyleSheet("background: #20242C; border: 1px solid #2C323C; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 600; color: #F1F5F9;")
 
         self.btn_fill_gaps = QPushButton("🔍 Fill Gaps (បំពេញចន្លោះ)")
         self.btn_fill_gaps.setToolTip("ស្កេន និងបកប្រែបំពេញចន្លោះទំនេរទាំងអស់លើ Timeline (Scan & Fill Gaps)")
         self.btn_fill_gaps.setStyleSheet(
-            "background: #181C24; border: 1px solid #7C3AED; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 700; color: #C4B5FD;"
+            "background: #20242C; border: 1px solid #2C323C; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 600; color: #F1F5F9;"
         )
         self.btn_fill_gaps.clicked.connect(self.fill_gaps_clicked.emit)
 
         self.btn_dub_missing = QPushButton("🎙️ Dub Missing")
         self.btn_dub_missing.setToolTip("បង្កើតសំឡេងតែជួរណាដែលខ្វះ ឬបរាជ័យ (Dub Missing Audio)")
         self.btn_dub_missing.setStyleSheet(
-            "background: #181C24; border: 1px solid #10B981; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 700; color: #34D399;"
+            "background: #20242C; border: 1px solid #2C323C; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 600; color: #F1F5F9;"
         )
         self.btn_dub_missing.clicked.connect(self.dub_missing_clicked.emit)
 
         self.btn_auto_sfx = QPushButton("🎵 Auto-Place Emotion SFX && BGM")
         self.btn_auto_sfx.setToolTip("🎵 ដាក់ភ្លេង & Effect ស្វ័យប្រវត្តិតាមអារម្មណ៍សាច់រឿង (Shock / Sad / Action / Funny / Romantic)")
         self.btn_auto_sfx.setStyleSheet(
-            "background: #1E1630; border: 1px solid #A78BFA; border-radius: 4px; padding: 3px 9px; font-size: 11px; font-weight: 700; color: #DDD6FE;"
+            "background: #20242C; border: 1px solid #2C323C; border-radius: 4px; padding: 3px 9px; font-size: 11px; font-weight: 600; color: #F1F5F9;"
         )
         self.btn_auto_sfx.clicked.connect(self.auto_sfx_clicked.emit)
 
@@ -585,9 +585,9 @@ class CapCutTimelineWidget(QWidget):
         if hasattr(self, "btn_play_tl"):
             self.btn_play_tl.setText("⏸ Pause" if is_playing else "▶ Play")
             self.btn_play_tl.setStyleSheet(
-                "background: #252A36; border: 1px solid #00E5FF; border-radius: 4px; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #00E5FF;"
+                "background: #3B82F6; border: 1px solid #3B82F6; border-radius: 4px; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #FFFFFF;"
                 if is_playing else
-                "background: #181C24; border: 1px solid #343B4C; border-radius: 4px; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #F4F6FB;"
+                "background: #20242C; border: 1px solid #2C323C; border-radius: 4px; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #F1F5F9;"
             )
 
     def wheelEvent(self, event):
