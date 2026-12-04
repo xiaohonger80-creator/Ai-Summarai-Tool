@@ -20,12 +20,14 @@ from PySide6.QtWidgets import QApplication
 from core.database import Database
 from core.deep_diagnostic import DeepToolDiagnostic
 from core.free_ai_providers import FREE_AI_PROVIDERS, TOOL_LINKS, FreeAIRouter, detect_provider_for_key
+from core.legacy_bridge import LegacyCompatibilityAdapter
 from core.media_engine import MediaEngine
 from core.project_manager import ProjectManager
 from core.translator import ZHtoKHTranslator
 from core.translators.providers import UnifiedLLMClient
 from ui.api_pool_dialog import APIKeyPoolDialog
 from ui.dialogs.deep_diagnostic_dialog import DeepDiagnosticDialog
+from ui.timeline_widget import CapCutTimelineWidget
 from ui.video_editor import VideoPreviewEditor
 from ui.workflow_view import WorkflowViewDialog
 
@@ -195,6 +197,114 @@ class E2EFullScanToExportTests(unittest.TestCase):
         btn_fix.click()
         self.assertEqual(triggered, ["open_api_keys"])
         dlg.close()
+
+    def test_04_reload_old_dubbed_project_timeline_and_null_edits_recovery(self):
+        """
+        Regression test for reopening old dubbed projects & .vfxproj files:
+          1. TimelineCanvas paints all track headers (0..112px) and Sub/Dub tracks cleanly
+             without NameError(Path) when dubbed segments exist.
+          2. VideoPreviewEditor.load_project_edits() handles NULL legacy columns cleanly.
+          3. Database.save_project_edits / get_masks / insert_segments preserve dubbed paths
+             across SQLite & .vfxproj round-trips.
+        """
+        dub_wav = self.tmp_dir / "line_001.wav"
+        dub_wav.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt ")
+
+        # 1. Verify Timeline widget paints headers, subtitle clips & dub clips cleanly
+        tl = CapCutTimelineWidget()
+        try:
+            tl.resize(920, 150)
+            tl.canvas.resize(920, 122)
+            segs = [
+                {"id": 1, "start_ms": 0, "end_ms": 18000, "zh_text": "你好", "kh_text": "សួស្តី", "tts_audio_path": str(dub_wav), "status": "Voiced"},
+                {"id": 2, "start_ms": 20000, "end_ms": 42000, "zh_text": "再见", "kh_text": "លាហើយ", "tts_audio_path": str(self.tmp_dir / "missing.wav"), "status": "Translated"},
+            ]
+            # Add many extra lines (like a 1471-line full movie) + malformed None row
+            for i in range(3, 252):
+                st = i * 2200
+                segs.append({"id": i, "start_ms": st, "end_ms": st + 1600, "zh_text": "A", "kh_text": "ខ", "tts_audio_path": str(dub_wav) if i % 2 == 0 else ""})
+            segs.append({"id": 999, "start_ms": None, "end_ms": None, "zh_text": "", "kh_text": ""})
+
+            tl.set_data(600000, segs)
+            tl.set_position(599999)
+            tl.set_position(1500)
+            self.assertIn(str(dub_wav), tl.canvas._tts_exists_cache)
+            self.assertTrue(tl.canvas._tts_exists_cache[str(dub_wav)])
+
+            pix = tl.canvas.grab()
+            img = pix.toImage()
+            self.assertFalse(img.isNull())
+            # Left track-header panel (0..112px): background is dark slate (#131822 -> rgb(19, 24, 34)),
+            # painted track labels/M/S buttons produce non-background brighter pixels in header rows.
+            header_colors = {
+                img.pixelColor(x, y).rgb()
+                for x in range(8, 108, 4)
+                for y in range(28, 114, 4)
+            }
+            self.assertGreater(len(header_colors), 3, "Left track headers failed to paint!")
+
+            # Subtitle & KH Dub track region (x > 118) must paint colored clip blocks (not uniform empty slate)
+            track_colors = {
+                img.pixelColor(x, y).rgb()
+                for x in range(120, 420, 8)
+                for y in range(58, 114, 6)
+            }
+            self.assertGreater(len(track_colors), 3, "Subtitle/Dub timeline clips failed to paint!")
+        finally:
+            tl.close()
+
+        # 2. Old DB NULL columns + save_project_edits + get_masks + insert_segments
+        db = Database(self.tmp_dir / "legacy_old.db")
+        try:
+            pid = db.create_project("Legacy_Drama_Ep01", "", "voice")
+            edits = db.get_project_edits(pid)
+            with db.conn:
+                db.conn.execute(
+                    """UPDATE project_edits
+                       SET logo_scale=NULL, logo_opacity=NULL, sub_style=NULL, sub_y=NULL,
+                           sub_font_size=NULL, brightness=NULL, contrast=NULL, saturation=NULL,
+                           custom_bgm_vol=NULL, dub_volume=NULL
+                       WHERE project_id=?""",
+                    (pid,),
+                )
+            null_edits = db.get_project_edits(pid)
+            null_edits["ducking_db"] = None
+            null_edits["sub_outline"] = None
+            null_edits["lut_preset"] = None
+            null_edits["burn_subs"] = 1
+
+            vpe = VideoPreviewEditor()
+            try:
+                vpe.segments = segs[-3:]  # includes None start_ms/end_ms row
+                vpe.load_project_edits(null_edits)
+                self.assertEqual(vpe.spin_font.value(), 24)
+            finally:
+                vpe._wm_anim_timer.stop()
+                vpe.close()
+
+            db.save_project_edits(pid, {"masks_json": json.dumps([{"id": "m1", "x": 0.05, "y": 0.75, "w": 0.9, "h": 0.2, "enabled": True}])})
+            self.assertEqual(len(db.get_masks(pid)), 1)
+
+            db.insert_segments(
+                pid,
+                [{"start_ms": 0, "end_ms": 2000, "zh_text": "你好", "kh_text": "សួស្តី", "tts_audio_path": str(dub_wav), "status": "Voiced"}],
+            )
+            saved_segs = db.get_segments(pid)
+            self.assertEqual(len(saved_segs), 1)
+            self.assertEqual(saved_segs[0]["tts_audio_path"], str(dub_wav))
+
+            # 3. .vfxproj save -> reload -> SQLite restore preserves dubbed audio path
+            vfx_file = str(self.tmp_dir / "legacy_restore.vfxproj")
+            ProjectManager.save_project(vfx_file, "", saved_segs, {"text_wm_direction": "left_right"})
+            loaded_proj = ProjectManager.load_project(vfx_file)
+            restored_rows = LegacyCompatibilityAdapter.to_sqlite_segments(loaded_proj["segments"])
+            pid2 = db.create_project("Restored_VFX", "", "voice")
+            db.insert_segments(pid2, restored_rows)
+            reloaded_segs = db.get_segments(pid2)
+            self.assertEqual(len(reloaded_segs), 1)
+            self.assertEqual(reloaded_segs[0]["tts_audio_path"], str(dub_wav))
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":

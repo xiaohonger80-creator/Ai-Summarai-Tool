@@ -2409,9 +2409,9 @@ class VideoPreviewEditor(QWidget):
             self.step_ms(-5000)
             return
         cur = self.player.position()
-        prev_items = [s for s in self.segments if s["start_ms"] < cur - 400]
+        prev_items = [s for s in self.segments if int(s.get("start_ms") or 0) < cur - 400]
         target = prev_items[-1] if prev_items else self.segments[0]
-        self.seek_to_ms(target["start_ms"])
+        self.seek_to_ms(int(target.get("start_ms") or 0))
 
     def next_segment(self):
         """ប៊ូតុង >| សម្រាប់លោតទៅជួរអត្ថបទបន្ទាប់"""
@@ -2419,9 +2419,9 @@ class VideoPreviewEditor(QWidget):
             self.step_ms(5000)
             return
         cur = self.player.position()
-        next_items = [s for s in self.segments if s["start_ms"] > cur + 150]
+        next_items = [s for s in self.segments if int(s.get("start_ms") or 0) > cur + 150]
         if next_items:
-            self.seek_to_ms(next_items[0]["start_ms"])
+            self.seek_to_ms(int(next_items[0].get("start_ms") or 0))
 
     def _on_dur_changed(self, dur_ms: int):
         self.timeline.setRange(0, max(1, dur_ms))
@@ -2461,7 +2461,7 @@ class VideoPreviewEditor(QWidget):
         active_seg = None
         if getattr(self, "segments", None):
             for s in self.segments:
-                if int(s.get("start_ms", 0)) <= pos_ms <= int(s.get("end_ms", 0)):
+                if int(s.get("start_ms") or 0) <= pos_ms <= int(s.get("end_ms") or 0):
                     active_seg = s
                     break
         is_text_active = active_seg is not None
@@ -3030,6 +3030,12 @@ class VideoPreviewEditor(QWidget):
             self.edits_changed.emit(dict(self.edits))
 
     # --- Overlays & Visual Sync ---
+    def load_project_edits(self, edits: dict):
+        """Reloads project edits safely and refreshes inspector controls + live overlays."""
+        self.edits = dict(edits or {})
+        self._load_edits_into_controls()
+        self.update()
+
     def _load_edits_into_controls(self):
         self._loading_edits = True
         try:
@@ -3047,8 +3053,8 @@ class VideoPreviewEditor(QWidget):
         ):
             w.blockSignals(True)
 
-        l_scale = int(self.edits.get("logo_scale", 0.15) * 100)
-        l_opac = int(self.edits.get("logo_opacity", 0.90) * 100)
+        l_scale = int(round(float(self.edits.get("logo_scale") if self.edits.get("logo_scale") is not None else 0.15) * 100))
+        l_opac = int(round(float(self.edits.get("logo_opacity") if self.edits.get("logo_opacity") is not None else 0.90) * 100))
         self.sl_logo_scale.setValue(l_scale)
         self.sl_logo_opacity.setValue(l_opac)
         if hasattr(self, "lbl_logo_scale_val"):
@@ -3058,7 +3064,7 @@ class VideoPreviewEditor(QWidget):
         self.chk_burn_subs.setChecked(bool(self.edits.get("burn_subs", 0)))
 
         # Subtitle style & category loading
-        cur_st = self.edits.get("sub_style", "classic_box")
+        cur_st = str(self.edits.get("sub_style") or "classic_box")
         st_info = get_sub_style(cur_st)
         cur_cat = st_info.get("category", "all")
         self.combo_sub_cat.blockSignals(True)
@@ -3076,28 +3082,40 @@ class VideoPreviewEditor(QWidget):
                 break
         self.combo_sub_style.blockSignals(False)
 
-        self.sl_sub_y.setValue(int(self.edits.get("sub_y", 0.85) * 100))
-        self.spin_font.setValue(int(self.edits.get("sub_font_size", 24)))
+        sub_y_val = self.edits.get("sub_y")
+        self.sl_sub_y.setValue(int(round(float(0.85 if sub_y_val is None else sub_y_val) * 100)))
+        font_sz_val = self.edits.get("sub_font_size")
+        self.spin_font.setValue(int(24 if font_sz_val is None else font_sz_val))
         if hasattr(self, "spin_outline"):
-            self.spin_outline.setValue(int(self.edits.get("sub_outline", 2)))
-        self.chk_sub_bg.setChecked(bool(self.edits.get("sub_bg", 1)))
-        self.sl_bright.setValue(int(self.edits.get("brightness", 0.0) * 100))
-        self.sl_contrast.setValue(int(self.edits.get("contrast", 1.0) * 100))
-        self.sl_sat.setValue(int(self.edits.get("saturation", 1.0) * 100))
-        self.sl_custom_bgm.setValue(int(float(self.edits.get("custom_bgm_vol", 0.25)) * 100))
+            out_val = self.edits.get("sub_outline")
+            self.spin_outline.setValue(int(2 if out_val is None else out_val))
+        sub_bg_val = self.edits.get("sub_bg")
+        self.chk_sub_bg.setChecked(bool(1 if sub_bg_val is None else sub_bg_val))
+        br_val = self.edits.get("brightness")
+        co_val = self.edits.get("contrast")
+        sa_val = self.edits.get("saturation")
+        bgm_val = self.edits.get("custom_bgm_vol")
+        self.sl_bright.setValue(int(round(float(0.0 if br_val is None else br_val) * 100)))
+        self.sl_contrast.setValue(int(round(float(1.0 if co_val is None else co_val) * 100)))
+        self.sl_sat.setValue(int(round(float(1.0 if sa_val is None else sa_val) * 100)))
+        self.sl_custom_bgm.setValue(int(round(float(0.25 if bgm_val is None else bgm_val) * 100)))
         if hasattr(self, "lbl_orig_vol"):
             self.lbl_orig_vol.setText(f"{self.sl_custom_bgm.value()}%")
-        self.chk_ducking.setChecked(bool(self.edits.get("auto_ducking", 1)))
+        duck_on = self.edits.get("auto_ducking")
+        self.chk_ducking.setChecked(bool(1 if duck_on is None else duck_on))
         if hasattr(self, "sl_ducking_reduction"):
-            self.sl_ducking_reduction.setValue(int(self.edits.get("ducking_db", -18)))
+            duck_db = self.edits.get("ducking_db")
+            self.sl_ducking_reduction.setValue(int(-18 if duck_db is None else duck_db))
             self.lbl_ducking_db.setText(f"{self.sl_ducking_reduction.value()} dB")
         if hasattr(self, "sl_dub_vol"):
-            self.sl_dub_vol.setValue(int(float(self.edits.get("dub_volume", 1.15)) * 100))
+            dub_vol = self.edits.get("dub_volume")
+            self.sl_dub_vol.setValue(int(round(float(1.15 if dub_vol is None else dub_vol) * 100)))
             self.lbl_dub_vol.setText(f"{self.sl_dub_vol.value()}%")
         if hasattr(self, "chk_normalize"):
-            self.chk_normalize.setChecked(bool(self.edits.get("normalize_lufs", 1)))
-        self._set_duck_smoothness(self.edits.get("ducking_smoothness", "smooth"))
-        self._set_voice_fx(self.edits.get("voice_fx", "clean"))
+            norm_val = self.edits.get("normalize_lufs")
+            self.chk_normalize.setChecked(bool(1 if norm_val is None else norm_val))
+        self._set_duck_smoothness(str(self.edits.get("ducking_smoothness") or "smooth"))
+        self._set_voice_fx(str(self.edits.get("voice_fx") or "clean"))
 
         for k, c in getattr(self, "preset_cards", {}).items():
             c.set_selected(k == cur_st)
@@ -3365,9 +3383,10 @@ class VideoPreviewEditor(QWidget):
                 item.setVisible(False)
 
         # 3. Visual preview tint for selected 20+ LUT Preset + Brightness slider
-        lut_info = get_lut_preset(self.edits.get("lut_preset", "none"))
+        lut_info = get_lut_preset(str(self.edits.get("lut_preset") or "none"))
         lr, lg, lb, la = lut_info.get("preview_tint", (0, 0, 0, 0))
-        b = self.edits.get("brightness", 0.0)
+        raw_b = self.edits.get("brightness")
+        b = float(0.0 if raw_b is None else raw_b)
         if la > 0:
             if b > 0:
                 lr = min(255, int(lr + b * 120))
@@ -3413,7 +3432,9 @@ class VideoPreviewEditor(QWidget):
 
         active_text = ""
         for seg in self.segments:
-            if seg["start_ms"] <= pos_ms <= seg["end_ms"]:
+            s_start = int(seg.get("start_ms") or 0)
+            s_end = int(seg.get("end_ms") or 0)
+            if s_start <= pos_ms <= s_end:
                 active_text = (seg.get("kh_text") or seg.get("zh_text") or "").strip()
                 break
 
@@ -3429,12 +3450,14 @@ class VideoPreviewEditor(QWidget):
             self._last_sub_cache_key = None
             return
 
-        font_px = max(10, int(self.edits.get("sub_font_size", 24) * 0.65))
-        sub_y = self.edits.get("sub_y", 0.85)
-        sub_style = self.edits.get("sub_style", "classic_box")
+        raw_fs = self.edits.get("sub_font_size")
+        raw_sy = self.edits.get("sub_y")
+        font_px = max(10, int(float(24 if raw_fs is None else raw_fs) * 0.65))
+        sub_y = float(0.85 if raw_sy is None else raw_sy)
+        sub_style = str(self.edits.get("sub_style") or "classic_box")
         sub_font_family = (self.edits.get("sub_font_family") or "").strip()
-        sub_color = self.edits.get("sub_color", "#FFFFFF")
-        sub_bg = self.edits.get("sub_bg", 1)
+        sub_color = str(self.edits.get("sub_color") or "#FFFFFF")
+        sub_bg = 1 if self.edits.get("sub_bg") is None else self.edits.get("sub_bg")
         sub_outline = self.edits.get("sub_outline", 2)
 
         cache_key = (
@@ -3613,8 +3636,8 @@ class VideoPreviewEditor(QWidget):
         self.edits_changed.emit(dict(self.edits))
 
     def _update_trim_label(self):
-        s = self.edits.get("trim_start_ms", 0)
-        e = self.edits.get("trim_end_ms", 0)
+        s = int(self.edits.get("trim_start_ms") or 0)
+        e = int(self.edits.get("trim_end_ms") or 0)
         if s == 0 and e == 0:
             self.lbl_trim_info.setText("Full Video (No Trim)")
         else:

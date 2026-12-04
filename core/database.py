@@ -554,6 +554,23 @@ class Database:
                 finally:
                     cur.close()
 
+    def save_project_edits(self, project_id: int, edits_dict: dict = None, **fields):
+        """Backward/UI-compatible alias for update_project_edits."""
+        self.update_project_edits(project_id, edits_dict=edits_dict, **fields)
+
+    def get_masks(self, project_id: int) -> List[Dict[str, Any]]:
+        """Safely decodes saved mask regions from project_edits.masks_json."""
+        edits = self.get_project_edits(project_id)
+        raw = edits.get("masks_json")
+        if raw:
+            try:
+                parsed = json.loads(raw) if isinstance(raw, str) else raw
+                if isinstance(parsed, list):
+                    return [m for m in parsed if isinstance(m, dict)]
+            except Exception:
+                pass
+        return []
+
     def insert_segments(self, project_id: int, items: List[Dict[str, Any]]):
         with self._lock:
             with self.conn:
@@ -561,28 +578,29 @@ class Database:
                 self.conn.executemany(
                     """INSERT INTO segments (
                            project_id, seq_index, start_ms, end_ms,
-                           zh_text, kh_text, voice_override, status, bbox_json,
+                           zh_text, kh_text, voice_override, status, tts_audio_path, bbox_json,
                            target_start_ms, target_end_ms, gap_before_ms, gap_after_ms,
                            final_start_ms, final_end_ms
                        )
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     [
                         (
                             project_id,
                             idx,
-                            item.get("start_ms", 0),
-                            item.get("end_ms", 0),
-                            item.get("zh_text", ""),
-                            item.get("kh_text", ""),
-                            item.get("voice_override", ""),
-                            item.get("status", "pending"),
-                            item.get("bbox_json", ""),
-                            item.get("target_start_ms", item.get("start_ms", 0)),
-                            item.get("target_end_ms", item.get("end_ms", 0)),
-                            item.get("gap_before_ms", 0),
-                            item.get("gap_after_ms", 0),
-                            item.get("final_start_ms", item.get("target_start_ms", item.get("start_ms", 0))),
-                            item.get("final_end_ms", item.get("target_end_ms", item.get("end_ms", 0))),
+                            int(item.get("start_ms") or 0),
+                            int(item.get("end_ms") or 0),
+                            item.get("zh_text", "") or "",
+                            item.get("kh_text", "") or "",
+                            item.get("voice_override", "") or "",
+                            item.get("status", "pending") or "pending",
+                            item.get("tts_audio_path", "") or "",
+                            item.get("bbox_json", "") or "",
+                            int(item.get("target_start_ms") if item.get("target_start_ms") is not None else (item.get("start_ms") or 0)),
+                            int(item.get("target_end_ms") if item.get("target_end_ms") is not None else (item.get("end_ms") or 0)),
+                            int(item.get("gap_before_ms") or 0),
+                            int(item.get("gap_after_ms") or 0),
+                            int(item.get("final_start_ms") if item.get("final_start_ms") is not None else (item.get("target_start_ms") if item.get("target_start_ms") is not None else (item.get("start_ms") or 0))),
+                            int(item.get("final_end_ms") if item.get("final_end_ms") is not None else (item.get("target_end_ms") if item.get("target_end_ms") is not None else (item.get("end_ms") or 0))),
                         )
                         for idx, item in enumerate(items, start=1)
                     ],

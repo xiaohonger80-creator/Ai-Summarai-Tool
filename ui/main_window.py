@@ -2148,8 +2148,9 @@ class MainWindow(QMainWindow):
                 raw_video_path = ""
                 self.status_lbl.setText("⚠️ វីដេអូដើមត្រូវបានប្តូរទីតាំង — បើកក្នុងរបៀបអត្ថបទ និងសំឡេង")
 
+        proj_name = str(proj.get("name") or f"Project {self.project_id}")
         self.video_path = raw_video_path
-        self._set_short_filename(Path(self.video_path).name if self.video_path else proj["name"])
+        self._set_short_filename(Path(self.video_path).name if self.video_path else proj_name)
         self.stack.setCurrentIndex(1)
         self._refresh_table()
 
@@ -2157,12 +2158,11 @@ class MainWindow(QMainWindow):
         segments = self.db.get_segments(self.project_id)
         
         # គណនា Duration ដោយសុវត្ថិភាពបំផុត មិនឲ្យធ្លាក់កូដជាដាច់ខាត
-        dur = 60000
+        max_end = max((int(s.get("end_ms") or 0) for s in segments), default=0) if segments else 0
+        dur = 0
         if self.video_path and Path(self.video_path).exists():
-            dur = MediaEngine.get_duration_ms(self.video_path)
-        elif segments:
-            max_end = max((int(s.get("end_ms") or 0) for s in segments), default=0)
-            dur = max(60000, max_end + 2000)
+            dur = int(MediaEngine.get_duration_ms(self.video_path) or 0)
+        dur = max(60000, dur, (max_end + 2000) if max_end else 0)
 
         # ស្វែងរកឯកសារ Preview ណាដែលមានទំហំត្រឹមត្រូវ (> 1024 bytes)
         work_dir = Path(f"data/workspace/proj_{self.project_id}")
@@ -2209,7 +2209,7 @@ class MainWindow(QMainWindow):
         self._update_encoder_badge()
         self._update_button_states()
         self.status_lbl.setText(
-            tr(self.lang, "status_proj_loaded", name=proj["name"], count=len(segments))
+            tr(self.lang, "status_proj_loaded", name=proj_name, count=len(segments))
         )
 
     def _open_reset_project_dialog(self):
@@ -3024,6 +3024,7 @@ class MainWindow(QMainWindow):
 
     def _on_integrated_load_vfxproj(self):
         from core.project_manager import ProjectManager
+        from core.legacy_bridge import LegacyCompatibilityAdapter
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Load Unified Studio Project (.vfxproj)",
@@ -3032,11 +3033,46 @@ class MainWindow(QMainWindow):
         )
         if not path or not Path(path).exists():
             return
-        data = ProjectManager.load_project(path)
-        vpath = data.get("video_path", "")
+        try:
+            data = ProjectManager.load_project(path)
+        except Exception as e:
+            QMessageBox.warning(self, "Project Load Error", f"មិនអាចអានឯកសារគម្រោង .vfxproj បានទេ៖\n{e}")
+            return
+        if not isinstance(data, dict):
+            QMessageBox.warning(self, "Project Load Error", "ទម្រង់ .vfxproj មិនត្រឹមត្រូវទេ។")
+            return
+
+        vpath = str(data.get("video_path") or "").strip()
+        if vpath and not Path(vpath).exists():
+            sibling_candidate = Path(path).parent / Path(vpath).name
+            if sibling_candidate.exists():
+                vpath = str(sibling_candidate)
+
         if vpath and Path(vpath).exists():
             self._load_video(vpath)
-        self.status_lbl.setText(f"📁 បានបើកគម្រោង .vfxproj រួចរាល់៖ {Path(path).name}")
+        else:
+            # Allow opening legacy/moved .vfxproj even when source video moved
+            self.video_path = vpath
+            self._clip_markers = []
+            self.project_id = self.db.create_project(Path(path).stem, vpath, "voice")
+            self._set_short_filename(Path(path).name)
+            self.stack.setCurrentIndex(1)
+
+        raw_segs = data.get("segments") or []
+        if self.project_id and raw_segs:
+            sqlite_segs = LegacyCompatibilityAdapter.to_sqlite_segments(raw_segs)
+            self.db.insert_segments(self.project_id, sqlite_segs)
+
+        if self.project_id and isinstance(data.get("edits"), dict):
+            self.db.update_project_edits(self.project_id, data["edits"])
+            if hasattr(self, "video_editor"):
+                self.video_editor.load_project_edits(self.db.get_project_edits(self.project_id))
+
+        self._refresh_table()
+        if not vpath or not Path(vpath).exists():
+            self.status_lbl.setText(f"📁 បានបើក .vfxproj ({len(raw_segs)} lines — វីដេអូដើមត្រូវបានផ្លាស់ទី ឬមិនមាន): {Path(path).name}")
+        else:
+            self.status_lbl.setText(f"📁 បានបើកគម្រោង .vfxproj រួចរាល់ ({len(raw_segs)} lines)៖ {Path(path).name}")
 
     def _open_speaker_mapper_dialog(self):
         """បើកផ្ទាំង Multi-Speaker Role Mapper Dialog"""
@@ -5659,7 +5695,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "timeline_tracks"):
             dur = max(1000, self.video_editor.player.duration())
             if segments:
-                dur = max(dur, segments[-1]["end_ms"] + 1000)
+                max_end = max((int(s.get("end_ms") or 0) for s in segments), default=0)
+                dur = max(dur, max_end + 1000)
             self.timeline_tracks.set_data(dur, segments)
             self.timeline_tracks.set_sfx_events(self.db.get_sfx_events(self.project_id))
         self._update_button_states()
@@ -5991,10 +6028,11 @@ class MainWindow(QMainWindow):
             return
         segments = self.db.get_segments(self.project_id)
         if 0 <= row < len(segments):
-            self.video_editor.seek_to_ms(segments[row]["start_ms"])
+            start_ms = int(segments[row].get("start_ms") or 0)
+            self.video_editor.seek_to_ms(start_ms)
             if hasattr(self, "timeline_tracks"):
                 self.timeline_tracks.selected_idx = row
-                self.timeline_tracks.set_position(segments[row]["start_ms"])
+                self.timeline_tracks.set_position(start_ms)
 
     def _on_voice_changed(self, seg_id: int, voice_code: str):
         self.db.update_segment(seg_id, voice_override=voice_code, status="Updating...")

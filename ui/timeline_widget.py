@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+from pathlib import Path
 from PySide6.QtCore import Qt, Signal, QPoint, QRectF
 from PySide6.QtGui import QPainter, QColor, QPen, QFont, QBrush
 from PySide6.QtWidgets import (
@@ -87,15 +88,28 @@ class TimelineCanvas(QWidget):
 
         new_active = -1
         for idx, seg in enumerate(self.segments):
-            if seg["start_ms"] <= self.current_ms <= seg["end_ms"]:
+            if int(seg.get("start_ms") or 0) <= self.current_ms <= int(seg.get("end_ms") or 0):
                 new_active = idx
                 break
         self.active_idx = new_active
         self.update()
 
     def set_data(self, duration_ms: int, segments: list, clip_markers: list = None):
-        self.duration_ms = max(1000, duration_ms)
-        self.segments = segments or []
+        segs = segments or []
+        max_end = max((int(s.get("end_ms") or 0) for s in segs), default=0) if segs else 0
+        self.duration_ms = max(1000, int(duration_ms or 0), max_end)
+        self.segments = segs
+        cache = {}
+        for s in segs:
+            tp = s.get("tts_audio_path")
+            if tp:
+                key = str(tp)
+                if key not in cache:
+                    try:
+                        cache[key] = Path(key).exists()
+                    except Exception:
+                        cache[key] = False
+        self._tts_exists_cache = cache
         if clip_markers is not None:
             self.clip_markers = clip_markers
         self.update()
@@ -213,10 +227,12 @@ class TimelineCanvas(QWidget):
             gap_start = 0
             gap_end = self.duration_ms
             for seg in self.segments:
-                if seg["end_ms"] <= ms and seg["end_ms"] > gap_start:
-                    gap_start = seg["end_ms"]
-                if seg["start_ms"] >= ms and seg["start_ms"] < gap_end:
-                    gap_end = seg["start_ms"]
+                s_start = int(seg.get("start_ms") or 0)
+                s_end = int(seg.get("end_ms") or 0)
+                if s_end <= ms and s_end > gap_start:
+                    gap_start = s_end
+                if s_start >= ms and s_start < gap_end:
+                    gap_end = s_start
 
             gap_dur_s = max(0.1, (gap_end - gap_start) / 1000.0)
             lbl_title = f"🔍 ស្កេន និងបកប្រែចន្លោះនេះ ({gap_dur_s:.1f}s)"
@@ -344,7 +360,19 @@ class TimelineCanvas(QWidget):
 
             # Khmer Dub Voice Audio Block (Emerald / Cyan accent with #A7F3D0 Waveform)
             tts_path = seg.get("tts_audio_path")
-            has_tts = bool(tts_path and Path(str(tts_path)).exists())
+            has_tts = False
+            if tts_path:
+                tts_key = str(tts_path)
+                cache = getattr(self, "_tts_exists_cache", None)
+                if isinstance(cache, dict) and tts_key in cache:
+                    has_tts = cache[tts_key]
+                else:
+                    try:
+                        has_tts = Path(tts_key).exists()
+                    except Exception:
+                        has_tts = False
+                    if isinstance(cache, dict):
+                        cache[tts_key] = has_tts
             if has_tts:
                 if is_active:
                     dub_col = QColor("#059669")
@@ -385,7 +413,7 @@ class TimelineCanvas(QWidget):
         if self.sfx_events:
             p.setFont(self._font_sfx)
             for sfx in self.sfx_events:
-                sx = int(self._ms_to_x(sfx["start_ms"]))
+                sx = int(self._ms_to_x(sfx.get("start_ms") or 0))
                 if sx + 42 < left_m or sx > w:
                     continue
                 p.setBrush(QColor("#6D28D9"))
