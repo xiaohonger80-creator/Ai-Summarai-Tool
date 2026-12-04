@@ -239,6 +239,16 @@ class Database:
                 ("series_profile_id", "INTEGER DEFAULT 0"),
                 ("hd_upscale_enabled", "INTEGER DEFAULT 0"),
                 ("hd_upscale_1080p", "INTEGER DEFAULT 0"),
+                ("text_wm_enabled", "INTEGER DEFAULT 0"),
+                ("text_wm_text", "TEXT DEFAULT ''"),
+                ("text_wm_direction", "TEXT DEFAULT 'left_right'"),
+                ("text_wm_x", "REAL DEFAULT 0.50"),
+                ("text_wm_y", "REAL DEFAULT 0.12"),
+                ("text_wm_size", "INTEGER DEFAULT 28"),
+                ("text_wm_color", "TEXT DEFAULT '#FFFFFF'"),
+                ("text_wm_opacity", "REAL DEFAULT 0.75"),
+                ("text_wm_speed", "INTEGER DEFAULT 120"),
+                ("text_wm_font", "TEXT DEFAULT 'Noto Sans Khmer'"),
             ]
             for col_name, col_def in new_cols:
                 try:
@@ -493,6 +503,26 @@ class Database:
                     res["hd_upscale_enabled"] = 0
                 if "hd_upscale_1080p" not in res or res["hd_upscale_1080p"] is None:
                     res["hd_upscale_1080p"] = 0
+                if "text_wm_enabled" not in res or res["text_wm_enabled"] is None:
+                    res["text_wm_enabled"] = 0
+                if "text_wm_text" not in res or res["text_wm_text"] is None:
+                    res["text_wm_text"] = ""
+                if "text_wm_direction" not in res or res["text_wm_direction"] is None:
+                    res["text_wm_direction"] = "left_right"
+                if "text_wm_x" not in res or res["text_wm_x"] is None:
+                    res["text_wm_x"] = 0.50
+                if "text_wm_y" not in res or res["text_wm_y"] is None:
+                    res["text_wm_y"] = 0.12
+                if "text_wm_size" not in res or res["text_wm_size"] is None:
+                    res["text_wm_size"] = 28
+                if "text_wm_color" not in res or res["text_wm_color"] is None:
+                    res["text_wm_color"] = "#FFFFFF"
+                if "text_wm_opacity" not in res or res["text_wm_opacity"] is None:
+                    res["text_wm_opacity"] = 0.75
+                if "text_wm_speed" not in res or res["text_wm_speed"] is None:
+                    res["text_wm_speed"] = 120
+                if "text_wm_font" not in res or res["text_wm_font"] is None:
+                    res["text_wm_font"] = "Noto Sans Khmer"
                 return res
             finally:
                 cur.close()

@@ -24,8 +24,10 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import wave
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -34,6 +36,7 @@ import numpy as np
 from config.settings import SubtitleSettings
 from core.khmer_text_prep import KhmerTextPreparator
 from core.api_pool import APIKeyPoolManager
+from core.system_monitor import get_hardware_profile
 
 CREATE_NO_WINDOW = 0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
 
@@ -213,6 +216,7 @@ class DubbingFitter:
             backend=str(self.cfg.get("stt_backend", "auto")),
         )
         self.translator_helper = translator_helper
+        self._verify_lock = threading.Lock()
 
     @staticmethod
     def probe_duration_ms(audio_path: str) -> int:
@@ -493,13 +497,14 @@ class DubbingFitter:
                 if not verify_enabled:
                     return True, last_verify, total_retries
 
-                ver = self.verifier.verify(
-                    wav_path=dest_wav,
-                    intended_text=prepared,
-                    threshold=stt_thresh,
-                    chunks_expected=len(chunks),
-                    chunks_synthesized=int(synth_res.get("chunks_ok", len(chunks))),
-                )
+                with self._verify_lock:
+                    ver = self.verifier.verify(
+                        wav_path=dest_wav,
+                        intended_text=prepared,
+                        threshold=stt_thresh,
+                        chunks_expected=len(chunks),
+                        chunks_synthesized=int(synth_res.get("chunks_ok", len(chunks))),
+                    )
                 last_verify = ver
                 if ver.get("passed"):
                     return True, ver, total_retries
@@ -579,18 +584,8 @@ class DubbingFitter:
             else:
                 Path(uncut_wav).unlink(missing_ok=True)
         elif Path(uncut_wav).exists():
-            # Apply gentle fades only, NEVER cut off words!
-            faded = self.time_stretch_pitch_kept(
-                uncut_wav,
-                raw_out_wav,
-                tempo_ratio=1.0,
-                use_rubberband=False,
-                fade_ms=int(self.cfg.get("tts_fade_ms", 15)),
-            )
-            if not faded and Path(uncut_wav).exists():
-                Path(uncut_wav).replace(raw_out_wav)
-            else:
-                Path(uncut_wav).unlink(missing_ok=True)
+            # Already normalized, faded in, and safely tail-padded during generate_complete_uncut_clip -> instant zero-spawn move!
+            Path(uncut_wav).replace(raw_out_wav)
 
         final_dur_ms = self.probe_duration_ms(raw_out_wav) or tts_dur_ms
         final_start_ms = int(plan["final_start_ms"])
@@ -615,3 +610,53 @@ class DubbingFitter:
             "strategy": str(plan["strategy"]),
             "status": status,
         }
+
+    def synthesize_and_fit_batch(
+        self,
+        tasks: List[Dict[str, Any]],
+        max_workers: Optional[int] = None,
+        cancel_event: Any = None,
+        on_item_done: Optional[Callable[[Dict[str, Any], Dict[str, Any], int, int], None]] = None,
+    ) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
+        """
+        End-to-end concurrent batch synthesis & timing fit scaled cleanly for Low-Spec PCs
+        (2-3 workers) and High-Spec PCs (5-8 workers).
+        Each task item expects: {"seg": dict, "voice_key": str, "out_wav": str, "db": Any, "speed_mult": float}.
+        """
+        if not tasks:
+            return []
+        hw = get_hardware_profile()
+        workers = max(1, min(8, int(max_workers or hw.get("tts_concurrency", 3))))
+        if self.tts_engine is not None and getattr(self.tts_engine, "_is_generate_clip_overridden", lambda: False)():
+            workers = 1
+        elif len(tasks) <= 1:
+            workers = 1
+
+        total = len(tasks)
+        results: Dict[int, Tuple[Dict[str, Any], Dict[str, Any]]] = {}
+
+        def _run_one(idx: int, task: Dict[str, Any]):
+            if cancel_event is not None and cancel_event.is_set():
+                return idx, task, {}
+            res = self.synthesize_and_fit_segment(
+                seg=task["seg"],
+                voice_key=task.get("voice_key", "female"),
+                raw_out_wav=task["out_wav"],
+                db=task.get("db"),
+                speed_mult=float(task.get("speed_mult", 1.0)),
+            )
+            return idx, task, res
+
+        completed = 0
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_run_one, idx, t) for idx, t in enumerate(tasks)]
+            for fut in as_completed(futs):
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                idx, task, res = fut.result()
+                completed += 1
+                results[idx] = (task, res)
+                if on_item_done and res:
+                    on_item_done(task, res, completed, total)
+
+        return [results[i] for i in sorted(results.keys())]

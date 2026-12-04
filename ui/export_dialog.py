@@ -131,6 +131,55 @@ class ExportPreviewOverlay(QWidget):
                     painter.setPen(sub_color)
                     painter.drawText(sub_rect, Qt.AlignHCenter | Qt.AlignVCenter | Qt.TextWordWrap, kh_text)
 
+        # 5. 🔁 Looping Text Watermark (Left-Right / Top-Bottom + Opacity + Movable)
+        if bool(edits.get("text_wm_enabled", 0)) and (edits.get("text_wm_text") or "").strip():
+            tw_txt = str(edits["text_wm_text"]).strip()
+            tw_dir = str(edits.get("text_wm_direction", "left_right") or "left_right").lower()
+            tw_opac = max(0.05, min(1.0, float(edits.get("text_wm_opacity", 0.75) or 0.75)))
+            tw_sz = max(12, int(round(int(edits.get("text_wm_size", 28) or 28) * (min(w, h) / 720.0))))
+            tw_col = QColor(str(edits.get("text_wm_color") or "#FFFFFF"))
+            if not tw_col.isValid():
+                tw_col = QColor("#FFFFFF")
+            tw_font = str(edits.get("text_wm_font") or "").strip() or "Noto Sans Khmer"
+            painter.save()
+            painter.setOpacity(tw_opac)
+            painter.setFont(QFont(tw_font, tw_sz, QFont.Bold))
+            fm = painter.fontMetrics()
+            est_w = max(60, fm.horizontalAdvance(tw_txt) + 12)
+            est_h = max(24, fm.height() + 8)
+            spd = max(30.0, float(edits.get("text_wm_speed", 120) or 120)) * (min(w, h) / 720.0)
+            t_sec = max(0.0, pos_ms / 1000.0)
+            ax = max(0.02, min(0.98, float(edits.get("text_wm_x", 0.50) or 0.50))) * w
+            ay = max(0.02, min(0.98, float(edits.get("text_wm_y", 0.12) or 0.12))) * h
+            if tw_dir == "left_right":
+                rx = int(((t_sec * spd) % (w + est_w)) - est_w)
+                ry = int(max(0, min(h - est_h, ay - est_h / 2.0)))
+            elif tw_dir == "right_left":
+                rx = int(w - ((t_sec * spd) % (w + est_w)))
+                ry = int(max(0, min(h - est_h, ay - est_h / 2.0)))
+            elif tw_dir == "top_bottom":
+                rx = int(max(0, min(w - est_w, ax - est_w / 2.0)))
+                ry = int(((t_sec * spd) % (h + est_h)) - est_h)
+            elif tw_dir == "bottom_top":
+                rx = int(max(0, min(w - est_w, ax - est_w / 2.0)))
+                ry = int(h - ((t_sec * spd) % (h + est_h)))
+            elif tw_dir == "bounce_lr":
+                u = max(20.0, w - est_w)
+                p = (t_sec * spd) % (2.0 * u)
+                rx = int(p if p <= u else (2.0 * u - p))
+                ry = int(max(0, min(h - est_h, ay - est_h / 2.0)))
+            else:
+                u = max(20.0, h - est_h)
+                p = (t_sec * spd) % (2.0 * u)
+                ry = int(p if p <= u else (2.0 * u - p))
+                rx = int(max(0, min(w - est_w, ax - est_w / 2.0)))
+            box_r = QRect(rx, ry, est_w, est_h)
+            painter.setPen(QColor(0, 0, 0, 210))
+            painter.drawText(box_r.translated(1, 1), Qt.AlignCenter, tw_txt)
+            painter.setPen(tw_col)
+            painter.drawText(box_r, Qt.AlignCenter, tw_txt)
+            painter.restore()
+
 
 class ExportWorker(QThread):
     progress = Signal(int, str)

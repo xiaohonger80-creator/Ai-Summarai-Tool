@@ -93,7 +93,10 @@ class SettingsDialog(QDialog):
             "Free Google Translate (No API Key Needed)",
             "Local Ollama (Free, Offline)",
             "OpenAI API",
-            "Google Gemini API (OpenAI-Compatible)"
+            "Google Gemini API (OpenAI-Compatible)",
+            "🌸 Pollinations Free AI (0-Key Needed — All Functions)",
+            "🚀 Groq Cloud (Free Fast API Key)",
+            "🌐 OpenRouter (:free Models API Key)",
         ])
         self.preset_combo.currentIndexChanged.connect(self._apply_preset)
 
@@ -143,11 +146,15 @@ class SettingsDialog(QDialog):
 
         # AI Models Dropdown: Latest & Recommended Models (Gemini, Local Ollama, OpenAI, Groq)
         RECOMMENDED_MODELS = [
+            ("🌸 openai (Pollinations 0-Key Free AI — Works for ALL Functions)", "openai"),
             ("🌐 google-free (Free Google Translate - No API Key Needed / មិនគិតថ្លៃ)", "google-free"),
             ("⚡ gemini-2.5-flash (Google Flagship Ultra-Fast / ឆ្លាតវៃ & លឿន)", "gemini-2.5-flash"),
             ("✨ gemini-2.0-flash (Google Standard Flash / ស្ថិរភាពខ្ពស់)", "gemini-2.0-flash"),
             ("🚀 gemini-1.5-flash (Google Long Context / សន្សំ Quota)", "gemini-1.5-flash"),
             ("✨ gemini-3.1-flash-lite (Experimental / ម៉ូដែលសាកល្បង)", "gemini-3.1-flash-lite"),
+            ("🚀 llama-3.3-70b-versatile (Groq Cloud Free Key — Ultra Fast)", "llama-3.3-70b-versatile"),
+            ("🌐 meta-llama/llama-3.3-70b-instruct:free (OpenRouter :free Tier)", "meta-llama/llama-3.3-70b-instruct:free"),
+            ("🌐 qwen/qwen3-235b-a22b:free (OpenRouter Qwen3 :free)", "qwen/qwen3-235b-a22b:free"),
             ("🦙 qwen2.5:7b (⭐ Recommended Local Ollama for Chinese / ម៉ូដែលចិន-ខ្មែរល្អដាច់គេ)", "qwen2.5:7b"),
             ("🦙 qwen2.5:3b (Fast & Lightweight Local / ស្រាលសម្រាប់ PC ខ្សោយ)", "qwen2.5:3b"),
             ("🦙 qwen2.5:14b (Studio High Accuracy / ភាពសុក្រិតខ្ពស់)", "qwen2.5:14b"),
@@ -227,6 +234,12 @@ class SettingsDialog(QDialog):
             self.preset_combo.setCurrentIndex(3)
         elif "googleapis.com" in saved_api_url:
             self.preset_combo.setCurrentIndex(4)
+        elif "pollinations" in saved_api_url.lower():
+            self.preset_combo.setCurrentIndex(5)
+        elif "groq.com" in saved_api_url.lower():
+            self.preset_combo.setCurrentIndex(6)
+        elif "openrouter.ai" in saved_api_url.lower():
+            self.preset_combo.setCurrentIndex(7)
         else:
             self.preset_combo.setCurrentIndex(0)
         self.preset_combo.blockSignals(False)
@@ -262,6 +275,17 @@ class SettingsDialog(QDialog):
         form.addRow(tr(lang, "lbl_url"), self.api_url)
         form.addRow(tr(lang, "lbl_key"), api_key_widget)
         form.addRow(tr(lang, "lbl_model"), self.model_name)
+        lbl_free_links = QLabel(
+            "🔗 Free AI Links: "
+            "<a style='color:#38BDF8;' href='https://aistudio.google.com/apikey'>Gemini Key</a> • "
+            "<a style='color:#38BDF8;' href='https://console.groq.com/keys'>Groq Key</a> • "
+            "<a style='color:#38BDF8;' href='https://openrouter.ai/keys'>OpenRouter :free</a> • "
+            "<a style='color:#38BDF8;' href='https://pollinations.ai/'>Pollinations (0-Key)</a> • "
+            "<a style='color:#38BDF8;' href='https://ollama.com/download'>Ollama</a>"
+        )
+        lbl_free_links.setOpenExternalLinks(True)
+        lbl_free_links.setStyleSheet("font-size: 10.5px; color: #94A3B8;")
+        form.addRow("Free AI Links:", lbl_free_links)
         form.addRow(tr(lang, "lbl_asr"), self.asr_combo)
         form.addRow(tr(lang, "lbl_voice"), self.voice_combo)
         form.addRow(tr(lang, "lbl_ocr_y"), self.ocr_y_spin)
@@ -338,6 +362,16 @@ class SettingsDialog(QDialog):
         elif idx == 4:
             self.api_url.setText("https://generativelanguage.googleapis.com/v1beta/openai/")
             self._set_model_by_id("gemini-2.5-flash")
+        elif idx == 5:
+            self.api_url.setText("https://text.pollinations.ai/openai")
+            self.api_key.clear()
+            self._set_model_by_id("openai")
+        elif idx == 6:
+            self.api_url.setText("https://api.groq.com/openai/v1")
+            self._set_model_by_id("llama-3.3-70b-versatile")
+        elif idx == 7:
+            self.api_url.setText("https://openrouter.ai/api/v1")
+            self._set_model_by_id("meta-llama/llama-3.3-70b-instruct:free")
 
     def _on_api_url_changed(self, text: str):
         url = text.strip().lower()
@@ -843,6 +877,7 @@ class MainWindow(QMainWindow):
         self.act_tool_voice_clone = self.tools_menu.addAction("🎙️ ក្លូនសំឡេងមនុស្ស (Voice Clone)", self._open_voice_clone_studio)
         self.act_tool_speaker_map = self.tools_menu.addAction("🗣️ កំណត់សំឡេងតួអង្គ (Multi-Speaker Role Mapper)", self._open_speaker_mapper_dialog)
         self.act_tool_setup_mgr = self.tools_menu.addAction("🛠️ ពិនិត្យប្រព័ន្ធ && ម៉ូដែល AI (Setup && Models Manager)", self._open_setup_manager_dialog)
+        self.act_tool_deep_diag = self.tools_menu.addAction("🧪 តេស្តប្រព័ន្ធទាំងមូល Start -> Export (Deep Self-Test)", self._open_deep_diagnostic_dialog)
         self.act_tool_videofx = self.tools_menu.addAction("🎬 VideoFX Studio (3D LUTs, Masking && Text)", self._open_videofx_studio)
         self.act_tool_aio_studio = self.tools_menu.addAction("🚀 All-in-One AI Studio (Recap, Dub && FX)", self._open_all_in_one_studio)
         self.act_tool_caption = self.tools_menu.addAction("🔥 ចំណងជើង && Hook សង្ខេប (AI Social Caption)", self._open_ai_caption)
@@ -851,6 +886,7 @@ class MainWindow(QMainWindow):
         self.workflow_submenu.addAction("🔀 Visual Pipeline Flow (Flowchart ផ្ទាល់)", lambda: self._open_workflow_view(0, False))
         self.workflow_submenu.addAction("📊 Live Stage Metrics (ស្ថិតិដំណើរការ)", lambda: self._open_workflow_view(1, False))
         self.workflow_submenu.addAction("📜 Live Process Log (កំណត់ត្រាផ្ទាល់)", lambda: self._open_workflow_view(2, False))
+        self.workflow_submenu.addAction("🔗 Workflow & Free AI Links (តំណភ្ជាប់)", lambda: self._open_workflow_view(3, False))
         self.workflow_submenu.addSeparator()
         self.workflow_submenu.addAction("📌 Mini Live Monitor (ផ្ទាំងតូចជាប់លើអេក្រង់)", lambda: self._open_workflow_view(0, True))
         self.tools_menu.addSeparator()
@@ -1165,6 +1201,8 @@ class MainWindow(QMainWindow):
         self.act_wf_flow = self.workflow_views_menu.addAction("🔀 Visual Pipeline Flow (Flowchart ផ្ទាល់)", lambda: self._open_workflow_view(0, False))
         self.act_wf_metrics = self.workflow_views_menu.addAction("📊 Live Stage Metrics (តារាងស្ថិតិផ្ទាល់)", lambda: self._open_workflow_view(1, False))
         self.act_wf_log = self.workflow_views_menu.addAction("📜 Live Process Log (កំណត់ត្រា Real-Time)", lambda: self._open_workflow_view(2, False))
+        self.act_wf_links = self.workflow_views_menu.addAction("🔗 Workflow & Free AI Links (តំណភ្ជាប់)", lambda: self._open_workflow_view(3, False))
+        self.act_wf_diag = self.workflow_views_menu.addAction("🧪 Deep Self-Test (Start -> Export Alert)", self._open_deep_diagnostic_dialog)
         self.workflow_views_menu.addSeparator()
         self.act_wf_mini = self.workflow_views_menu.addAction("📌 Mini Live Monitor (ផ្ទាំងតូចជាប់លើអេក្រង់)", lambda: self._open_workflow_view(0, True))
         self.act_wf_auto = self.workflow_views_menu.addAction("⚡ Auto-Open Workflow ពេលចាប់ផ្តើមដំណើរការ")
@@ -2034,6 +2072,34 @@ class MainWindow(QMainWindow):
         dlg = APIKeyPoolDialog(self.db, parent=self, lang=self.lang)
         dlg.exec()
 
+    def _open_deep_diagnostic_dialog(self):
+        from ui.dialogs.deep_diagnostic_dialog import DeepDiagnosticDialog
+        dlg = DeepDiagnosticDialog(
+            db=self.db,
+            action_handler=self._handle_diagnostic_action,
+            auto_start=False,
+            parent=self,
+        )
+        dlg.exec()
+
+    def _handle_diagnostic_action(self, action_key: str):
+        k = (action_key or "").strip().lower()
+        if k == "open_setup":
+            self._open_setup_manager_dialog()
+        elif k == "open_api_keys":
+            self._open_api_pool()
+        elif k == "open_settings":
+            self._open_settings()
+        elif k == "open_logo_watermark":
+            if hasattr(self, "video_editor") and hasattr(self.video_editor, "tabs"):
+                self.video_editor.tabs.setCurrentIndex(0)
+            self.activateWindow()
+        elif k == "open_export":
+            if self.project_id and self.video_path:
+                self._run_export_video()
+            else:
+                QMessageBox.information(self, "Export Studio", "សូមបើកវីដេអូជាមុនសិន ដើម្បីបើក Export Studio។")
+
     def _open_settings(self):
         dlg = SettingsDialog(self.db, self.lang, self)
         if dlg.exec():
@@ -2355,6 +2421,7 @@ class MainWindow(QMainWindow):
             self._workflow_dialog = WorkflowViewDialog(lang=self.lang, parent=self)
             self._workflow_dialog.stop_requested.connect(self._stop_worker)
             self._workflow_dialog.stage_triggered.connect(self._on_workflow_stage_clicked)
+            self._workflow_dialog.deep_test_requested.connect(self._open_deep_diagnostic_dialog)
             if hasattr(self, "lbl_encoder"):
                 self._workflow_dialog.update_hw_metrics(self.lbl_encoder.text())
         return self._workflow_dialog
@@ -3175,9 +3242,12 @@ class MainWindow(QMainWindow):
         segments = self.db.get_segments(self.project_id)
         if not segments:
             return
-        api_url = self.db.get_setting("api_url", "https://generativelanguage.googleapis.com/v1beta/openai/")
-        api_key = self.db.get_setting("api_key", "")
-        model = self.db.get_setting("model", "gemini-2.5-flash")
+        api_url = self.db.get_setting("api_url", "https://text.pollinations.ai/openai").strip()
+        api_key = self.db.get_setting("api_key", "").strip()
+        model = self.db.get_setting("model", "openai").strip()
+        if not api_key and ("googleapis.com" in api_url.lower() or "openai.com" in api_url.lower()):
+            api_url = "https://text.pollinations.ai/openai"
+            model = "openai"
 
         # ពិនិត្យរកមើលប្រយោគដែលមានអក្សរខ្មែរពិតប្រាកដ (Unicode \u1780-\u17FF)
         def is_valid_khmer(t: str) -> bool:
@@ -3430,16 +3500,15 @@ class MainWindow(QMainWindow):
             clip_dir.mkdir(parents=True, exist_ok=True)
 
             total = len(segs_to_process)
-            generated_count = 0
+            generated_count = [0]
+            parallel_tasks = []
 
-            for i, seg in enumerate(segs_to_process):
+            for seg in segs_to_process:
                 if self._cancel_event.is_set():
                     return "⏹ បានផ្អាកការបង្កើតសំឡេង! ជួរដែលធ្វើរួចត្រូវបានរក្សាទុក។"
 
                 clip_path = str(clip_dir / f"seg_{seg['id']}.wav")
                 raw_dur_ms = max(250, int(seg["end_ms"]) - int(seg["start_ms"]))
-                dur_ms = raw_dur_ms
-
                 raw_kh = (seg.get("kh_text") or "").strip()
                 kh_text = KhmerTextPreparator.clean_unicode(raw_kh)
                 if kh_text != raw_kh:
@@ -3447,9 +3516,9 @@ class MainWindow(QMainWindow):
 
                 if not kh_text:
                     if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
-                        tts.generate_fallback_clip(dur_ms, clip_path)
+                        tts.generate_fallback_clip(raw_dur_ms, clip_path)
                     self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced", review_status="OK")
-                    generated_count += 1
+                    generated_count[0] += 1
                     continue
 
                 existing_wav = seg.get("tts_audio_path") or ""
@@ -3461,19 +3530,29 @@ class MainWindow(QMainWindow):
                     or not Path(existing_wav).exists()
                     or Path(existing_wav).stat().st_size <= 512
                 )
-
                 if needs_synth:
                     chosen_voice = seg.get("voice_override") or default_voice
-                    fit_res = fitter.synthesize_and_fit_segment(
-                        seg=seg,
-                        voice_key=chosen_voice,
-                        raw_out_wav=clip_path,
-                        db=self.db,
-                        speed_mult=getattr(self, "tts_speed_mult", 1.0),
-                    )
-                    if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
-                        tts.generate_fallback_clip(dur_ms, clip_path)
+                    parallel_tasks.append({
+                        "seg": seg,
+                        "voice_key": chosen_voice,
+                        "out_wav": clip_path,
+                        "db": self.db,
+                        "speed_mult": getattr(self, "tts_speed_mult", 1.0),
+                        "raw_dur_ms": raw_dur_ms,
+                    })
+                else:
+                    generated_count[0] += 1
 
+            if parallel_tasks:
+                import threading as _th
+                db_lock = _th.Lock()
+
+                def _on_dub_item_done(task_info, fit_res, done_n, tot_n):
+                    seg = task_info["seg"]
+                    clip_path = task_info["out_wav"]
+                    raw_dur_ms = task_info["raw_dur_ms"]
+                    if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
+                        tts.generate_fallback_clip(raw_dur_ms, clip_path)
                     rev_st = fit_res.get("status", "OK")
                     row_status = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
                     upd_fields = dict(
@@ -3488,11 +3567,17 @@ class MainWindow(QMainWindow):
                     )
                     if fit_res.get("rewritten_text"):
                         upd_fields["kh_text"] = fit_res["rewritten_text"]
-                    self.db.update_segment(seg["id"], **upd_fields)
+                    with db_lock:
+                        self.db.update_segment(seg["id"], **upd_fields)
+                        generated_count[0] += 1
+                        cur_n = generated_count[0]
+                    emit(int((cur_n / max(1, total)) * 90), f"⚡ Parallel Dubbing + Timing Fit ({cur_n}/{total})...")
 
-                generated_count += 1
-                emit(int(((i + 1) / max(1, total)) * 90), f"បង្កើតសំឡេងខ្មែរពេញលេញ (Complete + Sync) {i+1}/{total}...")
-                time.sleep(0.02)
+                fitter.synthesize_and_fit_batch(
+                    parallel_tasks,
+                    cancel_event=self._cancel_event,
+                    on_item_done=_on_dub_item_done,
+                )
 
             try:
                 DubbingReporter.write_reports(
@@ -3683,9 +3768,12 @@ class MainWindow(QMainWindow):
 
         work_dir = Path(f"data/workspace/proj_{self.project_id}")
         work_dir.mkdir(parents=True, exist_ok=True)
-        api_url = self.db.get_setting("api_url", "https://generativelanguage.googleapis.com/v1beta/openai/")
-        api_key = self.db.get_setting("api_key", "")
-        model = self.db.get_setting("model", "gemini-2.5-flash")
+        api_url = self.db.get_setting("api_url", "https://text.pollinations.ai/openai").strip()
+        api_key = self.db.get_setting("api_key", "").strip()
+        model = self.db.get_setting("model", "openai").strip()
+        if not api_key and ("googleapis.com" in api_url.lower() or "openai.com" in api_url.lower()):
+            api_url = "https://text.pollinations.ai/openai"
+            model = "openai"
         voice_label = self.db.get_setting("kh_voice_label", "Female (Sreymom)")
         default_voice = DEFAULT_VOICES.get(voice_label, "km-KH-SreymomNeural")
 
@@ -4332,9 +4420,12 @@ class MainWindow(QMainWindow):
         ext_idx = self.extract_mode.currentIndex()
         extract_mode = "hybrid" if ext_idx == 2 else ("ocr" if ext_idx == 1 else "voice")
         asr_mode = int(self.db.get_setting("asr_mode", "0"))
-        api_url = self.db.get_setting("api_url", "https://generativelanguage.googleapis.com/v1beta/openai/")
-        api_key = self.db.get_setting("api_key", "")
-        model = self.db.get_setting("model", "gemini-2.5-flash")
+        api_url = self.db.get_setting("api_url", "https://text.pollinations.ai/openai").strip()
+        api_key = self.db.get_setting("api_key", "").strip()
+        model = self.db.get_setting("model", "openai").strip()
+        if not api_key and ("googleapis.com" in api_url.lower() or "openai.com" in api_url.lower()):
+            api_url = "https://text.pollinations.ai/openai"
+            model = "openai"
         dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "multi_pass"
         crop_y = int(self.db.get_setting("ocr_y_pct", "72")) / 100.0
         crop_h = int(self.db.get_setting("ocr_h_pct", "28")) / 100.0
@@ -4511,7 +4602,9 @@ class MainWindow(QMainWindow):
             clip_dir.mkdir(parents=True, exist_ok=True)
             segs = self.db.get_segments(proj_id)
             total_s = max(1, len(segs))
-            for idx_s, seg in enumerate(segs):
+            done_cnt = [0]
+            auto_tasks = []
+            for seg in segs:
                 if self._cancel_event.is_set():
                     raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 4/5 — ទិន្នន័យត្រូវបានរក្សាទុក។")
                 clip_path = str(clip_dir / f"seg_{seg['id']}.wav")
@@ -4528,33 +4621,55 @@ class MainWindow(QMainWindow):
                     if not kh_text:
                         tts.generate_fallback_clip(dur_ms, clip_path)
                         self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced")
+                        done_cnt[0] += 1
                     else:
                         chosen_v = seg.get("voice_override") or default_voice
-                        fit_res = fitter.synthesize_and_fit_segment(
-                            seg=seg,
-                            voice_key=chosen_v,
-                            raw_out_wav=clip_path,
-                            db=self.db,
-                            speed_mult=tts_speed_mult,
-                        )
-                        if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
-                            tts.generate_fallback_clip(dur_ms, clip_path)
-                        rev_st = fit_res.get("status", "OK")
-                        row_st = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
-                        upd_kw = dict(
-                            tts_audio_path=clip_path,
-                            status=row_st,
-                            review_status=rev_st,
-                            stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
-                            fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
-                            stretch_ratio=float(fit_res.get("stretch_ratio", 1.0)),
-                            final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
-                            final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
-                        )
-                        if fit_res.get("rewritten_text"):
-                            upd_kw["kh_text"] = fit_res["rewritten_text"]
+                        auto_tasks.append({
+                            "seg": seg,
+                            "voice_key": chosen_v,
+                            "out_wav": clip_path,
+                            "db": self.db,
+                            "speed_mult": tts_speed_mult,
+                            "dur_ms": dur_ms,
+                        })
+                else:
+                    done_cnt[0] += 1
+
+            if auto_tasks:
+                import threading as _th
+                auto_db_lock = _th.Lock()
+
+                def _on_auto_dub_done(task_info, fit_res, _d, _t):
+                    seg = task_info["seg"]
+                    clip_path = task_info["out_wav"]
+                    dur_ms = task_info["dur_ms"]
+                    if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
+                        tts.generate_fallback_clip(dur_ms, clip_path)
+                    rev_st = fit_res.get("status", "OK")
+                    row_st = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
+                    upd_kw = dict(
+                        tts_audio_path=clip_path,
+                        status=row_st,
+                        review_status=rev_st,
+                        stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
+                        fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
+                        stretch_ratio=float(fit_res.get("stretch_ratio", 1.0)),
+                        final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
+                        final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
+                    )
+                    if fit_res.get("rewritten_text"):
+                        upd_kw["kh_text"] = fit_res["rewritten_text"]
+                    with auto_db_lock:
                         self.db.update_segment(seg["id"], **upd_kw)
-                _sub_emit(55 + int(((idx_s + 1) / total_s) * 23), f"[Step 4/5] បង្កើតសំឡេងខ្មែរ {idx_s + 1}/{total_s}...")
+                        done_cnt[0] += 1
+                        cur_s = done_cnt[0]
+                    _sub_emit(55 + int((cur_s / total_s) * 23), f"[Step 4/5] ⚡ Parallel Dubbing {cur_s}/{total_s}...")
+
+                fitter.synthesize_and_fit_batch(
+                    auto_tasks,
+                    cancel_event=self._cancel_event,
+                    on_item_done=_on_auto_dub_done,
+                )
 
             try:
                 DubbingReporter.write_reports(

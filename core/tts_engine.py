@@ -471,6 +471,29 @@ class KhmerTTSEngine:
                     f"areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold={silence_thresh_db}dB,areverse,"
                     f"adelay=20|20:all=1,apad=pad_dur={pad_s:.3f}"
                 )
+                # Fast single-pass FFmpeg when there is only 1 chunk (eliminates redundant temp decode/encode!)
+                if len(valid_chunks) == 1:
+                    single_filters = [trim_filter]
+                    if cfg.get("fx"):
+                        single_filters.append(cfg["fx"])
+                    single_filters.append("loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012")
+                    subprocess.run(
+                        [
+                            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
+                            "-i", ch_mp3, "-filter:a", ",".join(single_filters),
+                            "-ar", "44100", "-ac", "2", out_wav,
+                        ],
+                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+                    )
+                    Path(ch_mp3).unlink(missing_ok=True)
+                    if Path(out_wav).exists() and Path(out_wav).stat().st_size > 256:
+                        return {
+                            "ok": True,
+                            "chunks_ok": 1,
+                            "chunks_total": 1,
+                        }
+                    continue
+
                 subprocess.run(
                     [
                         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",

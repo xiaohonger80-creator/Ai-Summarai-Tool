@@ -15,13 +15,15 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, Signal
-from PySide6.QtGui import QPainter, QColor, QPen, QBrush, QFont, QLinearGradient, QPainterPath
+from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, Signal, QUrl
+from PySide6.QtGui import QPainter, QColor, QPen, QBrush, QFont, QLinearGradient, QPainterPath, QDesktopServices
 from PySide6.QtWidgets import (
     QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView, QPlainTextEdit,
-    QProgressBar, QFrame, QFileDialog, QApplication, QSizePolicy
+    QProgressBar, QFrame, QFileDialog, QApplication, QSizePolicy, QScrollArea
 )
+
+from core.free_ai_providers import TOOL_LINKS, TOOL_WORKFLOW_STEPS
 
 
 PIPELINE_STAGES = [
@@ -404,6 +406,7 @@ class WorkflowViewDialog(QDialog):
     """
     stop_requested = Signal()
     stage_triggered = Signal(str)
+    deep_test_requested = Signal()
 
     def __init__(self, lang: str = "kh", parent=None):
         super().__init__(parent)
@@ -607,6 +610,87 @@ class WorkflowViewDialog(QDialog):
             log_btns.addWidget(b)
         lv.addLayout(log_btns)
         self.tabs.addTab(log_wrap, "📜 Live Process Log (កំណត់ត្រា)" if kh else "📜 Live Process Log")
+
+        # Tab 3: Interactive Tool Workflow + Free AI & Resource Links Hub
+        links_scroll = QScrollArea()
+        links_scroll.setWidgetResizable(True)
+        links_inner = QWidget()
+        links_v = QVBoxLayout(links_inner)
+        links_v.setContentsMargins(10, 10, 10, 10)
+        links_v.setSpacing(10)
+
+        wf_hdr_row = QHBoxLayout()
+        lbl_wf = QLabel("🗺️ End-to-End Tool Workflow (ចុចលើជំហានដើម្បីដំណើរការ)" if kh else "🗺️ End-to-End Tool Workflow (Click any step to launch)")
+        lbl_wf.setStyleSheet("font-size: 13px; font-weight: 800; color: #38BDF8;")
+        wf_hdr_row.addWidget(lbl_wf, 1)
+
+        btn_run_deep_test = QPushButton("🧪 Run Deep Self-Test (Start -> Export)")
+        btn_run_deep_test.setStyleSheet(
+            "QPushButton { background: #059669; color: #FFFFFF; border: 1px solid #34D399; "
+            "border-radius: 6px; padding: 5px 12px; font-weight: 700; font-size: 11px; }"
+            "QPushButton:hover { background: #10B981; }"
+        )
+        btn_run_deep_test.clicked.connect(self.deep_test_requested.emit)
+        wf_hdr_row.addWidget(btn_run_deep_test)
+        links_v.addLayout(wf_hdr_row)
+
+        for st_info in TOOL_WORKFLOW_STEPS:
+            card = QFrame()
+            card.setStyleSheet("QFrame { background: #131824; border: 1px solid #263147; border-radius: 6px; padding: 6px; }")
+            c_lay = QHBoxLayout(card)
+            c_lay.setContentsMargins(8, 4, 8, 4)
+            txt_col = QVBoxLayout()
+            lbl_s_title = QLabel(st_info["title"])
+            lbl_s_title.setStyleSheet("font-weight: 700; color: #F1F5F9; font-size: 11.5px; border: none;")
+            lbl_s_desc = QLabel(st_info["detail"])
+            lbl_s_desc.setStyleSheet("color: #94A3B8; font-size: 10.5px; border: none;")
+            lbl_s_desc.setWordWrap(True)
+            txt_col.addWidget(lbl_s_title)
+            txt_col.addWidget(lbl_s_desc)
+            c_lay.addLayout(txt_col, 1)
+
+            btn_go = QPushButton("▶ Open / Run")
+            btn_go.setFixedHeight(26)
+            btn_go.setStyleSheet("background: #1D4ED8; color: #FFFFFF; border-radius: 5px; padding: 2px 10px; font-size: 10.5px; font-weight: 700;")
+            btn_go.clicked.connect(lambda _=False, k=st_info["key"]: self.stage_triggered.emit(k))
+            c_lay.addWidget(btn_go)
+            links_v.addWidget(card)
+
+        lbl_lnk_hdr = QLabel("🔗 Free AI API Keys & Official Resource Links" if not kh else "🔗 តំណភ្ជាប់ Free AI APIs និងធនធានផ្លូវការ")
+        lbl_lnk_hdr.setStyleSheet("font-size: 13px; font-weight: 800; color: #A78BFA; margin-top: 6px;")
+        links_v.addWidget(lbl_lnk_hdr)
+
+        for lnk in TOOL_LINKS:
+            l_card = QFrame()
+            l_card.setStyleSheet("QFrame { background: #141724; border: 1px solid #2D2A4A; border-radius: 6px; padding: 5px; }")
+            l_lay = QHBoxLayout(l_card)
+            l_lay.setContentsMargins(8, 4, 8, 4)
+            l_txt = QVBoxLayout()
+            l_title = QLabel(lnk["title"])
+            l_title.setStyleSheet("font-weight: 700; color: #E2E8F0; font-size: 11.5px; border: none;")
+            l_sub = QLabel(f"<a style='color:#38BDF8;' href='{lnk['url']}'>{lnk['url']}</a> — {lnk['desc']}")
+            l_sub.setOpenExternalLinks(True)
+            l_sub.setStyleSheet("color: #94A3B8; font-size: 10.5px; border: none;")
+            l_sub.setWordWrap(True)
+            l_txt.addWidget(l_title)
+            l_txt.addWidget(l_sub)
+            l_lay.addLayout(l_txt, 1)
+
+            btn_open = QPushButton("🌐 Open Link")
+            btn_open.setFixedHeight(26)
+            btn_open.setStyleSheet("background: #0F2E4D; color: #38BDF8; border: 1px solid #0284C7; border-radius: 5px; padding: 2px 9px; font-size: 10.5px; font-weight: 700;")
+            btn_open.clicked.connect(lambda _=False, u=lnk["url"]: QDesktopServices.openUrl(QUrl(u)))
+            btn_copy = QPushButton("📋 Copy")
+            btn_copy.setFixedHeight(26)
+            btn_copy.setStyleSheet("background: #1E293B; color: #CBD5E1; border: 1px solid #334155; border-radius: 5px; padding: 2px 8px; font-size: 10.5px;")
+            btn_copy.clicked.connect(lambda _=False, u=lnk["url"]: QApplication.clipboard().setText(u))
+            l_lay.addWidget(btn_open)
+            l_lay.addWidget(btn_copy)
+            links_v.addWidget(l_card)
+
+        links_v.addStretch()
+        links_scroll.setWidget(links_inner)
+        self.tabs.addTab(links_scroll, "🔗 Workflow & Free Links (តំណភ្ជាប់)" if kh else "🔗 Workflow & Free Links")
 
         root.addWidget(self.tabs, 1)
         self._refresh_views()

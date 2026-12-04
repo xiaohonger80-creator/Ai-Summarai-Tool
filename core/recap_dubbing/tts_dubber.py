@@ -166,6 +166,9 @@ class TTSDubber:
             tok in en_low for tok in ("gpt-sovits", "fish-speech", "khmer-xtts", "f5-tts", "mms-tts")
         )
 
+        # 1. Fast Smart SHA-256 Cache pass first; queue misses for parallel synthesis & timing fit
+        misses: List[Dict[str, Any]] = []
+        miss_meta: Dict[int, Dict[str, Any]] = {}
         for idx, seg in enumerate(segments):
             if is_cancelled and is_cancelled():
                 break
@@ -187,10 +190,8 @@ class TTSDubber:
             assigned_voice = spk_cfg["voice"]
             speech_rate = f"{spk_cfg['rate']}|{seg_emotion}|{Path(self.ref_voice_wav).name if self.ref_voice_wav else ''}"
             voice_fx = seg.get("voice_fx", "normal") or "normal"
-
             wav_file = str(out_path / f"dub_seg_{sid:04d}.wav")
 
-            # 1. Check Smart SHA-256 TTS Audio Cache first
             cached_wav = self.cache.get_cached_audio(
                 translated_text=norm_text,
                 speaker_voice=assigned_voice,
@@ -210,64 +211,99 @@ class TTSDubber:
                     progress_callback(pct, f"⚡ Smart Cache Hit [{idx + 1}/{total}]: {norm_text[:24]}...")
                 continue
 
-            # 2. Cache Miss -> Phase 2 + Phase 3 Uncut Synthesis & Ordered Timing Fit
-            start_s = float(seg.get("start", 0.0))
-            end_s = float(seg.get("end", start_s + 2.0))
-            target_ms = max(400, int(round((end_s - start_s) * 1000)))
-
-            if progress_callback:
-                pct = int(((idx + 1) / total) * 100)
-                progress_callback(pct, f"🎙️ Synthesizing [{idx + 1}/{total}] ({assigned_voice}): {norm_text[:24]}...")
-
+            work_seg = dict(seg)
+            work_seg["kh_text"] = clean_raw
+            miss_meta[idx] = {
+                "seg": seg,
+                "wav_file": wav_file,
+                "norm_text": norm_text,
+                "spk_cfg": spk_cfg,
+                "assigned_voice": assigned_voice,
+                "speech_rate": speech_rate,
+                "voice_fx": voice_fx,
+                "seg_emotion": seg_emotion,
+            }
             if is_edge:
-                work_seg = dict(seg)
-                work_seg["kh_text"] = clean_raw
-                fit_res = fitter.synthesize_and_fit_segment(
-                    seg=work_seg,
-                    voice_key=assigned_voice,
-                    raw_out_wav=wav_file,
-                )
+                misses.append({"idx": idx, "seg": work_seg, "voice_key": assigned_voice, "out_wav": wav_file, "speed_mult": 1.0})
+
+        if is_edge and misses:
+            class _CancelProxy:
+                @staticmethod
+                def is_set():
+                    return bool(is_cancelled and is_cancelled())
+
+            def _on_done(task, fit_res, done_n, tot_n):
+                meta = miss_meta[task["idx"]]
+                seg = meta["seg"]
+                wav_file = meta["wav_file"]
                 if fit_res.get("rewritten_text"):
                     seg["translated"] = fit_res["rewritten_text"]
                     seg["kh_text"] = fit_res["rewritten_text"]
-                seg["final_start_ms"] = fit_res["final_start_ms"]
-                seg["final_end_ms"] = fit_res["final_end_ms"]
-                seg["stretch_ratio"] = fit_res["stretch_ratio"]
-                seg["fit_strategy"] = fit_res["strategy"]
-                seg["stt_similarity"] = fit_res["stt_similarity"]
-                seg["recognized_text"] = fit_res["recognized_text"]
-                seg["retries"] = fit_res["retries"]
-                seg["review_status"] = fit_res["status"]
-                if seg_emotion in self.EMOTION_AF_FILTERS and self.EMOTION_AF_FILTERS[seg_emotion]:
-                    self._apply_emotion_filter(wav_file, self.EMOTION_AF_FILTERS[seg_emotion])
-            else:
+                seg["final_start_ms"] = fit_res.get("final_start_ms", seg.get("start_ms", 0))
+                seg["final_end_ms"] = fit_res.get("final_end_ms", seg.get("end_ms", 0))
+                seg["stretch_ratio"] = fit_res.get("stretch_ratio", 1.0)
+                seg["fit_strategy"] = fit_res.get("strategy", "a_fit_as_is")
+                seg["stt_similarity"] = fit_res.get("stt_similarity", 1.0)
+                seg["recognized_text"] = fit_res.get("recognized_text", "")
+                seg["retries"] = fit_res.get("retries", 0)
+                seg["review_status"] = fit_res.get("status", "OK")
+
+                if os.path.exists(wav_file):
+                    if meta["seg_emotion"] in self.EMOTION_AF_FILTERS and self.EMOTION_AF_FILTERS[meta["seg_emotion"]]:
+                        self._apply_emotion_filter(wav_file, self.EMOTION_AF_FILTERS[meta["seg_emotion"]])
+                    if meta["voice_fx"] and meta["voice_fx"] != "normal":
+                        VoiceFXProcessor.apply_voice_fx(wav_file, wav_file, voice_fx=meta["voice_fx"])
+                    audio_hash, _ = self.cache.store_audio(
+                        source_wav_path=wav_file,
+                        translated_text=meta["norm_text"],
+                        speaker_voice=meta["assigned_voice"],
+                        voice_fx=meta["voice_fx"],
+                        speech_rate=meta["speech_rate"],
+                    )
+                    seg["dub_audio"] = wav_file
+                    seg["tts_audio_path"] = wav_file
+                    seg["audio_hash"] = audio_hash
+                if progress_callback:
+                    pct = int((done_n / max(1, tot_n)) * 100)
+                    progress_callback(pct, f"🎙️ Parallel Synthesizing [{done_n}/{tot_n}] ({meta['assigned_voice']})...")
+
+            fitter.synthesize_and_fit_batch(misses, cancel_event=_CancelProxy(), on_item_done=_on_done)
+
+        if not is_edge:
+            for idx, meta in miss_meta.items():
+                if is_cancelled and is_cancelled():
+                    break
+                seg = meta["seg"]
+                wav_file = meta["wav_file"]
+                start_s = float(seg.get("start", 0.0))
+                end_s = float(seg.get("end", start_s + 2.0))
+                target_ms = max(400, int(round((end_s - start_s) * 1000)))
                 self.synthesize(
-                    text=norm_text,
-                    voice_cfg=spk_cfg,
+                    text=meta["norm_text"],
+                    voice_cfg=meta["spk_cfg"],
                     out_wav_path=wav_file,
                     target_ms=target_ms,
                     ref_audio_path=self.ref_voice_wav,
-                    emotion_tag=seg_emotion,
+                    emotion_tag=meta["seg_emotion"],
                 )
                 seg.setdefault("fit_strategy", "cloning_sync")
                 seg.setdefault("review_status", "OK")
-
-            if os.path.exists(wav_file):
-                # 3. Apply dramatic Voice FX (inner_thought, phone_call, radio, normal)
-                if voice_fx and voice_fx != "normal":
-                    VoiceFXProcessor.apply_voice_fx(wav_file, wav_file, voice_fx=voice_fx)
-
-                # 4. Store in Smart SHA-256 Cache
-                audio_hash, _ = self.cache.store_audio(
-                    source_wav_path=wav_file,
-                    translated_text=norm_text,
-                    speaker_voice=assigned_voice,
-                    voice_fx=voice_fx,
-                    speech_rate=speech_rate,
-                )
-                seg["dub_audio"] = wav_file
-                seg["tts_audio_path"] = wav_file
-                seg["audio_hash"] = audio_hash
+                if os.path.exists(wav_file):
+                    if meta["voice_fx"] and meta["voice_fx"] != "normal":
+                        VoiceFXProcessor.apply_voice_fx(wav_file, wav_file, voice_fx=meta["voice_fx"])
+                    audio_hash, _ = self.cache.store_audio(
+                        source_wav_path=wav_file,
+                        translated_text=meta["norm_text"],
+                        speaker_voice=meta["assigned_voice"],
+                        voice_fx=meta["voice_fx"],
+                        speech_rate=meta["speech_rate"],
+                    )
+                    seg["dub_audio"] = wav_file
+                    seg["tts_audio_path"] = wav_file
+                    seg["audio_hash"] = audio_hash
+                if progress_callback:
+                    pct = int(((idx + 1) / total) * 100)
+                    progress_callback(pct, f"🎙️ Synthesizing [{idx + 1}/{total}] ({meta['assigned_voice']})...")
 
         return segments
 

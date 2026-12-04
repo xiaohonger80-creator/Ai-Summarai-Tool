@@ -7,6 +7,7 @@ from typing import List, Dict, Callable, Optional
 import requests
 
 from core.api_pool import APIKeyPoolManager
+from core.free_ai_providers import FreeAIRouter, detect_provider_for_key
 
 
 DUBBING_SYSTEM_PROMPT = (
@@ -135,14 +136,34 @@ class ZHtoKHTranslator:
             key=lambda x: len((x.get("zh_term") or x.get("src_term") or "").strip()),
             reverse=True,
         )
-        is_free_mode = self.base_url.lower() == "google-free" or self.model.lower() == "google-free"
-        self.is_gemini = not is_free_mode and (
+        is_google_free = self.base_url.lower() == "google-free" or self.model.lower() == "google-free"
+        is_free_llm = (
+            "pollinations" in self.base_url.lower()
+            or "pollinations" in self.model.lower()
+            or self.model.lower() == "free-ai"
+        )
+        # Auto-detect OpenAI-compatible free providers by key prefix (Groq gsk_ / OpenRouter sk-or-)
+        if self.api_key and not is_google_free and not is_free_llm:
+            det = detect_provider_for_key(self.api_key, self.base_url, self.model)
+            if det.get("id") in ("groq-free", "openrouter-free") and (not self.base_url or "googleapis.com" in self.base_url.lower()):
+                self.base_url = det["base_url"]
+                if not self.model or "gemini" in self.model.lower():
+                    self.model = det["default_model"]
+
+        self.is_gemini = (not is_google_free and not is_free_llm) and (
             "googleapis.com" in self.base_url.lower() or (
                 bool(self.api_key) and (self.api_key.startswith("AIza") or self.api_key.startswith("AQ."))
             )
         )
         if not self.model or self.model in ("", "default"):
-            self.model = "google-free" if (not self.api_key or self.base_url.lower() == "google-free") else "gemini-2.5-flash"
+            if is_free_llm:
+                self.model = "openai"
+            elif not self.api_key or self.base_url.lower() == "google-free":
+                self.model = "google-free"
+            else:
+                self.model = "gemini-2.5-flash"
+        if is_free_llm and not self.base_url:
+            self.base_url = "https://text.pollinations.ai/openai"
         self.gemini_models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-3.1-flash-lite"]
 
         self._http = requests.Session()
@@ -151,9 +172,14 @@ class ZHtoKHTranslator:
         if not self.is_gemini:
             from openai import OpenAI
             self.openai_client = OpenAI(
-                api_key=self.api_key or "local-no-key-needed",
+                api_key=self.api_key or ("pollinations-free" if is_free_llm else "local-no-key-needed"),
                 base_url=self.base_url if (self.base_url and self.base_url.lower() != "google-free") else None,
             )
+
+    def _is_free_llm_ai(self) -> bool:
+        b = (self.base_url or "").lower()
+        m = (self.model or "").lower()
+        return "pollinations" in b or "pollinations" in m or m == "free-ai"
 
     def _rotate_next_key(self, failed_key: str = "", error_msg: str = "") -> Optional[str]:
         """
@@ -676,7 +702,17 @@ class ZHtoKHTranslator:
             f"Script:\n{script_preview}"
         )
         try:
-            if self.model.lower() != "google-free" and self.base_url.lower() != "google-free":
+            if self._is_free_llm_ai():
+                txt, _ = FreeAIRouter.call_pollinations_free(
+                    [{"role": "user", "content": prompt}],
+                    model="openai",
+                    json_mode=False,
+                    temperature=0.6,
+                    timeout=18,
+                )
+                if txt and self._is_khmer(txt):
+                    return txt
+            elif self.model.lower() != "google-free" and self.base_url.lower() != "google-free":
                 if self.is_gemini and self.api_key:
                     from google import genai
                     from google.genai import types
@@ -821,9 +857,19 @@ class ZHtoKHTranslator:
         return "ភាគពិសេស៖ ការពិតដ៏នឹកស្មានមិនដល់ត្រូវបានបើកកកាយ!"
 
     def _call_llm_json(self, prompt: str, temperature: float = 0.4, max_tokens: int = 1200):
-        """Shared resilient JSON LLM helper with Gemini/OpenAI round-robin & _rotate_next_key() failover."""
+        """Shared resilient JSON LLM helper with Gemini/OpenAI/Free-AI round-robin & _rotate_next_key() failover."""
         if self.model.lower() == "google-free" or self.base_url.lower() == "google-free":
             return None
+        if self._is_free_llm_ai():
+            txt, _ = FreeAIRouter.call_pollinations_free(
+                [{"role": "user", "content": prompt}],
+                model=self.model if "pollinations" not in self.model.lower() else "openai",
+                json_mode=True,
+                temperature=temperature,
+                timeout=22,
+            )
+            parsed = FreeAIRouter.extract_json_from_text(txt)
+            return parsed if parsed else None
         if self.is_gemini and self.api_key:
             req_body = {
                 "contents": [{"parts": [{"text": prompt}]}],
@@ -1077,10 +1123,11 @@ class ZHtoKHTranslator:
         cb_done = batch_done_cb or on_chunk_done
         # ១. បើជ្រើសរើស Free Google Translate ឬមិនទាន់ដាក់ API Key (ក្រៅពី Local Ollama)
         is_local = "localhost" in self.base_url.lower() or "127.0.0.1" in self.base_url.lower()
+        is_free_llm = self._is_free_llm_ai()
         if (
             self.model.lower() == "google-free"
             or self.base_url.lower() == "google-free"
-            or (not self.api_key and not is_local)
+            or (not self.api_key and not is_local and not is_free_llm)
         ):
             return self._translate_batch_free(
                 segments,

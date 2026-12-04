@@ -114,12 +114,17 @@ class MultiPassKhmerTranslator(BaseTranslator):
             m = (self.legacy_translator.model or "").lower()
             b = (self.legacy_translator.base_url or "").lower()
             is_local = "localhost" in b or "127.0.0.1" in b
+            is_free_llm = "pollinations" in b or "pollinations" in m or m == "free-ai"
+            if is_free_llm:
+                return True
             if m != "google-free" and b != "google-free" and (self.legacy_translator.api_key or is_local):
                 return True
         if self.llm_client is not None:
-            if self.llm_client.provider == "ollama":
+            if self.llm_client.provider in ("ollama", "free"):
                 return True
             if self.llm_client.cloud_api_key and "free" not in (self.llm_client.model_name or "").lower():
+                return True
+            if ":free" in (self.llm_client.model_name or "").lower() and self.llm_client.cloud_api_key:
                 return True
         return False
 

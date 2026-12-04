@@ -58,6 +58,149 @@ class DraggableOverlay(QGraphicsPixmapItem):
         super().mouseReleaseEvent(event)
 
 
+class DraggableTextWatermarkItem(QGraphicsItem):
+    """
+    Movable & animated Left-Right / Top-Bottom Loop Text Watermark on the Live Video Preview canvas:
+    - Drag directly on preview to move X/Y baseline
+    - Smoothly loops Left->Right, Right->Left, Top->Bottom, Bottom->Top, Bounce L<->R, Bounce T<->B
+    - Live Font Size, Color & Opacity (5%..100%)
+    """
+
+    def __init__(self, on_moved_cb=None, parent=None):
+        super().__init__(parent)
+        self.on_moved_cb = on_moved_cb
+        self.text = ""
+        self.direction = "left_right"
+        self.x_norm = 0.50
+        self.y_norm = 0.12
+        self.canvas_w = 480.0
+        self.canvas_h = 270.0
+        self.font_size = 28
+        self.font_family = "Noto Sans Khmer"
+        self.text_color = QColor("#FFFFFF")
+        self.opacity_val = 0.75
+        self.speed_px = 120.0
+        self._phase_t = 0.0
+        self._rect = QRectF(0, 0, 120, 32)
+        self._drag_offset = None
+        self.setCursor(Qt.SizeAllCursor)
+        self.setZValue(46)
+
+    def boundingRect(self) -> QRectF:
+        return self._rect
+
+    def configure(self, canvas_w: int, canvas_h: int, edits: dict):
+        enabled = bool(edits.get("text_wm_enabled", 0))
+        text = str(edits.get("text_wm_text") or "").strip()
+        if not enabled or not text:
+            self.setVisible(False)
+            return
+
+        self.canvas_w = max(120.0, float(canvas_w))
+        self.canvas_h = max(80.0, float(canvas_h))
+        self.text = text
+        self.direction = str(edits.get("text_wm_direction", "left_right") or "left_right").lower().strip()
+        self.x_norm = max(0.02, min(0.98, float(edits.get("text_wm_x", 0.50) or 0.50)))
+        self.y_norm = max(0.02, min(0.98, float(edits.get("text_wm_y", 0.12) or 0.12)))
+        self.font_size = max(12, min(96, int(edits.get("text_wm_size", 28) or 28)))
+        self.font_family = str(edits.get("text_wm_font") or "").strip() or "Noto Sans Khmer"
+        c = QColor(str(edits.get("text_wm_color") or "#FFFFFF"))
+        self.text_color = c if c.isValid() else QColor("#FFFFFF")
+        self.opacity_val = max(0.05, min(1.0, float(edits.get("text_wm_opacity", 0.75) or 0.75)))
+        self.speed_px = max(30.0, min(500.0, float(edits.get("text_wm_speed", 120) or 120)))
+
+        scale_px = max(10, int(round(self.font_size * (min(self.canvas_w, self.canvas_h) / 520.0))))
+        fm = QFontMetrics(QFont(self.font_family, scale_px, QFont.Bold))
+        tw = max(48.0, float(fm.horizontalAdvance(self.text)) + 16.0)
+        th = max(22.0, float(fm.height()) + 8.0)
+        self.prepareGeometryChange()
+        self._rect = QRectF(0, 0, tw, th)
+        self.setOpacity(self.opacity_val)
+        self.setVisible(True)
+        self.update_animation_step(0.0)
+
+    def update_animation_step(self, dt_sec: float = 0.033):
+        if not self.isVisible() or self._drag_offset is not None:
+            return
+        self._phase_t = (self._phase_t + max(0.0, dt_sec)) % 1200.0
+        cw, ch = self.canvas_w, self.canvas_h
+        tw, th = self._rect.width(), self._rect.height()
+        spd = max(25.0, self.speed_px * (min(cw, ch) / 720.0))
+
+        d = self.direction
+        if d == "left_right":
+            span = cw + tw
+            x = ((self._phase_t * spd) % span) - tw
+            y = max(0.0, min(ch - th, self.y_norm * ch - th / 2.0))
+        elif d == "right_left":
+            span = cw + tw
+            x = cw - ((self._phase_t * spd) % span)
+            y = max(0.0, min(ch - th, self.y_norm * ch - th / 2.0))
+        elif d == "top_bottom":
+            span = ch + th
+            x = max(0.0, min(cw - tw, self.x_norm * cw - tw / 2.0))
+            y = ((self._phase_t * spd) % span) - th
+        elif d == "bottom_top":
+            span = ch + th
+            x = max(0.0, min(cw - tw, self.x_norm * cw - tw / 2.0))
+            y = ch - ((self._phase_t * spd) % span)
+        elif d == "bounce_lr":
+            usable = max(20.0, cw - tw)
+            cycle = usable * 2.0
+            pos = (self._phase_t * spd) % cycle
+            x = pos if pos <= usable else (cycle - pos)
+            y = max(0.0, min(ch - th, self.y_norm * ch - th / 2.0))
+        else:  # bounce_tb
+            usable = max(20.0, ch - th)
+            cycle = usable * 2.0
+            pos = (self._phase_t * spd) % cycle
+            y = pos if pos <= usable else (cycle - pos)
+            x = max(0.0, min(cw - tw, self.x_norm * cw - tw / 2.0))
+
+        self.setPos(x, y)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_offset = event.pos()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_offset is not None and self.scene():
+            max_w = max(10.0, self.scene().sceneRect().width())
+            max_h = max(10.0, self.scene().sceneRect().height())
+            new_pos = self.mapToScene(event.pos()) - self._drag_offset
+            nx = max(0.0, min(max_w - self._rect.width(), new_pos.x()))
+            ny = max(0.0, min(max_h - self._rect.height(), new_pos.y()))
+            self.setPos(nx, ny)
+            cx_norm = (nx + self._rect.width() / 2.0) / max_w
+            cy_norm = (ny + self._rect.height() / 2.0) / max_h
+            self.x_norm = max(0.02, min(0.98, cx_norm))
+            self.y_norm = max(0.02, min(0.98, cy_norm))
+            if self.on_moved_cb:
+                self.on_moved_cb(self.x_norm, self.y_norm)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_offset = None
+        super().mouseReleaseEvent(event)
+
+    def paint(self, painter: QPainter, option, widget=None):
+        if not self.text:
+            return
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.TextAntialiasing, True)
+        scale_px = max(10, int(round(self.font_size * (min(self.canvas_w, self.canvas_h) / 520.0))))
+        painter.setFont(QFont(self.font_family, scale_px, QFont.Bold))
+        painter.setPen(QColor(0, 0, 0, 210))
+        painter.drawText(self._rect.translated(1.5, 1.5), Qt.AlignCenter, self.text)
+        painter.setPen(self.text_color)
+        painter.drawText(self._rect, Qt.AlignCenter, self.text)
+
+
 class InteractiveMaskOverlay(QGraphicsRectItem):
     """
     ប្រអប់ Mask សម្រាប់បិទអក្សរដើមលើវីដេអូ (Multi-Mask)៖
@@ -76,7 +219,7 @@ class InteractiveMaskOverlay(QGraphicsRectItem):
         self._drag_offset = None
         self.is_selected = False
         self.setAcceptHoverEvents(True)
-        self.setZValue(30)  # ដាក់នៅជាន់លើគេបង្អស់ ដើម្បីឲ្យចាប់ទាញបានគ្រប់ពេល!
+        self.setZValue(18)  # Stay above raw video & LUT tint, STRICTLY BEHIND subtitles (Z=34)!
 
     def _handle_rect(self) -> QRectF:
         r = self.rect()
@@ -654,10 +797,21 @@ class VideoPreviewEditor(QWidget):
         self.hook_banner_item.setVisible(False)
         self.scene.addItem(self.hook_banner_item)
 
-        # Live Khmer Subtitle Preview Item (100% Studio Grade with Stroke, Shadow, Box)
+        # Live Khmer Subtitle Preview Item (100% Studio Grade — ALWAYS IN FRONT OF MASKS Z=18!)
         self.sub_live_item = LiveSubtitleItem()
-        self.sub_live_item.setZValue(25)
+        self.sub_live_item.setZValue(34)
+        self.sub_live_item.setAcceptedMouseButtons(Qt.NoButton)
         self.scene.addItem(self.sub_live_item)
+
+        # Movable Left-Right / Top-Bottom Loop Text Watermark Item (Above Subtitles, draggable!)
+        self.text_wm_item = DraggableTextWatermarkItem(self._on_text_wm_dragged)
+        self.text_wm_item.setZValue(46)
+        self.text_wm_item.setVisible(False)
+        self.scene.addItem(self.text_wm_item)
+
+        self._wm_anim_timer = QTimer(self)
+        self._wm_anim_timer.setInterval(33)
+        self._wm_anim_timer.timeout.connect(self._on_wm_anim_tick)
 
         # Legacy backward-compatibility handles
         self.sub_bg_item = QGraphicsRectItem()
@@ -817,9 +971,13 @@ class VideoPreviewEditor(QWidget):
         CARD_QSS = "QFrame#InspectorCard { background-color: #161920; border: 1px solid #252A36; border-radius: 8px; }"
         SCROLL_QSS = "QScrollArea { background: transparent; border: none; } QScrollArea > QWidget > QWidget { background: transparent; }"
 
-        # Tab A: Logo Watermark
+        # Tab A: Logo Watermark + Loop Text Watermark (Scrollable & Zero-Clipping)
+        tab_logo_scroll = QScrollArea()
+        tab_logo_scroll.setWidgetResizable(True)
+        tab_logo_scroll.setStyleSheet(SCROLL_QSS)
         tab_logo = QWidget()
         logo_form = QFormLayout(tab_logo)
+        logo_form.setSpacing(6)
         logo_row = QHBoxLayout()
         btn_pick_logo = QPushButton("Choose Logo (.png)")
         btn_pick_logo.clicked.connect(self._choose_logo)
@@ -885,7 +1043,93 @@ class VideoPreviewEditor(QWidget):
         logo_form.addRow("Position (3×3):", grid_widget)
         logo_form.addRow("Logo Size:", scale_box)
         logo_form.addRow("Opacity:", opacity_box)
-        self.tabs.addTab(tab_logo, "🖼 Logo")
+
+        # --- Section 2: Movable & Looping Text Watermark (Left-Right / Top-Bottom) ---
+        sep_tw = QFrame()
+        sep_tw.setFrameShape(QFrame.HLine)
+        sep_tw.setStyleSheet("background: #252A36; max-height: 1px; margin: 4px 0;")
+        logo_form.addRow(sep_tw)
+
+        self.chk_text_wm_enabled = QCheckBox("🔁 បើក Text Loop Watermark (រត់ឆ្វេង-ស្តាំ / លើ-ក្រោម)")
+        self.chk_text_wm_enabled.setStyleSheet("font-weight: 700; color: #38BDF8; font-size: 11px;")
+        self.chk_text_wm_enabled.stateChanged.connect(self._sync_ui_to_edits)
+        logo_form.addRow(self.chk_text_wm_enabled)
+
+        self.edit_text_wm_text = QLineEdit()
+        self.edit_text_wm_text.setPlaceholderText("វាយអក្សរ Watermark (@ChannelKH / អក្សរខ្មែរ)...")
+        self.edit_text_wm_text.setStyleSheet("background: #12151B; border: 1px solid #343B4C; border-radius: 5px; padding: 4px 8px; color: #F4F6FB; font-size: 11px;")
+        self.edit_text_wm_text.textChanged.connect(self._sync_ui_to_edits)
+        logo_form.addRow("Loop Text:", self.edit_text_wm_text)
+
+        self.combo_text_wm_dir = QComboBox()
+        self.combo_text_wm_dir.addItem("➡ Left -> Right (ឆ្វេង ➔ ស្តាំ)", "left_right")
+        self.combo_text_wm_dir.addItem("⬅ Right -> Left (ស្តាំ ➔ ឆ្វេង)", "right_left")
+        self.combo_text_wm_dir.addItem("⬇ Top -> Bottom (លើ ➔ ក្រោម)", "top_bottom")
+        self.combo_text_wm_dir.addItem("⬆ Bottom -> Top (ក្រោម ➔ លើ)", "bottom_top")
+        self.combo_text_wm_dir.addItem("↔ Bounce Left <-> Right (ទៅមក ឆ្វេង-ស្តាំ)", "bounce_lr")
+        self.combo_text_wm_dir.addItem("↕ Bounce Top <-> Bottom (ទៅមក លើ-ក្រោម)", "bounce_tb")
+        self.combo_text_wm_dir.currentIndexChanged.connect(self._sync_ui_to_edits)
+        logo_form.addRow("Loop Mode:", self.combo_text_wm_dir)
+
+        xy_row = QHBoxLayout()
+        xy_row.setSpacing(4)
+        self.sl_text_wm_x = QSlider(Qt.Horizontal)
+        self.sl_text_wm_x.setRange(2, 98)
+        self.sl_text_wm_x.setValue(50)
+        self.lbl_text_wm_x = QLabel("X:50%")
+        self.lbl_text_wm_x.setStyleSheet("font-size: 10px; color: #94A3B8; min-width: 40px;")
+        self.sl_text_wm_x.valueChanged.connect(lambda v: (self.lbl_text_wm_x.setText(f"X:{v}%"), self._sync_ui_to_edits()))
+
+        self.sl_text_wm_y = QSlider(Qt.Horizontal)
+        self.sl_text_wm_y.setRange(2, 98)
+        self.sl_text_wm_y.setValue(12)
+        self.lbl_text_wm_y = QLabel("Y:12%")
+        self.lbl_text_wm_y.setStyleSheet("font-size: 10px; color: #94A3B8; min-width: 40px;")
+        self.sl_text_wm_y.valueChanged.connect(lambda v: (self.lbl_text_wm_y.setText(f"Y:{v}%"), self._sync_ui_to_edits()))
+        xy_row.addWidget(self.sl_text_wm_x, 1)
+        xy_row.addWidget(self.lbl_text_wm_x)
+        xy_row.addWidget(self.sl_text_wm_y, 1)
+        xy_row.addWidget(self.lbl_text_wm_y)
+        logo_form.addRow("Move (X/Y):", xy_row)
+
+        tw_opac_row = QHBoxLayout()
+        self.sl_text_wm_opacity = QSlider(Qt.Horizontal)
+        self.sl_text_wm_opacity.setRange(5, 100)
+        self.sl_text_wm_opacity.setValue(75)
+        self.lbl_text_wm_opacity = QLabel("75%")
+        self.lbl_text_wm_opacity.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #00E5FF; min-width: 35px;")
+        self.sl_text_wm_opacity.valueChanged.connect(lambda v: (self.lbl_text_wm_opacity.setText(f"{v}%"), self._sync_ui_to_edits()))
+        tw_opac_row.addWidget(self.sl_text_wm_opacity, 1)
+        tw_opac_row.addWidget(self.lbl_text_wm_opacity)
+        logo_form.addRow("Text Opacity:", tw_opac_row)
+
+        tw_spd_row = QHBoxLayout()
+        self.sl_text_wm_speed = QSlider(Qt.Horizontal)
+        self.sl_text_wm_speed.setRange(30, 480)
+        self.sl_text_wm_speed.setValue(120)
+        self.lbl_text_wm_speed = QLabel("120px/s")
+        self.lbl_text_wm_speed.setStyleSheet("font-size: 10px; color: #94A3B8; min-width: 46px;")
+        self.sl_text_wm_speed.valueChanged.connect(lambda v: (self.lbl_text_wm_speed.setText(f"{v}px/s"), self._sync_ui_to_edits()))
+
+        self.spin_text_wm_size = QSpinBox()
+        self.spin_text_wm_size.setRange(14, 96)
+        self.spin_text_wm_size.setValue(28)
+        self.spin_text_wm_size.setPrefix("Sz:")
+        self.spin_text_wm_size.valueChanged.connect(self._sync_ui_to_edits)
+
+        self.btn_text_wm_color = QPushButton("🎨")
+        self.btn_text_wm_color.setFixedWidth(32)
+        self.btn_text_wm_color.setToolTip("Pick Text Loop Watermark Color")
+        self.btn_text_wm_color.clicked.connect(self._pick_text_wm_color)
+
+        tw_spd_row.addWidget(self.sl_text_wm_speed, 1)
+        tw_spd_row.addWidget(self.lbl_text_wm_speed)
+        tw_spd_row.addWidget(self.spin_text_wm_size)
+        tw_spd_row.addWidget(self.btn_text_wm_color)
+        logo_form.addRow("Speed / Size:", tw_spd_row)
+
+        tab_logo_scroll.setWidget(tab_logo)
+        self.tabs.addTab(tab_logo_scroll, "🖼 Logo")
 
         # Tab B: Subtitle Style (100 Khmer Subtitle Styles & Visual Gallery)
         tab_sub = QWidget()
@@ -2066,6 +2310,8 @@ class VideoPreviewEditor(QWidget):
         name = name.strip()
         keys = [
             "logo_path", "logo_x", "logo_y", "logo_scale", "logo_opacity",
+            "text_wm_enabled", "text_wm_text", "text_wm_direction", "text_wm_x", "text_wm_y",
+            "text_wm_size", "text_wm_color", "text_wm_opacity", "text_wm_speed", "text_wm_font",
             "burn_subs", "sub_style", "sub_font_family", "sub_y", "sub_font_size", "sub_color", "sub_bg", "sub_outline",
             "brightness", "contrast", "saturation", "lut_preset",
             "mask_enabled", "mask_mode", "mask_x", "mask_y", "mask_w", "mask_h", "mask_strength", "mask_color",
@@ -2900,6 +3146,41 @@ class VideoPreviewEditor(QWidget):
                     break
             self.combo_ratio.blockSignals(False)
 
+        # Load Looping Text Watermark controls
+        if hasattr(self, "chk_text_wm_enabled"):
+            for tw_w in (
+                self.chk_text_wm_enabled, self.edit_text_wm_text, self.combo_text_wm_dir,
+                self.sl_text_wm_x, self.sl_text_wm_y, self.sl_text_wm_opacity,
+                self.sl_text_wm_speed, self.spin_text_wm_size,
+            ):
+                tw_w.blockSignals(True)
+            self.chk_text_wm_enabled.setChecked(bool(self.edits.get("text_wm_enabled", 0)))
+            self.edit_text_wm_text.setText(str(self.edits.get("text_wm_text", "") or ""))
+            dir_v = str(self.edits.get("text_wm_direction", "left_right") or "left_right")
+            di = self.combo_text_wm_dir.findData(dir_v)
+            self.combo_text_wm_dir.setCurrentIndex(di if di >= 0 else 0)
+            wx = max(2, min(98, int(round(float(self.edits.get("text_wm_x", 0.50) or 0.50) * 100))))
+            wy = max(2, min(98, int(round(float(self.edits.get("text_wm_y", 0.12) or 0.12) * 100))))
+            wo = max(5, min(100, int(round(float(self.edits.get("text_wm_opacity", 0.75) or 0.75) * 100))))
+            ws = max(30, min(480, int(self.edits.get("text_wm_speed", 120) or 120)))
+            wsz = max(14, min(96, int(self.edits.get("text_wm_size", 28) or 28)))
+            self.sl_text_wm_x.setValue(wx)
+            self.lbl_text_wm_x.setText(f"X:{wx}%")
+            self.sl_text_wm_y.setValue(wy)
+            self.lbl_text_wm_y.setText(f"Y:{wy}%")
+            self.sl_text_wm_opacity.setValue(wo)
+            self.lbl_text_wm_opacity.setText(f"{wo}%")
+            self.sl_text_wm_speed.setValue(ws)
+            self.lbl_text_wm_speed.setText(f"{ws}px/s")
+            self.spin_text_wm_size.setValue(wsz)
+            self.btn_text_wm_color.setStyleSheet(f"background: {self.edits.get('text_wm_color', '#FFFFFF')}; border: 1px solid #475569; border-radius: 4px;")
+            for tw_w in (
+                self.chk_text_wm_enabled, self.edit_text_wm_text, self.combo_text_wm_dir,
+                self.sl_text_wm_x, self.sl_text_wm_y, self.sl_text_wm_opacity,
+                self.sl_text_wm_speed, self.spin_text_wm_size,
+            ):
+                tw_w.blockSignals(False)
+
         # Load Hook Banner & Cover controls
         if hasattr(self, "chk_hook_enabled"):
             for hw_c in (self.chk_hook_enabled, self.edit_hook_text, self.combo_hook_pos, self.sl_hook_height, self.sl_hook_font_size):
@@ -3007,6 +3288,17 @@ class VideoPreviewEditor(QWidget):
         if hasattr(self, "chk_hd_upscale"):
             self.edits["hd_upscale_enabled"] = 1 if self.chk_hd_upscale.isChecked() else 0
             self.edits["hd_upscale_1080p"] = 1 if (self.chk_hd_upscale.isChecked() and self.chk_hd_1080p.isChecked()) else 0
+        if hasattr(self, "chk_text_wm_enabled"):
+            self.edits["text_wm_enabled"] = 1 if self.chk_text_wm_enabled.isChecked() else 0
+            self.edits["text_wm_text"] = self.edit_text_wm_text.text().strip()
+            self.edits["text_wm_direction"] = self.combo_text_wm_dir.currentData() or "left_right"
+            self.edits["text_wm_x"] = round(self.sl_text_wm_x.value() / 100.0, 3)
+            self.edits["text_wm_y"] = round(self.sl_text_wm_y.value() / 100.0, 3)
+            self.edits["text_wm_opacity"] = round(self.sl_text_wm_opacity.value() / 100.0, 2)
+            self.edits["text_wm_speed"] = self.sl_text_wm_speed.value()
+            self.edits["text_wm_size"] = self.spin_text_wm_size.value()
+            self.edits.setdefault("text_wm_color", "#FFFFFF")
+            self.edits["text_wm_font"] = (self.edits.get("sub_font_family") or "").strip() or "Noto Sans Khmer"
 
         self._render_overlays()
         self.edits_changed.emit(dict(self.edits))
@@ -3094,6 +3386,15 @@ class VideoPreviewEditor(QWidget):
         # 4. Live Viral Hook Banner Overlay
         if hasattr(self, "hook_banner_item"):
             self.hook_banner_item.configure(self.canvas_w, self.canvas_h, self.edits)
+
+        # 4B. Live Looping Text Watermark Overlay (Left-Right / Top-Bottom + Opacity + Movable)
+        if hasattr(self, "text_wm_item"):
+            self.text_wm_item.configure(self.canvas_w, self.canvas_h, self.edits)
+            if self.text_wm_item.isVisible():
+                if not self._wm_anim_timer.isActive():
+                    self._wm_anim_timer.start()
+            elif self._wm_anim_timer.isActive():
+                self._wm_anim_timer.stop()
 
         # 5. Subtitle Preview & Dynamic Timed Blur Feedback
         cur_pos = self.player.position()
@@ -3204,6 +3505,37 @@ class VideoPreviewEditor(QWidget):
         self.edits["logo_x"] = round(max(0.0, min(0.95, x / self.canvas_w)), 3)
         self.edits["logo_y"] = round(max(0.0, min(0.95, y / self.canvas_h)), 3)
         self.edits_changed.emit(dict(self.edits))
+
+    def _on_wm_anim_tick(self):
+        if hasattr(self, "text_wm_item") and self.text_wm_item.isVisible():
+            self.text_wm_item.update_animation_step(0.033)
+        elif hasattr(self, "_wm_anim_timer") and self._wm_anim_timer.isActive():
+            self._wm_anim_timer.stop()
+
+    def _on_text_wm_dragged(self, x_norm: float, y_norm: float):
+        self.edits["text_wm_x"] = round(max(0.02, min(0.98, x_norm)), 3)
+        self.edits["text_wm_y"] = round(max(0.02, min(0.98, y_norm)), 3)
+        if hasattr(self, "sl_text_wm_x") and hasattr(self, "sl_text_wm_y"):
+            ix = int(round(self.edits["text_wm_x"] * 100))
+            iy = int(round(self.edits["text_wm_y"] * 100))
+            self.sl_text_wm_x.blockSignals(True)
+            self.sl_text_wm_y.blockSignals(True)
+            self.sl_text_wm_x.setValue(ix)
+            self.sl_text_wm_y.setValue(iy)
+            self.lbl_text_wm_x.setText(f"X:{ix}%")
+            self.lbl_text_wm_y.setText(f"Y:{iy}%")
+            self.sl_text_wm_x.blockSignals(False)
+            self.sl_text_wm_y.blockSignals(False)
+        self.edits_changed.emit(dict(self.edits))
+
+    def _pick_text_wm_color(self):
+        col = QColorDialog.getColor(QColor(self.edits.get("text_wm_color", "#FFFFFF")), self, "Text Loop Watermark Color")
+        if col.isValid():
+            self.edits["text_wm_color"] = col.name().upper()
+            if hasattr(self, "btn_text_wm_color"):
+                self.btn_text_wm_color.setStyleSheet(f"background: {col.name().upper()}; border: 1px solid #475569; border-radius: 4px;")
+            self._render_overlays()
+            self.edits_changed.emit(dict(self.edits))
 
     def _set_logo_preset(self, x: float, y: float):
         """កំណត់ទីតាំង Logo តាមប៊ូតុង Preset លឿន (លើ-ឆ្វេង, លើ-ស្តាំ, ក្រោម-ឆ្វេង, ក្រោម-ស្តាំ, កណ្តាល)"""

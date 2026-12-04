@@ -111,19 +111,25 @@ class MediaEngine:
         low_priority: bool = True,
         cancel_event: Any = None,
         progress_cb: Any = None,
+        total_duration_ms: int = 0,
+        progress_start_pct: int = 60,
+        progress_end_pct: int = 96,
     ) -> int:
         """
         Crash-proof FFmpeg runner with:
         1. Windows background priority (IDLE on low-spec PCs, BELOW_NORMAL on mid/high) so UI NEVER freezes.
-        2. Async stderr tail draining (prevents pipe deadlocks and memory leaks).
+        2. Async stderr tail draining (prevents pipe deadlocks and emits smooth live progress when `total_duration_ms` > 0).
         3. Watchdog timeout & cancel_event support (cleanly kills hung processes).
         4. Automatic CPU/GPU Auto-Balance: gracefully falls back to libx264 if GPU encoding fails.
         """
         hw = get_hardware_profile()
         cflags = hw["creationflags"] if low_priority else CREATE_NO_WINDOW
+        import re as _re
+        time_re = _re.compile(r"time=(\d+):(\d+):(\d+(?:\.\d+)?)")
 
         def _exec_once(exec_cmd: List[str]):
             tail_lines = deque(maxlen=25)
+            last_emit_t = [0.0]
             proc = subprocess.Popen(
                 exec_cmd,
                 stdout=subprocess.DEVNULL,
@@ -136,12 +142,33 @@ class MediaEngine:
             def _drain_stderr():
                 try:
                     if proc.stderr:
-                        for raw in iter(proc.stderr.readline, b""):
-                            if not raw:
+                        buf = bytearray()
+                        while True:
+                            ch = proc.stderr.read(1)
+                            if not ch:
+                                if buf:
+                                    line = buf.decode("utf-8", errors="ignore").strip()
+                                    if line:
+                                        tail_lines.append(line)
                                 break
-                            line = raw.decode("utf-8", errors="ignore").strip()
-                            if line:
-                                tail_lines.append(line)
+                            if ch in (b"\n", b"\r"):
+                                if buf:
+                                    line = buf.decode("utf-8", errors="ignore").strip()
+                                    buf.clear()
+                                    if line:
+                                        tail_lines.append(line)
+                                        if progress_cb and total_duration_ms > 0:
+                                            m = time_re.search(line)
+                                            if m:
+                                                now_t = time.monotonic()
+                                                if (now_t - last_emit_t[0]) >= 0.25:
+                                                    cur_ms = (int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))) * 1000.0
+                                                    ratio = max(0.0, min(1.0, cur_ms / float(max(1, total_duration_ms))))
+                                                    pct = int(round(progress_start_pct + ratio * (progress_end_pct - progress_start_pct)))
+                                                    progress_cb(pct, f"⚡ កំពុង Render MP4 Smooth Export... ({int(ratio * 100)}%)")
+                                                    last_emit_t[0] = now_t
+                            else:
+                                buf.extend(ch)
                 except Exception:
                     pass
 
@@ -313,12 +340,13 @@ class MediaEngine:
         has_auto_blur = bool(edits.get("auto_blur_chinese", 0))
         has_lut = bool(get_lut_ffmpeg_filter(edits.get("lut_preset", "none")))
         has_hook = bool(edits.get("hook_enabled", 0) and (edits.get("hook_text") or "").strip())
+        has_text_wm = bool(edits.get("text_wm_enabled", 0) and (edits.get("text_wm_text") or "").strip())
         has_intro = bool(edits.get("intro_enabled", 0) and edits.get("intro_path") and Path(edits["intro_path"]).exists())
         has_outro = bool(edits.get("outro_enabled", 0) and edits.get("outro_path") and Path(edits["outro_path"]).exists())
         has_hd_upscale = bool(edits.get("hd_upscale_enabled", 0))
         return any([
             has_eq, has_ratio, has_burn, has_logo, has_trim,
-            has_mask, has_ac, has_auto_blur, has_lut, has_hook, has_intro, has_outro, has_hd_upscale
+            has_mask, has_ac, has_auto_blur, has_lut, has_hook, has_text_wm, has_intro, has_outro, has_hd_upscale
         ])
 
     @classmethod
@@ -744,6 +772,151 @@ class MediaEngine:
         elif ratio == "9:16":
             vid_w, vid_h = 1080, 1920
         return cls.write_khmer_ass(segments, out_ass, edits or {}, vid_w=vid_w, vid_h=vid_h)
+
+    @classmethod
+    def write_text_watermark_ass(
+        cls,
+        edits: Dict,
+        vid_w: int,
+        vid_h: int,
+        total_dur_ms: int,
+        out_ass_path: str,
+    ) -> str:
+        """
+        Generates a UTF-8-SIG animated .ass overlay script for Looping Text Watermarks:
+        Supports Left->Right, Right->Left, Top->Bottom, Bottom->Top, Bounce L<->R, Bounce T<->B,
+        editable text, movable baseline X/Y (0.02..0.98), font/size/color, speed, and Opacity (5%..100%).
+        Uses libass + HarfBuzz so both Khmer Unicode subscripts and English/Emoji render crisp.
+        """
+        edits = dict(edits or {})
+        text = str(edits.get("text_wm_text") or "").strip()
+        if not bool(edits.get("text_wm_enabled", 0)) or not text:
+            return ""
+
+        direction = str(edits.get("text_wm_direction", "left_right") or "left_right").lower().strip()
+        x_norm = max(0.02, min(0.98, float(edits.get("text_wm_x", 0.50) or 0.50)))
+        y_norm = max(0.02, min(0.98, float(edits.get("text_wm_y", 0.12) or 0.12)))
+        size_base = max(14, min(96, int(edits.get("text_wm_size", 28) or 28)))
+        scaled_size = max(16, int(round(size_base * (min(vid_w, vid_h) / 720.0))))
+        opacity = max(0.05, min(1.0, float(edits.get("text_wm_opacity", 0.75) or 0.75)))
+        speed_px = max(30, min(500, int(edits.get("text_wm_speed", 120) or 120)))
+        font_name = str(edits.get("text_wm_font") or "").strip() or "Noto Sans Khmer"
+        hex_col = str(edits.get("text_wm_color") or "#FFFFFF").lstrip("#")
+        if len(hex_col) != 6:
+            hex_col = "FFFFFF"
+        r, g, b = hex_col[0:2].upper(), hex_col[2:4].upper(), hex_col[4:6].upper()
+        alpha_byte = max(0, min(255, int(round((1.0 - opacity) * 255))))
+        outline_alpha = max(0, min(255, int(round((1.0 - opacity * 0.85) * 255))))
+        prim_ass = f"&H{alpha_byte:02X}{b}{g}{r}"
+        out_ass = f"&H{outline_alpha:02X}000000"
+
+        def fmt_t(ms: int) -> str:
+            ms = max(0, int(ms))
+            cs = (ms // 10) % 100
+            s = (ms // 1000) % 60
+            m = (ms // 60000) % 60
+            h = ms // 3600000
+            return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+        total_ms = max(3000, int(total_dur_ms or 10000))
+        est_text_w = max(80, int(len(text) * scaled_size * 0.58))
+        est_text_h = max(30, int(scaled_size * 1.45))
+
+        anchor_x = int(round(x_norm * vid_w))
+        anchor_y = int(round(y_norm * vid_h))
+
+        header = (
+            "[Script Info]\n"
+            "ScriptType: v4.00+\n"
+            f"PlayResX: {vid_w}\n"
+            f"PlayResY: {vid_h}\n"
+            "ScaledBorderAndShadow: yes\n\n"
+            "[V4+ Styles]\n"
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+            "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+            f"Style: LoopWM,{font_name},{scaled_size},{prim_ass},&H000000FF,{out_ass},&HFF000000,-1,0,0,0,100,100,0,0,1,2,1,5,10,10,10,1\n\n"
+            "[Events]\n"
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        )
+
+        safe_txt = text.replace("{", "(").replace("}", ")").replace("\n", "  ")
+        lines = [header]
+
+        is_horiz = direction in ("left_right", "right_left", "bounce_lr")
+        if is_horiz:
+            travel_px = vid_w + est_text_w + 40
+        else:
+            travel_px = vid_h + est_text_h + 40
+
+        cycle_ms = max(1800, int(round((travel_px / float(max(30, speed_px))) * 1000)))
+        cur_ms = 0
+        flip = False
+        while cur_ms < total_ms:
+            end_ms = min(total_ms, cur_ms + cycle_ms)
+            if direction == "left_right":
+                x0, y0 = -est_text_w // 2, anchor_y
+                x1, y1 = vid_w + est_text_w // 2, anchor_y
+            elif direction == "right_left":
+                x0, y0 = vid_w + est_text_w // 2, anchor_y
+                x1, y1 = -est_text_w // 2, anchor_y
+            elif direction == "top_bottom":
+                x0, y0 = anchor_x, -est_text_h // 2
+                x1, y1 = anchor_x, vid_h + est_text_h // 2
+            elif direction == "bottom_top":
+                x0, y0 = anchor_x, vid_h + est_text_h // 2
+                x1, y1 = anchor_x, -est_text_h // 2
+            elif direction == "bounce_lr":
+                pad_x = max(est_text_w // 2, 40)
+                if not flip:
+                    x0, x1 = pad_x, max(pad_x + 20, vid_w - pad_x)
+                else:
+                    x0, x1 = max(pad_x + 20, vid_w - pad_x), pad_x
+                y0 = y1 = anchor_y
+                flip = not flip
+            else:  # bounce_tb
+                pad_y = max(est_text_h // 2, 30)
+                if not flip:
+                    y0, y1 = pad_y, max(pad_y + 20, vid_h - pad_y)
+                else:
+                    y0, y1 = max(pad_y + 20, vid_h - pad_y), pad_y
+                x0 = x1 = anchor_x
+                flip = not flip
+
+            lines.append(
+                f"Dialogue: 2,{fmt_t(cur_ms)},{fmt_t(end_ms)},LoopWM,,0,0,0,,{{\\an5\\move({x0},{y0},{x1},{y1})}}{safe_txt}\n"
+            )
+            cur_ms += cycle_ms
+
+        Path(out_ass_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(out_ass_path).write_text("".join(lines), encoding="utf-8-sig")
+        return str(out_ass_path)
+
+    @classmethod
+    def _draw_text_watermark_on_painter(cls, painter, edits: Dict, w: int, h: int):
+        """Renders the static snapshot of Text Loop Watermark for Thumbnail capture."""
+        text = str((edits or {}).get("text_wm_text") or "").strip()
+        if not bool((edits or {}).get("text_wm_enabled", 0)) or not text:
+            return
+        from PySide6.QtCore import Qt, QRectF
+        from PySide6.QtGui import QColor, QFont
+        opacity = max(0.05, min(1.0, float(edits.get("text_wm_opacity", 0.75) or 0.75)))
+        size_base = max(14, min(96, int(edits.get("text_wm_size", 28) or 28)))
+        px_size = max(14, int(round(size_base * (min(w, h) / 720.0))))
+        font_name = str(edits.get("text_wm_font") or "").strip() or "Noto Sans Khmer"
+        col = QColor(str(edits.get("text_wm_color") or "#FFFFFF"))
+        if not col.isValid():
+            col = QColor("#FFFFFF")
+        cx = max(0.02, min(0.98, float(edits.get("text_wm_x", 0.50) or 0.50))) * w
+        cy = max(0.02, min(0.98, float(edits.get("text_wm_y", 0.12) or 0.12))) * h
+        painter.save()
+        painter.setOpacity(opacity)
+        painter.setFont(QFont(font_name, px_size, QFont.Bold))
+        box = QRectF(cx - w * 0.45, cy - px_size * 1.1, w * 0.90, px_size * 2.2)
+        painter.setPen(QColor("#000000"))
+        painter.drawText(box.translated(2, 2), Qt.AlignCenter, text)
+        painter.setPen(col)
+        painter.drawText(box, Qt.AlignCenter, text)
+        painter.restore()
 
     @classmethod
     def write_dynamic_blur_mask_ass(
@@ -1220,6 +1393,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         painter.setOpacity(l_opacity)
                         painter.drawImage(int(round(lx)), int(round(ly)), scaled_logo)
                         painter.restore()
+
+                # 3. Composite Loop Text Watermark snapshot (if enabled)
+                if bool(edits.get("text_wm_enabled", 0)) and (edits.get("text_wm_text") or "").strip():
+                    cls._draw_text_watermark_on_painter(painter, edits, w, h)
             finally:
                 painter.end()
 
@@ -2127,23 +2304,27 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             )
             v_filters.append(drawbox_str)
 
-        # Burn subtitles at target resolution for razor-sharp clarity
+        # Burn subtitles stage prepared separately so subtitles ALWAYS render IN FRONT OF ALL masks!
+        burn_ass_filter = ""
         if edits.get("burn_subs", 0):
             ass_path = ass_sub_path if (ass_sub_path and Path(ass_sub_path).exists()) else str(Path(output_mp4).with_suffix(".ass"))
             cls.write_khmer_ass(segments, ass_path, edits, vid_w=target_w, vid_h=target_h)
             safe_ass = ass_path.replace("\\", "/").replace(":", "\\:")
-            v_filters.append(f"ass='{safe_ass}'")
+            burn_ass_filter = f"ass='{safe_ass}'"
 
         logo_path = edits.get("logo_path", "")
         has_logo = bool(logo_path and Path(logo_path).exists())
         has_blur_masks = bool(blur_masks)
         has_hook_banner = bool(edits.get("hook_enabled", 0) and (edits.get("hook_text") or "").strip())
+        has_text_wm = bool(edits.get("text_wm_enabled", 0) and (edits.get("text_wm_text") or "").strip())
 
         needs_reencode = bool(
             v_filters
+            or burn_ass_filter
             or has_logo
             or has_blur_masks
             or has_hook_banner
+            or has_text_wm
             or hd_upscale_enabled
             or edits.get("burn_subs", 0)
             or res_key != "original"
@@ -2157,17 +2338,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         mask_ass_path = ""
         hook_png_path = ""
         hook_ass_path = ""
+        text_wm_ass_path = ""
         hw = get_hardware_profile()
         q_p = str(quality_preset or "balanced").lower()
+        vid_dur_ms = cls.get_duration_ms(video_path) or 10000
 
         if needs_reencode:
-            # If Blur Mask is active AND burned subtitles are active, apply blur mask before burning subtitles
-            burn_filter = None
-            if has_blur_masks and v_filters and (
-                v_filters[-1].startswith("subtitles=") or v_filters[-1].startswith("ass=")
-            ):
-                burn_filter = v_filters.pop()
-
+            # Explicit Layer Order Guarantee:
+            #   1) Base + Color/LUT/Scale + Solid Mask drawbox -> [vbase]
+            #   2) Blur Masks (downscale-blur-upscale ~3.5x faster!) -> [vmasked]
+            #   3) Subtitles (.ass) ALWAYS IN FRONT OF ALL MASKS -> [vsubbed]
+            #   4) Hook Banner -> Image Logo Watermark -> Text Loop Watermark -> [vout]
             v_chain = "[0:v]" + ",".join(v_filters) + "[vbase]" if v_filters else "[0:v]null[vbase]"
             filter_parts.append(v_chain)
             current_v = "[vbase]"
@@ -2188,9 +2369,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     safe_mask_ass = mask_ass_path.replace("\\", "/").replace(":", "\\:")
                     filter_parts.append(
                         f"{current_v}split=3[v_base_clean][v_base_to_blur][v_for_mask];"
-                        f"[v_base_to_blur]boxblur=12:2[v_base_blurred];"
+                        f"[v_base_to_blur]scale=trunc(iw/4)*2:trunc(ih/4)*2,boxblur=6:1[v_b_small];"
+                        f"[v_b_small][v_base_clean]scale2ref[v_base_blurred][v_base_clean_s];"
                         f"[v_for_mask]drawbox=color=black:t=fill,ass='{safe_mask_ass}'[mask_timed];"
-                        f"[v_base_clean][v_base_blurred][mask_timed]maskedmerge[vmasked]"
+                        f"[v_base_clean_s][v_base_blurred][mask_timed]maskedmerge[vmasked]"
                     )
                     current_v = "[vmasked]"
                 else:
@@ -2208,13 +2390,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         filter_parts.append(
                             f"{current_v}split[vm_main_{idx}][vm_crop_{idx}];"
                             f"[vm_crop_{idx}]crop=w=trunc(iw*{mw:.3f}/2)*2:h=trunc(ih*{mh:.3f}/2)*2:x=trunc(iw*{mx:.3f}/2)*2:y=trunc(ih*{my:.3f}/2)*2,"
-                            f"boxblur=12:2[vm_blurred_{idx}];"
+                            f"boxblur=8:1[vm_blurred_{idx}];"
                             f"[vm_main_{idx}][vm_blurred_{idx}]overlay=x=trunc(main_w*{mx:.3f}/2)*2:y=trunc(main_h*{my:.3f}/2)*2{next_v}"
                         )
                         current_v = next_v
 
-            if burn_filter:
-                filter_parts.append(f"{current_v}{burn_filter}[vsubbed]")
+            if burn_ass_filter:
+                filter_parts.append(f"{current_v}{burn_ass_filter}[vsubbed]")
                 current_v = "[vsubbed]"
 
             if has_hook_banner:
@@ -2232,7 +2414,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     current_v = "[vhook]"
                 else:
                     hook_ass_candidate = str(work_dir / f"_hook_banner_{int(time.time()*1000)}.ass")
-                    vid_dur_ms = cls.get_duration_ms(video_path)
                     rendered_ass = cls.write_hook_banner_ass(edits, target_w, target_h, vid_dur_ms, hook_ass_candidate)
                     if rendered_ass and Path(rendered_ass).exists():
                         hook_ass_path = rendered_ass
@@ -2255,6 +2436,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     f"{current_v}[lg_a]overlay=x=main_w*{lx:.3f}:y=main_h*{ly:.3f}:shortest=1[vlogo]"
                 )
                 current_v = "[vlogo]"
+
+            if has_text_wm:
+                tw_ass_candidate = str(work_dir / f"_text_loop_wm_{int(time.time()*1000)}.ass")
+                rendered_tw = cls.write_text_watermark_ass(edits, target_w, target_h, vid_dur_ms, tw_ass_candidate)
+                if rendered_tw and Path(rendered_tw).exists():
+                    text_wm_ass_path = rendered_tw
+                    safe_tw_ass = text_wm_ass_path.replace("\\", "/").replace(":", "\\:")
+                    filter_parts.append(f"{current_v}ass='{safe_tw_ass}'[vtextwm]")
+                    current_v = "[vtextwm]"
 
             if ac_enabled and ac_border:
                 bg_w = max(32, (target_w // 4 // 2) * 2)
@@ -2364,7 +2554,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             pre_stitch_mp4
         ]
         if progress_cb:
-            progress_cb(60, f"កំពុង Render វីដេអូចេញជាកម្រិត {target_w}x{target_h} ({res_key.upper()})...")
+            progress_cb(58, f"កំពុង Render វីដេអូចេញជាកម្រិត {target_w}x{target_h} ({res_key.upper()})...")
 
         try:
             cls.run_ffmpeg_safe(
@@ -2373,6 +2563,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 quality_preset=q_p,
                 cancel_event=cancel_event,
                 progress_cb=progress_cb,
+                total_duration_ms=vid_dur_ms,
+                progress_start_pct=58,
+                progress_end_pct=96 if not has_stitch else 86,
             )
             if has_stitch:
                 cls.stitch_intro_outro(
@@ -2398,6 +2591,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 Path(hook_png_path).unlink(missing_ok=True)
             if hook_ass_path:
                 Path(hook_ass_path).unlink(missing_ok=True)
+            if text_wm_ass_path:
+                Path(text_wm_ass_path).unlink(missing_ok=True)
             if has_stitch and pre_stitch_mp4 != output_mp4:
                 Path(pre_stitch_mp4).unlink(missing_ok=True)
             gc.collect()

@@ -96,11 +96,17 @@ class MasterCompositor:
             cur = "v_mask"
             masker.unload()
 
-        # Stage D: Animated .ass Text / Subtitles
+        # Stage D: Animated .ass Text / Subtitles (ALWAYS IN FRONT OF Stage C Mask!)
         if s.get("text_fx_enabled", True) and ass_path and os.path.exists(ass_path):
             safe_ass = self.escape_ffmpeg_path(ass_path)
             parts.append(f"[{cur}]ass='{safe_ass}'[v_sub]")
             cur = "v_sub"
+
+        # Stage E: Optional Loop Text Watermark (Left-Right / Top-Bottom, Movable, Opacity)
+        if bool(s.get("text_wm_enabled", 0)) and (s.get("text_wm_text") or "").strip() and s.get("text_wm_ass_path") and os.path.exists(s["text_wm_ass_path"]):
+            safe_tw = self.escape_ffmpeg_path(s["text_wm_ass_path"])
+            parts.append(f"[{cur}]ass='{safe_tw}'[v_wm]")
+            cur = "v_wm"
 
         if not parts:
             return "[0:v]copy[v_final]", "v_final"
