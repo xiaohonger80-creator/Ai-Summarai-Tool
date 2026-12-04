@@ -31,77 +31,93 @@ PIPELINE_STAGES = [
         "key": "input",
         "num": "01",
         "icon": "🎬",
-        "title_kh": "នាំចូលវីដេអូ",
-        "title_en": "Input Video",
-        "desc_kh": "ផ្ទុកវីដេអូ និងគម្រោង",
-        "desc_en": "Load video & project",
+        "title_kh": "នាំចូលវីដេអូ & Probe",
+        "title_en": "Input Video & Probe",
+        "desc_kh": "ផ្ទុកវីដេអូ & វាស់ FPS / Resolution / Audio",
+        "desc_en": "Load video & ffprobe spec metadata",
         "accent": "#38BDF8",
     },
     {
         "key": "scan",
         "num": "02",
         "icon": "🔍",
-        "title_kh": "ស្កេនអក្សរ/សំឡេងចិន",
-        "title_en": "Scan ZH (ASR/OCR)",
-        "desc_kh": "VAD Speech / RapidOCR",
-        "desc_en": "VAD Speech / RapidOCR",
+        "title_kh": "ស្កេន ZH/EN & Stage 0 Clean",
+        "title_en": "Scan ZH/EN + Stage 0 Clean",
+        "desc_kh": "RapidOCR / Whisper VAD + Clean & Merge",
+        "desc_en": "RapidOCR / Whisper VAD + ZH/EN Clean & Merge",
         "accent": "#00E5FF",
     },
     {
         "key": "translate",
         "num": "03",
         "icon": "🤖",
-        "title_kh": "បកប្រែ AI ជាខ្មែរ",
-        "title_en": "AI Translate KH",
-        "desc_kh": "Literal / Recap + 429 Pool",
-        "desc_en": "Literal / Recap + 429 Pool",
+        "title_kh": "បកប្រែ Spoken Khmer v2",
+        "title_en": "Spoken Khmer v2 Pipeline",
+        "desc_kh": "Story Bible -> EN Intent -> Rewrite -> Critic + TM",
+        "desc_en": "Story Bible -> EN Intent -> Rewrite -> AutoChecks -> Critic",
         "accent": "#A78BFA",
     },
     {
         "key": "dub",
         "num": "04",
         "icon": "🎙️",
-        "title_kh": "បង្កើតសំឡេងខ្មែរ",
-        "title_en": "Khmer Voice TTS",
-        "desc_kh": "4 Voices + Lip-Sync Atempo",
-        "desc_en": "4 Voices + Lip-Sync Atempo",
+        "title_kh": "Grapheme Fit & សំឡេងខ្មែរ",
+        "title_en": "Grapheme Fit + Khmer TTS",
+        "desc_kh": "Stage 6 CPS Fit + Uncut Voice + STT Verify",
+        "desc_en": "Stage 6 Grapheme Fit + Uncut TTS + STT >= 90%",
         "accent": "#F59E0B",
     },
     {
         "key": "fx",
         "num": "05",
-        "icon": "🛡️",
-        "title_kh": "រូបភាព & Anti-Copyright",
-        "title_en": "FX, Blur & Anti-CR",
-        "desc_kh": "LUT 20+, Timed Blur, BGM/SFX",
-        "desc_en": "20+ LUTs, Timed Blur, BGM/SFX",
+        "icon": "🎯",
+        "title_kh": "RenderSpec Preview=Export",
+        "title_en": "RenderSpec & ASS Parity",
+        "desc_kh": "ASS libass/HarfBuzz + 48kHz Mix + Exact Frame",
+        "desc_en": "Relative % Spec + ASS libass + 48kHz Audio",
         "accent": "#EC4899",
     },
     {
         "key": "export",
         "num": "06",
         "icon": "🚀",
-        "title_kh": "Render & Export",
-        "title_en": "Final Render & Export",
-        "desc_kh": "MP4 / Splits / 9:16 Shorts",
-        "desc_en": "MP4 / Splits / 9:16 Shorts",
+        "title_kh": "Export v2 & Parity Check",
+        "title_en": "Export v2 + Parity SSIM",
+        "desc_kh": "fast_lowend / HW Probe + Chunked MP4 + SSIM >= 0.98",
+        "desc_en": "Single-Pass / Chunked MP4 + SSIM >= 0.98 Report",
         "accent": "#10B981",
     },
 ]
 
 
 def infer_stage_from_message(msg: str, default_stage: str = "export") -> str:
-    """Infers the active pipeline stage key from live worker progress messages."""
+    """Infers the active pipeline stage key from live v2/legacy worker progress messages."""
     m = (msg or "").lower()
-    if any(k in m for k in ("step 1/5", "ស្កេន", "ocr", "whisper", "transcrib", "extract", "asr", "vad", "សម្អាត", "clean")):
+    if any(k in m for k in (
+        "stage 0", "clean & merge", "step 1/5", "step 2/5", "ស្កេន", "ocr", "whisper",
+        "transcrib", "extract", "asr", "vad", "សម្អាត",
+    )):
         return "scan"
-    if any(k in m for k in ("step 2/5", "step 3/5", "បកប្រែ", "translat", "glossary", "recap", "api pool", "hook")):
+    if any(k in m for k in (
+        "stage 1", "stage 2", "stage 3", "stage 4", "stage 5", "story bible",
+        "understanding intent", "rewriting natural", "auto checks", "critic",
+        "v2 translation", "step 3/5", "បកប្រែ", "translat", "glossary", "recap", "api pool",
+    )):
         return "translate"
-    if any(k in m for k in ("step 4/5", "សំឡេង", "tts", "voice", "dub", "atempo", "lipsync", "lip-sync")):
+    if any(k in m for k in (
+        "stage 6", "fitting duration", "step 4/5", "សំឡេង", "tts", "voice", "dub",
+        "atempo", "lipsync", "lip-sync", "stt", "grapheme",
+    )):
         return "dub"
-    if any(k in m for k in ("anti-copyright", "copyright", "blur", "sfx", "bgm", "vocal", "lut", "mask", "effect", "កាត់ផ្តាច់")):
+    if any(k in m for k in (
+        "renderspec", "exact frame", "preview audio", "preview (", "anti-copyright",
+        "copyright", "blur", "sfx", "bgm", "vocal", "lut", "mask", "effect", "កាត់ផ្តាច់",
+    )):
         return "fx"
-    if any(k in m for k in ("step 5/5", "export", "render", "short", "split", "stitch", "social pack", "mux", "encode", "នាំចេញ")):
+    if any(k in m for k in (
+        "export v2", "resumed chunk", "joining ", "parity", "ssim", "step 5/5",
+        "export", "render", "short", "split", "stitch", "social pack", "mux", "encode", "នាំចេញ",
+    )):
         return "export"
     if any(k in m for k in ("open", "load", "video", "បើកវីដេអូ", "គម្រោង")):
         return "input"
@@ -533,7 +549,9 @@ class WorkflowViewDialog(QDialog):
         self.overall_bar = QProgressBar()
         self.overall_bar.setRange(0, 100)
         self.overall_bar.setValue(0)
-        self.overall_bar.setFixedWidth(220)
+        self.overall_bar.setTextVisible(True)
+        self.overall_bar.setFormat("%p% — Live Pipeline")
+        self.overall_bar.setFixedWidth(230)
         prog_row.addWidget(self.overall_bar)
         h_v.addLayout(prog_row)
 

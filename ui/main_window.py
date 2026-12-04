@@ -1501,9 +1501,10 @@ class MainWindow(QMainWindow):
 
         # ប៊ូតុង 🔔 SFX ▾ នៅជាប់ប៊ូតុងបញ្ជា Player (|< < ▶ > >|)
         self.btn_sfx = QPushButton("🔔 SFX ▾")
+        self.btn_sfx.setFixedHeight(26)
         self.btn_sfx.setToolTip("បន្ថែមសំឡេង Effect ត្រង់ម៉ោងវីដេអូបច្ចុប្បន្ន")
         self.btn_sfx.setStyleSheet(
-            "background-color: #20242C; color: #F1F5F9; border: 1px solid #2C323C; border-radius: 5px; padding: 4px 10px; font-weight: 700;"
+            "background-color: #20242C; color: #F1F5F9; border: 1px solid #2C323C; border-radius: 5px; padding: 2px 8px; font-size: 10.5px; font-weight: 700;"
         )
         self.btn_sfx.clicked.connect(self._open_sfx_menu)
         self.video_editor.transport_layout.addWidget(self.btn_sfx)
@@ -1632,8 +1633,18 @@ class MainWindow(QMainWindow):
         self.status_lbl.setObjectName("StatusLbl")
 
         self.pbar = QProgressBar()
-        self.pbar.setFixedWidth(180)
+        self.pbar.setRange(0, 100)
         self.pbar.setValue(0)
+        self.pbar.setTextVisible(True)
+        self.pbar.setFormat("%p%")
+        self.pbar.setFixedSize(165, 20)
+
+        self.lbl_pbar_pct = QLabel("0%")
+        self.lbl_pbar_pct.setFixedWidth(44)
+        self.lbl_pbar_pct.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.lbl_pbar_pct.setStyleSheet(
+            "color: #94A3B8; font-family: 'Consolas', monospace; font-size: 11.5px; font-weight: 700;"
+        )
 
         self.btn_stop = QPushButton("⏹ Stop")
         self.btn_stop.setObjectName("BtnRose")
@@ -1644,6 +1655,7 @@ class MainWindow(QMainWindow):
 
         footer.addWidget(self.status_lbl, 1)
         footer.addWidget(self.pbar)
+        footer.addWidget(self.lbl_pbar_pct)
         footer.addWidget(self.btn_stop)
         root.addLayout(footer)
 
@@ -2444,9 +2456,29 @@ class MainWindow(QMainWindow):
         elif stage_key == "dub":
             self._run_dub_voice()
         elif stage_key == "fx":
-            self._open_anti_copyright_dialog()
+            if hasattr(self, "video_editor") and self.video_path and Path(self.video_path).exists():
+                self.video_editor._on_render_exact_frame()
+            else:
+                self._browse_video()
         elif stage_key == "export":
             self._run_export_video()
+
+    def _set_footer_progress(self, pct: int, msg: str = "", state: str = "running"):
+        val = max(0, min(100, int(pct)))
+        if hasattr(self, "pbar"):
+            self.pbar.setValue(val)
+        if hasattr(self, "lbl_pbar_pct"):
+            self.lbl_pbar_pct.setText(f"{val}%")
+            col = "#10B981" if (state == "done" or val >= 100) else (
+                "#EF4444" if state == "error" else (
+                    "#F59E0B" if state == "stopped" else ("#3B82F6" if val > 0 else "#94A3B8")
+                )
+            )
+            self.lbl_pbar_pct.setStyleSheet(
+                f"color: {col}; font-family: 'Consolas', monospace; font-size: 11.5px; font-weight: 800;"
+            )
+        if msg and hasattr(self, "status_lbl"):
+            self.status_lbl.setText(msg)
 
     def _sync_workflow_snapshot(self, exported_name: str = ""):
         wf = getattr(self, "_workflow_dialog", None)
@@ -2459,17 +2491,30 @@ class MainWindow(QMainWindow):
             trans_s = sum(1 for s in segs if (s.get("kh_text") or "").strip())
             dub_s = sum(1 for s in segs if s.get("tts_audio_path") and Path(s["tts_audio_path"]).exists())
             edits = self.db.get_project_edits(self.project_id) if self.project_id else {}
-            fx_bits = []
+
+            # Include live v2 architecture status (Translation v2, Story Bible, RenderSpec, Parity SSIM)
+            try:
+                from core.translators.translation_v2_adapter import resolve_translation_engine
+                from core.export_v2.capabilities import resolve_export_engine
+                t_eng = resolve_translation_engine()
+                e_eng = resolve_export_engine()
+            except Exception:
+                t_eng, e_eng = "v2", "v2"
+
+            fx_bits = [f"Trans:{t_eng}", f"Exp:{e_eng}"]
+            bible_p = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json") if self.project_id else None
+            if bible_p and bible_p.exists():
+                fx_bits.append("Bible:Locked")
+            v2_res = getattr(MediaEngine, "last_export_v2_result", None) or {}
+            p_rep = v2_res.get("parity_report") or {}
+            if p_rep.get("min_ssim"):
+                fx_bits.append(f"SSIM:{p_rep['min_ssim']:.3f}")
             if edits.get("lut_preset") and edits.get("lut_preset") != "none":
                 fx_bits.append(f"LUT:{edits['lut_preset']}")
-            if edits.get("anti_copyright_enabled"):
-                fx_bits.append(f"AC:{edits.get('anti_copyright_level', 'medium')}")
             if edits.get("auto_timed_blur"):
                 fx_bits.append("TimedBlur")
             if edits.get("keep_bgm_only"):
                 fx_bits.append("BGM-Only")
-            if edits.get("hd_upscale_enabled"):
-                fx_bits.append("HD-Up")
             wf.sync_project_snapshot(
                 project_name=proj_name,
                 video_info=f"Project #{self.project_id}" if self.project_id else "",
@@ -2486,7 +2531,7 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             return
         self._cancel_event.clear()
-        self.pbar.setValue(5)
+        self._set_footer_progress(5, "⏳ កំពុងចាប់ផ្តើមដំណើរការ...", "running")
         self.btn_stop.setEnabled(True)
         self.btn_stop.setVisible(True)
         wf = getattr(self, "_workflow_dialog", None)
@@ -2512,8 +2557,7 @@ class MainWindow(QMainWindow):
             self.status_lbl.setText("⏹ កំពុងបញ្ឈប់ដោយសុវត្ថិភាព និងរក្សាទុកទិន្នន័យ...")
 
     def _on_worker_progress(self, pct: int, msg: str):
-        self.pbar.setValue(pct)
-        self.status_lbl.setText(msg)
+        self._set_footer_progress(pct, msg, "running")
         self._update_table_cells_live()
         wf = getattr(self, "_workflow_dialog", None)
         if wf is not None:
@@ -2521,8 +2565,7 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, msg: str, extra_fn=None):
         self.btn_stop.setEnabled(False)
-        self.pbar.setValue(100)
-        self.status_lbl.setText(msg)
+        self._set_footer_progress(100, msg, "done")
         self._refresh_table()
         if extra_fn:
             extra_fn()
@@ -2535,7 +2578,8 @@ class MainWindow(QMainWindow):
 
     def _on_stopped(self, msg: str):
         self.btn_stop.setEnabled(False)
-        self.status_lbl.setText(msg)
+        cur_p = self.pbar.value() if hasattr(self, "pbar") else 0
+        self._set_footer_progress(cur_p, msg, "stopped")
         self._refresh_table()
         self._update_button_states()
         self._ensure_preview_visible()
@@ -2546,8 +2590,7 @@ class MainWindow(QMainWindow):
 
     def _on_error(self, err: str):
         self.btn_stop.setEnabled(False)
-        self.pbar.setValue(0)
-        self.status_lbl.setText(tr(self.lang, "status_error"))
+        self._set_footer_progress(0, tr(self.lang, "status_error"), "error")
         self._refresh_table()
         self._update_button_states()
         self._ensure_preview_visible()
@@ -2708,7 +2751,7 @@ class MainWindow(QMainWindow):
             else:
                 self.status_lbl.setText(f"✓ Extracted {len(segs)} lines successfully!")
 
-        self._run_worker(task, on_extract_done)
+        self._run_worker(task, on_extract_done, stage_key="scan")
 
     def _open_package_updater(self):
         dlg = PackageUpdaterDialog(
@@ -3285,7 +3328,7 @@ class MainWindow(QMainWindow):
                 else f"បានអាប់ដេតកម្រិតសំឡេងវីដេអូដើម ({self.bgm_slider.value()}%) រួចរាល់!"
             )
 
-        self._run_worker(task, self._apply_tmp_preview_to_player)
+        self._run_worker(task, self._apply_tmp_preview_to_player, stage_key="fx")
 
     def _run_translate(self, force_all: bool = False, target_segment_ids: list = None):
         segments = self.db.get_segments(self.project_id)
@@ -3425,7 +3468,7 @@ class MainWindow(QMainWindow):
                 self.video_editor.set_segments(segs)
             self._update_button_states()
 
-        self._run_worker(task, on_complete)
+        self._run_worker(task, on_complete, stage_key="translate")
 
     def _run_dub_voice(self, force_all: bool = False, target_segment_ids: list = None):
         """ជំហានទី ៤៖ បង្កើតតែឯកសារសំឡេងខ្មែរ (TTS) និងអាប់ដេតសំឡេងក្នុង Video Preview (គាំទ្រ Dub Missing & Redub All)"""
@@ -3691,7 +3734,7 @@ class MainWindow(QMainWindow):
             if self.video_path and Path(self.video_path).exists():
                 self.btn_export.setEnabled(True)
 
-        self._run_worker(task, after_dub)
+        self._run_worker(task, after_dub, stage_key="dub")
 
     def _show_translate_context_menu(self, pos):
         if not self.project_id:
@@ -4847,7 +4890,7 @@ class MainWindow(QMainWindow):
                     open_target = out_target_dir if (batch_files or is_split_mode) else str(Path(first_out).parent)
                     os.startfile(open_target)
 
-        self._run_worker(task, on_auto_done)
+        self._run_worker(task, on_auto_done, stage_key="scan")
 
     # =========================================================================
     # BATCH 2 FEATURE 1: AI VIRAL SHORTS CLIPPER (9:16 AUTO-CUT 10-20 CLIPS)
@@ -4918,7 +4961,7 @@ class MainWindow(QMainWindow):
                 import os
                 os.startfile(out_dir)
 
-        self._run_worker(task, on_done)
+        self._run_worker(task, on_done, stage_key="export")
 
     # =========================================================================
     # BATCH 2 FEATURE 2: AI EMOTION SFX & BGM AUTO-MATCHER
@@ -5068,18 +5111,26 @@ class MainWindow(QMainWindow):
             lang=self.lang,
         )
         dlg.workflow_progress.connect(
-            lambda p, m: self._workflow_dialog.on_stage_progress(p, m, "export")
-            if getattr(self, "_workflow_dialog", None) else None
+            lambda p, m: (
+                self._set_footer_progress(p, m, "running"),
+                self._workflow_dialog.on_stage_progress(p, m, "export")
+                if getattr(self, "_workflow_dialog", None) else None,
+            )
         )
         dlg.workflow_finished.connect(
             lambda m: (
-                self._workflow_dialog.on_stage_finished(m, "export"),
+                self._set_footer_progress(100, m, "done"),
+                self._workflow_dialog.on_stage_finished(m, "export")
+                if getattr(self, "_workflow_dialog", None) else None,
                 self._sync_workflow_snapshot(exported_name=m),
-            ) if getattr(self, "_workflow_dialog", None) else None
+            )
         )
         dlg.workflow_failed.connect(
-            lambda e: self._workflow_dialog.on_stage_failed(e)
-            if getattr(self, "_workflow_dialog", None) else None
+            lambda e: (
+                self._set_footer_progress(0, e, "error"),
+                self._workflow_dialog.on_stage_failed(e)
+                if getattr(self, "_workflow_dialog", None) else None,
+            )
         )
         dlg.exec()
 
@@ -5144,7 +5195,7 @@ class MainWindow(QMainWindow):
                 import os
                 os.startfile(out_dir)
 
-        self._run_worker(task, on_done)
+        self._run_worker(task, on_done, stage_key="export")
 
     def _open_export_with_anti_copyright(self):
         """Enable Anti-Copyright and open Export Video Dialog."""

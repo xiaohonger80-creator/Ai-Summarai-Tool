@@ -569,9 +569,11 @@ def build_stylesheet(theme_key: str = "obsidian") -> str:
         background-color: {t['bg_elevated']};
         border: 1px solid {t['border_subtle']};
         border-radius: 6px;
-        height: 8px;
+        min-height: 18px;
         text-align: center;
-        color: transparent;
+        color: #FFFFFF;
+        font-weight: 700;
+        font-size: 10.5px;
     }}
 
     QProgressBar::chunk {{

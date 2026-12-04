@@ -159,12 +159,12 @@ TOOL_LINKS: List[Dict[str, str]] = [
 ]
 
 TOOL_WORKFLOW_STEPS: List[Dict[str, str]] = [
-    {"step": "01", "key": "input", "title": "1. Load Video / Social Link", "detail": "Drop MP4/MKV/MOV or paste TikTok/Douyin/YouTube URL."},
-    {"step": "02", "key": "scan", "title": "2. Scan Voice + OCR + VAD", "detail": "Detect speech & Chinese hard-subtitles, clean noise & align real actor timing."},
-    {"step": "03", "key": "translate", "title": "3. Free AI / Multi-Pass KH", "detail": "Pollinations 0-Key / Gemini / Groq / Ollama builds Story Bible, spoken Khmer & Critic QA >= 8."},
-    {"step": "04", "key": "dub", "title": "4. Parallel Complete Khmer TTS", "detail": "Prepare spoken text, synthesize uncut voice with multi-worker speed & a->b->c->d->e fit."},
-    {"step": "05", "key": "fx", "title": "5. Mask + Sub Front + Loop WM", "detail": "Subtitles always stay in front of masks; configure movable L-R/T-B loop text watermark & opacity."},
-    {"step": "06", "key": "export", "title": "6. Hardware Export + Deep Self-Test", "detail": "GPU/CPU fast render MP4 + JSON/CSV/HTML QA reports + end-to-end alert check."},
+    {"step": "01", "key": "input", "title": "1. Load Video & FFprobe Inspect", "detail": "Open MP4/MKV/MOV or URL and probe exact resolution, FPS, rotation & audio stream."},
+    {"step": "02", "key": "scan", "title": "2. Scan ZH/EN (OCR/ASR) + Stage 0 Clean", "detail": "Extract hard-subtitles (RapidOCR) & speech (Whisper VAD), then clean & merge fragments."},
+    {"step": "03", "key": "translate", "title": "3. Spoken Khmer v2 (Bible -> Intent -> Critic)", "detail": "Whole-script Story Bible -> EN Intent -> Spoken Khmer -> AutoChecks -> 2-Loop Critic + TM."},
+    {"step": "04", "key": "dub", "title": "4. Grapheme Fit + Complete Khmer TTS", "detail": "True Khmer grapheme cluster CPS fit + uncut Edge-TTS/Clone + STT >= 90% Verification."},
+    {"step": "05", "key": "fx", "title": "5. RenderSpec Preview=Export (ASS + 48kHz)", "detail": "Unified % RenderSpec, libass+HarfBuzz ASS, 48kHz loudnorm audio & Exact Frame Preview."},
+    {"step": "06", "key": "export", "title": "6. Export v2 + Parity Check (SSIM >= 0.98)", "detail": "HW probe / fast_lowend single-pass or chunked resume + automatic SSIM parity report."},
 ]
 
 

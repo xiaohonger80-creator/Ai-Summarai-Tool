@@ -845,43 +845,44 @@ class VideoPreviewEditor(QWidget):
 
         self.btn_prev_line = QPushButton("|<")
         self.btn_prev_line.setObjectName("TransportBtn")
-        self.btn_prev_line.setFixedSize(38, 28)
+        self.btn_prev_line.setFixedSize(32, 26)
         self.btn_prev_line.setToolTip("ជួរមុន (Previous Subtitle Line)")
         self.btn_prev_line.clicked.connect(self.prev_segment)
 
         self.btn_back = QPushButton("<")
         self.btn_back.setObjectName("TransportBtn")
-        self.btn_back.setFixedSize(38, 28)
+        self.btn_back.setFixedSize(32, 26)
         self.btn_back.setToolTip("ថយក្រោយ ២ វិនាទី (Rewind 2s - Left Arrow)")
         self.btn_back.clicked.connect(lambda: self.step_ms(-2000))
 
         self.btn_play = QPushButton("▶")
         self.btn_play.setObjectName("PlayCircleBtn")
-        self.btn_play.setFixedSize(38, 38)
+        self.btn_play.setFixedSize(34, 34)
         self.btn_play.setToolTip("លេង / ផ្អាក (Play / Pause - Ctrl+Space)")
         self.btn_play.clicked.connect(self.toggle_play)
 
         self.btn_forward = QPushButton(">")
         self.btn_forward.setObjectName("TransportBtn")
-        self.btn_forward.setFixedSize(38, 28)
+        self.btn_forward.setFixedSize(32, 26)
         self.btn_forward.setToolTip("ទៅមុខ ២ វិនាទី (Forward 2s - Right Arrow)")
         self.btn_forward.clicked.connect(lambda: self.step_ms(2000))
 
         self.btn_next_line = QPushButton(">|")
         self.btn_next_line.setObjectName("TransportBtn")
-        self.btn_next_line.setFixedSize(38, 28)
+        self.btn_next_line.setFixedSize(32, 26)
         self.btn_next_line.setToolTip("ជួរបន្ទាប់ (Next Subtitle Line)")
         self.btn_next_line.clicked.connect(self.next_segment)
 
         self.btn_exact_frame = QPushButton("🎯 Exact")
         self.btn_exact_frame.setObjectName("TransportBtn")
-        self.btn_exact_frame.setFixedSize(68, 28)
+        self.btn_exact_frame.setFixedHeight(26)
+        self.btn_exact_frame.setStyleSheet("padding: 2px 7px; font-size: 10.5px; font-weight: 700;")
         self.btn_exact_frame.setToolTip("Render exact FFmpeg+libass Khmer preview frame matching Export")
         self.btn_exact_frame.clicked.connect(self._on_render_exact_frame)
 
         self.transport_layout = QHBoxLayout()
         self.transport_layout.setContentsMargins(0, 0, 0, 0)
-        self.transport_layout.setSpacing(8)
+        self.transport_layout.setSpacing(5)
         for w in (
             self.btn_prev_line, self.btn_back, self.btn_play,
             self.btn_forward, self.btn_next_line, self.btn_exact_frame
