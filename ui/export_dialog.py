@@ -225,6 +225,7 @@ class ExportVideoDialog(QDialog):
         self.db = db
         self.lang = lang
         self.exported_file_path = ""
+        self.close_project_requested = False
         self._worker = None
         self._cancel_event = threading.Event()
         self.show_live_overlay = True
@@ -720,9 +721,13 @@ class ExportVideoDialog(QDialog):
         self.lbl_status.setAlignment(Qt.AlignCenter)
         right_v.addWidget(self.lbl_status)
 
-        # Success Action Buttons (Open Folder & Play Output)
+        # Success Action Buttons (Open Folder, Play Output, Report, Close Project)
         self.box_results = QWidget()
-        box_res_l = QHBoxLayout(self.box_results)
+        box_res_outer = QVBoxLayout(self.box_results)
+        box_res_outer.setContentsMargins(0, 0, 0, 0)
+        box_res_outer.setSpacing(6)
+
+        box_res_l = QHBoxLayout()
         box_res_l.setContentsMargins(0, 0, 0, 0)
         box_res_l.setSpacing(8)
 
@@ -746,6 +751,16 @@ class ExportVideoDialog(QDialog):
         )
         self.btn_export_report.clicked.connect(self._open_export_report)
         box_res_l.addWidget(self.btn_export_report)
+        box_res_outer.addLayout(box_res_l)
+
+        self.btn_close_project = QPushButton("🔒 បិទ Project នេះ (រក្សាទុកក្នុង Old Projects)")
+        self.btn_close_project.setStyleSheet(
+            "QPushButton { background: #161922; border: 1px solid #3B82F6; border-radius: 6px; padding: 7px 12px; color: #F1F5F9; font-weight: 700; font-size: 11px; } "
+            "QPushButton:hover { background: #2563EB; color: #FFFFFF; }"
+        )
+        self.btn_close_project.setToolTip("បិទ Project បច្ចុប្បន្នចេញពីផ្ទាំង Tool ដើម្បីត្រៀមការងារថ្មី (ទិន្នន័យត្រូវបានរក្សាទុកទាំងអស់ក្នុង Old Projects)")
+        self.btn_close_project.clicked.connect(self._close_project_and_return)
+        box_res_outer.addWidget(self.btn_close_project)
 
         self.box_results.setVisible(False)
         right_v.addWidget(self.box_results)
@@ -811,11 +826,15 @@ class ExportVideoDialog(QDialog):
         self.chk_burn_subs.toggled.connect(self._trigger_overlay_update)
         self.chk_timed_blur.toggled.connect(self._trigger_overlay_update)
 
+        self._preview_autoplay_timer = QTimer(self)
+        self._preview_autoplay_timer.setSingleShot(True)
+        self._preview_autoplay_timer.timeout.connect(self._safe_autoplay_preview)
+
         if self.preview_video_path and Path(self.preview_video_path).exists():
             self.player.setSource(QUrl.fromLocalFile(str(Path(self.preview_video_path).resolve())))
             self.audio_output.setVolume(1.0)
-            # Auto play preview
-            QTimer.singleShot(250, self.player.play)
+            # Auto play preview safely via cancellable timer
+            self._preview_autoplay_timer.start(250)
 
     def eventFilter(self, watched, event):
         if watched == self.video_widget and event.type() in (QEvent.Resize, QEvent.Move, QEvent.Show):
@@ -1157,16 +1176,42 @@ class ExportVideoDialog(QDialog):
             else:
                 subprocess.Popen(["xdg-open", str(self.exported_file_path)], creationflags=cflags)
 
+    def _safe_autoplay_preview(self):
+        if self.isVisible() and hasattr(self, "player") and self.player and not self.player.source().isEmpty():
+            self.player.play()
+
+    def _cleanup_media_handles(self):
+        if getattr(self, "_media_cleaned", False):
+            return
+        self._media_cleaned = True
+        if hasattr(self, "_preview_autoplay_timer"):
+            try:
+                self._preview_autoplay_timer.stop()
+            except Exception:
+                pass
+        if hasattr(self, "video_widget") and self.video_widget:
+            try:
+                self.video_widget.removeEventFilter(self)
+            except Exception:
+                pass
+        if hasattr(self, "player") and self.player:
+            try:
+                self.player.stop()
+                self.player.setSource(QUrl())
+                self.player.setVideoOutput(None)
+                self.player.setAudioOutput(None)
+            except Exception:
+                pass
+
+    def _close_project_and_return(self):
+        self.close_project_requested = True
+        self._cleanup_media_handles()
+        self.accept()
+
     def closeEvent(self, event):
         if self._worker and self._worker.isRunning():
             self._cancel_event.set()
             MediaEngine.cancel_all_processes()
             self._worker.wait(2000)
-        if hasattr(self, "player") and self.player:
-            self.player.stop()
-            self.player.setSource(QUrl())
-            try:
-                self.player.setVideoOutput(None)
-            except Exception:
-                pass
+        self._cleanup_media_handles()
         super().closeEvent(event)

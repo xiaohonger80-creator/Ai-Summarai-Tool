@@ -2279,9 +2279,78 @@ class VideoPreviewEditor(QWidget):
         self._load_edits_into_controls()
         self._reload_presets_combo()
 
+    def unload_video(self):
+        """Stop playback, release media locks, hide canvas overlays, and reset controls when closing a project."""
+        try:
+            self.player.pause()
+            self.player.stop()
+            self.player.setSource(QUrl())
+        except Exception:
+            pass
+        if hasattr(self, "_wm_anim_timer") and self._wm_anim_timer.isActive():
+            self._wm_anim_timer.stop()
+
+        self.segments = []
+        self.edits = {}
+        self.masks_list = []
+        self.active_mask_idx = 0
+        self.original_video_path = ""
+        self.dubbed_preview_path = ""
+        self.has_dub_track = False
+        self._last_sub_cache_key = None
+        self._native_wh = (16, 9)
+        self._apply_canvas_dimensions(16, 9)
+
+        if hasattr(self, "timeline"):
+            self.timeline.blockSignals(True)
+            self.timeline.setRange(0, 0)
+            self.timeline.setValue(0)
+            self.timeline.blockSignals(False)
+        if hasattr(self, "lbl_time"):
+            self.lbl_time.setText("00:00 / 00:00")
+        if hasattr(self, "btn_play"):
+            self.btn_play.setText("▶")
+        if hasattr(self, "combo_presets"):
+            self.combo_presets.blockSignals(True)
+            self.combo_presets.setCurrentIndex(0)
+            self.combo_presets.blockSignals(False)
+
+        try:
+            self._load_edits_into_controls()
+        except Exception:
+            pass
+        self.edits = {}
+        self.masks_list = []
+
+        # Ensure nothing renders over the empty black preview canvas
+        if hasattr(self, "_wm_anim_timer") and self._wm_anim_timer.isActive():
+            self._wm_anim_timer.stop()
+        for attr in ("logo_item", "sub_live_item", "sub_bg_item", "text_wm_item", "hook_banner_item"):
+            item = getattr(self, attr, None)
+            if item is not None:
+                try:
+                    item.setVisible(False)
+                except Exception:
+                    pass
+        for item in getattr(self, "mask_items", []):
+            try:
+                item.setVisible(False)
+            except Exception:
+                pass
+        if hasattr(self, "color_overlay"):
+            self.color_overlay.setBrush(QBrush(QColor(0, 0, 0, 0)))
+
+        self.duration_ms_changed.emit(0)
+        self.position_ms_changed.emit(0)
+
     def _safe_initial_seek(self):
         try:
-            if self.player and self.player.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
+            if (
+                self.original_video_path
+                and self.player
+                and not self.player.source().isEmpty()
+                and self.player.playbackState() != QMediaPlayer.PlaybackState.PlayingState
+            ):
                 self.player.setPosition(50)
         except Exception:
             pass

@@ -567,9 +567,9 @@ class AICaptionDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, db=None):
         super().__init__()
-        self.db = Database()
+        self.db = db if db is not None else Database()
         self.lang = self.db.get_setting("ui_lang", "en")
         self.project_id = None
         self.video_path = ""
@@ -867,6 +867,11 @@ class MainWindow(QMainWindow):
 
         # Tools Menu Actions (using && so Qt never turns & into _ underscore)
         self.act_tool_projects = self.tools_menu.addAction("📁 គម្រោងចាស់ៗ (Projects)", self._open_projects_dialog)
+        self.act_tool_close_project = self.tools_menu.addAction(
+            "🔒 បិទ Project បច្ចុប្បន្ន (ទុកក្នុង Old Projects)",
+            lambda: self.close_current_project(confirm=True),
+        )
+        self.act_tool_close_project.setEnabled(False)
         self.act_tool_batch = self.tools_menu.addAction("🎞️ បញ្ចូលច្រើន (Batch Composer)", self._open_multi_video_composer)
         self.act_tool_viral_shorts = self.tools_menu.addAction("⚡ Auto-Cut Viral Shorts (កាត់ឈុតខ្លីៗស្វ័យប្រវត្តិ)", self._run_auto_cut_viral_shorts)
         self.tools_menu.addMenu(self.srt_menu)
@@ -1167,6 +1172,22 @@ class MainWindow(QMainWindow):
         self.btn_step_projects.setToolTip("📁 បើកគម្រោងចាស់ៗ (Recent Projects)")
         self.btn_step_projects.clicked.connect(self._open_projects_dialog)
         step_layout.addWidget(self.btn_step_projects)
+
+        self.btn_close_project = QPushButton("🔒 បិទ Project" if self.lang == "kh" else "🔒 Close Project")
+        self.btn_close_project.setObjectName("BtnGlass")
+        self.btn_close_project.setFixedHeight(28)
+        self.btn_close_project.setEnabled(False)
+        self.btn_close_project.setStyleSheet(
+            "QPushButton { background: #161922; border: 1px solid #2C323C; border-radius: 6px; "
+            "padding: 2px 8px; color: #F1F5F9; font-size: 10.5px; font-weight: 600; } "
+            "QPushButton:hover { background: #20242C; border-color: #2563EB; color: #FFFFFF; } "
+            "QPushButton:disabled { color: #64748B; border-color: #20242C; background: #11141B; }"
+        )
+        self.btn_close_project.setToolTip(
+            "បិទ Project បច្ចុប្បន្នចេញពីផ្ទាំង Tool ដើម្បីចាប់ផ្តើមការងារថ្មី (ទិន្នន័យត្រូវបានរក្សាទុកក្នុង Old Projects ទាំងអស់)"
+        )
+        self.btn_close_project.clicked.connect(lambda: self.close_current_project(confirm=True))
+        step_layout.addWidget(self.btn_close_project)
 
         self.btn_step_voice_clone = QPushButton("🎙️ Voice Clone")
         self.btn_step_voice_clone.setObjectName("BtnGlass")
@@ -1750,11 +1771,18 @@ class MainWindow(QMainWindow):
             self.btn_tools.setText("🛠️ Tools ▾" if L != "kh" else "🛠️ ឧបករណ៍ ▾")
         if hasattr(self, "act_tool_projects"):
             self.act_tool_projects.setText(tr(L, "btn_projects"))
+            if hasattr(self, "act_tool_close_project"):
+                self.act_tool_close_project.setText(
+                    "🔒 បិទ Project បច្ចុប្បន្ន (ទុកក្នុង Old Projects)" if L == "kh"
+                    else "🔒 Close Project (Keep in Old Projects)"
+                )
             self.act_tool_batch.setText(tr(L, "btn_batch"))
             self.act_tool_glossary.setText("📖 វចនានុក្រម" if L == "kh" else "📖 Glossary")
             self.act_tool_find_replace.setText("🔍 កែពាក្យខុស" if L == "kh" else "🔍 Find && Replace")
             self.act_tool_voice_clone.setText("🎙️ ក្លូនសំឡេងមនុស្ស" if L == "kh" else "🎙️ Voice Clone")
             self.act_tool_settings.setText(tr(L, "btn_settings"))
+        if hasattr(self, "btn_close_project"):
+            self.btn_close_project.setText("🔒 បិទ Project" if L == "kh" else "🔒 Close Project")
         self.btn_projects.setText(tr(L, "btn_projects"))
         self.btn_batch.setText(tr(L, "btn_batch"))
         self.extract_mode.setItemText(0, tr(L, "mode_voice"))
@@ -1901,10 +1929,7 @@ class MainWindow(QMainWindow):
                 self.btn_bottom_blur.setChecked(bool(edits.get("mask_enabled", 0) or edits.get("auto_blur_chinese", 0)))
             self.timeline_tracks.set_data(dur_ms, [], clip_markers=[])
             self._update_encoder_badge()
-            self.btn_extract.setEnabled(True)
-            self.btn_translate.setEnabled(False)
-            self.btn_dub.setEnabled(False)
-            self.btn_export.setEnabled(True)
+            self._update_button_states()
             self.status_lbl.setText(tr(self.lang, "status_loaded", name=Path(path).name))
         finally:
             QApplication.restoreOverrideCursor()
@@ -1947,10 +1972,7 @@ class MainWindow(QMainWindow):
             total_ms = markers[-1]["end_ms"] if markers else 60000
             self.timeline_tracks.set_data(total_ms, [], clip_markers=markers)
             self._update_encoder_badge()
-            self.btn_extract.setEnabled(True)
-            self.btn_translate.setEnabled(False)
-            self.btn_dub.setEnabled(False)
-            self.btn_export.setEnabled(True)
+            self._update_button_states()
 
         self._run_worker(task, on_merged)
 
@@ -2338,8 +2360,113 @@ class MainWindow(QMainWindow):
             self.video_editor.set_segments(segs)
         self._update_button_states()
 
+    def close_current_project(self, confirm: bool = True, save_edits: bool = True) -> bool:
+        """
+        Close the currently active project and return the Studio UI to a clean empty ready state,
+        WITHOUT deleting any database records, translated segments, audio clips, or workspace files
+        so the project remains 100% preserved inside Old Projects (📁 Projects).
+        """
+        if getattr(self, "worker", None) and self.worker.isRunning():
+            QMessageBox.warning(
+                self,
+                "Ai Summarai",
+                "⚠️ សូមចុច '⏹ Stop' ឬរង់ចាំដំណើរការកំពុងរត់បញ្ចប់សិន មុននឹងបិទ Project!",
+            )
+            return False
+
+        if not self.project_id and not self.video_path:
+            return True
+
+        proj_name = Path(self.video_path).name if self.video_path else (
+            f"Project #{self.project_id}" if self.project_id else "Project"
+        )
+        if confirm:
+            reply = QMessageBox.question(
+                self,
+                "បិទ Project បច្ចុប្បន្ន (Close Project)",
+                f"តើអ្នកចង់បិទ Project «{proj_name}» ដើម្បីត្រឡប់ទៅផ្ទាំងចាប់ផ្តើមថ្មីមែនទេ?\n\n"
+                "✅ ទិន្នន័យ អត្ថបទ សំឡេងខ្មែរ និងការកំណត់ទាំងអស់នឹងនៅតែរក្សាទុកយ៉ាងមានសុវត្ថិភាព\n"
+                "នៅក្នុង «📁 Projects (Old Projects)» ហើយអាចបើកមកវិញបានគ្រប់ពេល។",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if reply != QMessageBox.Yes:
+                return False
+
+        # 1. Save pending inspector edits to SQLite before detaching project
+        if save_edits and self.project_id and hasattr(self, "video_editor"):
+            try:
+                if hasattr(self.video_editor, "_sync_ui_to_edits"):
+                    self.video_editor._sync_ui_to_edits()
+                ed_to_save = {
+                    k: v for k, v in (getattr(self.video_editor, "edits", None) or {}).items()
+                    if k != "project_id"
+                }
+                if ed_to_save:
+                    self.db.update_project_edits(self.project_id, edits_dict=ed_to_save)
+            except Exception as e:
+                print(f"[Close Project Save Edits Warning] {e}")
+
+        # 2. Clear active runtime pointers first so signal emissions see unloaded state
+        #    (SQLite records and data/workspace/proj_<id> remain completely intact for Old Projects)
+        self.project_id = None
+        self.video_path = ""
+        self._clip_markers = []
+
+        # 3. Stop playback and release Windows file locks cleanly
+        if hasattr(self, "row_player"):
+            try:
+                self.row_player.stop()
+                self.row_player.setSource(QUrl())
+            except Exception:
+                pass
+        if hasattr(self, "video_editor") and hasattr(self.video_editor, "unload_video"):
+            self.video_editor.unload_video()
+
+        # 4. Reset Script Table and show DropZone empty workspace
+        if hasattr(self, "table"):
+            self.table.blockSignals(True)
+            self.table.clearContents()
+            self.table.setRowCount(0)
+            self.table.clearSelection()
+            self.table.setCurrentItem(None)
+            self.table.blockSignals(False)
+        if hasattr(self, "table_empty_state"):
+            self.table_empty_state.show()
+        if hasattr(self, "stack"):
+            self.stack.setCurrentIndex(0)
+
+        # 5. Reset Bottom Visual Timeline & Quick Studio Toggles
+        if hasattr(self, "timeline_tracks"):
+            self.timeline_tracks.set_data(0, [], clip_markers=[])
+            self.timeline_tracks.set_sfx_events([])
+            self.timeline_tracks.set_position(0)
+        if hasattr(self, "btn_bottom_blur"):
+            self.btn_bottom_blur.blockSignals(True)
+            self.btn_bottom_blur.setChecked(False)
+            self.btn_bottom_blur.blockSignals(False)
+        if hasattr(self, "btn_keep_bgm_only"):
+            self.btn_keep_bgm_only.blockSignals(True)
+            self.btn_keep_bgm_only.setChecked(False)
+            self.btn_keep_bgm_only.blockSignals(False)
+
+        # 6. Refresh Header, Stepper Buttons, Footer & Live Workflow View
+        if hasattr(self, "lbl_file"):
+            self.lbl_file.setText(tr(self.lang, "no_video"))
+            self.lbl_file.setToolTip("")
+        self._update_encoder_badge()
+        self._update_button_states()
+        self._set_footer_progress(
+            0,
+            f"🔒 បានបិទ Project «{proj_name}» រួចរាល់ (ទិន្នន័យរក្សាទុកក្នុង Old Projects)។",
+            "idle",
+        )
+        self._sync_workflow_snapshot()
+        return True
+
     def _update_button_states(self):
         """ធ្វើសមកាលកម្មស្ថានភាពប៊ូតុងទាំង ៥ ឲ្យត្រូវតាមទិន្នន័យជាក់ស្តែងជានិច្ច ជាមួយនឹង Visual Stepper Bar"""
+        has_project = bool(self.project_id)
         has_video = bool(self.video_path and Path(self.video_path).exists())
         segments = self.db.get_segments(self.project_id) if self.project_id else []
         has_lines = len(segments) > 0
@@ -2354,6 +2481,10 @@ class MainWindow(QMainWindow):
         self.btn_dub.setEnabled(has_kh)
         self.btn_anti_copyright.setEnabled(has_video)
         self.btn_export.setEnabled(has_video)
+        if hasattr(self, "btn_close_project"):
+            self.btn_close_project.setEnabled(has_project or has_video)
+        if hasattr(self, "act_tool_close_project"):
+            self.act_tool_close_project.setEnabled(has_project or has_video)
 
         # Style Stepper Pills strictly in 3-Color Studio Palette (Completed check, Active Blue, Pending Slate)
         style_completed = (
@@ -5132,7 +5263,13 @@ class MainWindow(QMainWindow):
                 if getattr(self, "_workflow_dialog", None) else None,
             )
         )
-        dlg.exec()
+        try:
+            dlg.exec()
+            should_close = getattr(dlg, "close_project_requested", False)
+        finally:
+            dlg.deleteLater()
+        if should_close:
+            self.close_current_project(confirm=False)
 
     def _run_export_split_episodes(self):
         """Step 5B: Export split episodes by chapter markers into a folder."""
@@ -5185,15 +5322,19 @@ class MainWindow(QMainWindow):
 
         def on_done(exported):
             count = len(exported) if isinstance(exported, list) else 0
-            reply = QMessageBox.information(
-                self,
-                "Ai Summarai",
-                f"🎉 បាន Render វីដេអូចំនួន {count} ភាគដោយជោគជ័យ!\nទីតាំង: {out_dir}",
-                QMessageBox.Open | QMessageBox.Ok,
-            )
-            if reply == QMessageBox.Open:
+            msg_box = QMessageBox(self)
+            msg_box.setWindowTitle("Ai Summarai")
+            msg_box.setText(f"🎉 បាន Render វីដេអូចំនួន {count} ភាគដោយជោគជ័យ!\nទីតាំង: {out_dir}")
+            btn_open_dir = msg_box.addButton("📂 បើកថតផ្ទុក", QMessageBox.ActionRole)
+            btn_close_proj = msg_box.addButton("🔒 បិទ Project (ទុកក្នុង Old Projects)", QMessageBox.ActionRole)
+            msg_box.addButton("យល់ព្រម", QMessageBox.AcceptRole)
+            msg_box.exec()
+            clicked_btn = msg_box.clickedButton()
+            if clicked_btn == btn_open_dir:
                 import os
                 os.startfile(out_dir)
+            elif clicked_btn == btn_close_proj:
+                self.close_current_project(confirm=False)
 
         self._run_worker(task, on_done, stage_key="export")
 
