@@ -1127,6 +1127,18 @@ class ExportVideoDialog(QDialog):
         self.btn_start.setText("✅ Export បានជោគជ័យ!")
 
         self.box_results.setVisible(True)
+        # Generate attribution credit sidecar if video carries .rights.json metadata
+        try:
+            from core.rights_checker import load_rights_sidecar, write_credit_file
+            rights_rec = load_rights_sidecar(self.video_path) if self.video_path else None
+            if rights_rec:
+                credit_p = write_credit_file(out_file, rights_rec)
+                if credit_p:
+                    self.lbl_status.setText(
+                        f"🎉 ជោគជ័យ! Export -> {Path(out_file).name}\n📝 Credit saved: {credit_p.name}"
+                    )
+        except Exception:
+            pass
         self.workflow_finished.emit(f"Exported: {Path(out_file).name}")
         v2_res = getattr(MediaEngine, "last_export_v2_result", None) or {}
         if v2_res.get("parity_report"):

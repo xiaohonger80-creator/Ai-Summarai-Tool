@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 import threading
@@ -35,6 +36,9 @@ from ui.glossary_dialog import GlossaryDialog
 from ui.find_replace_dialog import FindReplaceDialog
 from ui.updater_dialog import PackageUpdaterDialog
 from ui.social_link_dialog import SocialLinkImportDialog
+from ui.download_center_dialog import DownloadCenterDialog
+from core.download_center import DownloadQueueManager, convert_vtt_to_srt
+from core.rights_checker import load_rights_sidecar, write_credit_file
 from core.license_manager import get_active_license_status
 from ui.license_dialog import LicenseActivationDialog
 from ui.export_dialog import ExportVideoDialog
@@ -577,6 +581,8 @@ class MainWindow(QMainWindow):
         self.worker = None
         self._cancel_event = threading.Event()
         self._hw_encoder_label = "🚀 Fast Engine"
+        self._download_queue_mgr = DownloadQueueManager(max_concurrent=2, parent=self)
+        self._download_queue_mgr.translate_requested.connect(self._on_download_center_translate_handoff)
 
         # Lightweight Audio Preview Player for individual row TTS playback
         self.row_player = QMediaPlayer(self)
@@ -660,8 +666,20 @@ class MainWindow(QMainWindow):
                 self.sys_monitor.terminate()
                 self.sys_monitor.wait(500)
         try:
+            if hasattr(self, "_download_queue_mgr") and self._download_queue_mgr is not None:
+                self._download_queue_mgr.shutdown(wait_ms=1500)
+        except Exception:
+            pass
+        try:
+            if hasattr(self, "row_player"):
+                self.row_player.stop()
+                self.row_player.setSource(QUrl())
+        except Exception:
+            pass
+        try:
             if hasattr(self, "video_editor") and hasattr(self.video_editor, "player"):
                 self.video_editor.player.stop()
+                self.video_editor.player.setSource(QUrl())
         except Exception:
             pass
         try:
@@ -1233,9 +1251,11 @@ class MainWindow(QMainWindow):
         self.btn_workflow_views.setMenu(self.workflow_views_menu)
         step_layout.addWidget(self.btn_workflow_views)
 
-        self.btn_import_social = QPushButton("🔗 Social Link")
+        self.btn_import_social = QPushButton("📥 Download Center")
         self.btn_import_social.setObjectName("BtnGlass")
-        self.btn_import_social.setToolTip("នាំចូលវីដេអូពី TikTok, Douyin, YouTube, FB, IG (Paste Link)")
+        self.btn_import_social.setToolTip(
+            "មជ្ឈមណ្ឌលទាញយក Search • Browser • 80+ Sites • ពិនិត្យសិទ្ធិ និងបកប្រែផ្ទាល់ (Download Center)"
+        )
         self.btn_import_social.clicked.connect(self._open_social_link_importer)
         step_layout.addWidget(self.btn_import_social)
 
@@ -1766,7 +1786,7 @@ class MainWindow(QMainWindow):
             self.btn_top_workflow.setText("🔀 មើលដំណើរការ" if L == "kh" else "🔀 Workflow View")
         if hasattr(self, "btn_workflow_views"):
             self.btn_workflow_views.setText("🔀 មើលដំណើរការ ▾" if L == "kh" else "🔀 Workflow Views ▾")
-        self.btn_import_social.setText("🔗 Social Link")
+        self.btn_import_social.setText("📥 Download Center")
         if hasattr(self, "btn_tools"):
             self.btn_tools.setText("🛠️ Tools ▾" if L != "kh" else "🛠️ ឧបករណ៍ ▾")
         if hasattr(self, "act_tool_projects"):
@@ -1821,7 +1841,10 @@ class MainWindow(QMainWindow):
         self.dz_text.setText(tr(L, "dz_title"))
         self.dz_hint.setText(tr(L, "dz_hint"))
         self.dz_btn.setText(tr(L, "dz_btn"))
-        self.dz_social_btn.setText("🔗 នាំចូលពី Social Link (TikTok/Douyin/YT)" if L == "kh" else "🔗 Import from Social Link (TikTok/Douyin/YT)")
+        self.dz_social_btn.setText(
+            "📥 បើក Download Center (Search / Browser / 80+ Sites)" if L == "kh"
+            else "📥 Open Download Center (Search / Browser / 80+ Sites)"
+        )
         self.lbl_bgm.setText(tr(L, "lbl_bgm"))
 
         name_field = "name_kh" if L == "kh" else "name_en"
@@ -1881,9 +1904,94 @@ class MainWindow(QMainWindow):
     def _open_social_link_importer(self):
         output_dir = Path("data/downloads")
         output_dir.mkdir(parents=True, exist_ok=True)
-        dlg = SocialLinkImportDialog(self, output_dir=str(output_dir))
-        dlg.import_requested.connect(self._on_social_download_completed)
-        dlg.exec()
+        dlg = DownloadCenterDialog(
+            db=self.db,
+            lang=self.lang,
+            output_dir=str(output_dir),
+            queue_manager=self._download_queue_mgr,
+            parent=self,
+        )
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
+
+    def _on_download_center_translate_handoff(self, payload: dict):
+        """
+        Receives downloaded media + .rights.json + optional original subtitles from Download Center
+        and imports straight into transcription (if needed) + Khmer translation & Review Table.
+        """
+        vpath = str(payload.get("video_path") or "").strip()
+        if not vpath or not Path(vpath).exists():
+            return
+
+        rights = payload.get("rights_record") or load_rights_sidecar(vpath) or {}
+        policy = rights.get("policy") or {}
+        if policy.get("translate") == "no":
+            QMessageBox.warning(
+                self, "Licence Policy",
+                "Translation is blocked under this item's licence.",
+            )
+            return
+
+        subs = [str(s) for s in (payload.get("subtitle_paths") or []) if s and Path(s).exists()]
+        self._load_video(vpath)
+        if not self.project_id:
+            return
+
+        if rights:
+            self.db.update_project_edits(
+                self.project_id,
+                edits_dict={"rights_record_json": json.dumps(rights, ensure_ascii=False)},
+            )
+
+        if policy.get("translate") == "private_use_only":
+            self.status_lbl.setText(
+                "⚠️ អាជ្ញាប័ណ្ណ ND៖ សម្រាប់បកប្រែផ្ទាល់ខ្លួនប៉ុណ្ណោះ (ហាមផ្សព្វផ្សាយ/ចែកចាយជាសាធារណៈ)"
+                if self.lang == "kh"
+                else "⚠️ ND Licence: Private study translation only — sharing/exporting publicly is restricted."
+            )
+
+        # Priority 1: Use original downloaded subtitles (.srt preferred, else convert .vtt -> .srt)
+        parsed = []
+        if subs:
+            chosen_sub = next((s for s in subs if s.lower().endswith(".srt")), None)
+            if not chosen_sub:
+                vtt_src = next((s for s in subs if s.lower().endswith(".vtt")), None)
+                if vtt_src:
+                    try:
+                        chosen_sub = str(convert_vtt_to_srt(vtt_src))
+                    except Exception:
+                        chosen_sub = ""
+            if chosen_sub and Path(chosen_sub).exists():
+                parsed = SRTHandler.parse_srt(chosen_sub)
+
+        if parsed:
+            items = [
+                {
+                    "start_ms": it["start_ms"],
+                    "end_ms": it["end_ms"],
+                    "zh_text": it["text"],
+                    "kh_text": "",
+                    "status": "pending",
+                }
+                for it in parsed
+            ]
+            self.db.insert_segments(self.project_id, items)
+            self._refresh_table()
+            segs = self.db.get_segments(self.project_id)
+            dur = MediaEngine.get_duration_ms(self.video_path) if Path(self.video_path).exists() else 60000
+            if segs:
+                dur = max(dur, int(segs[-1].get("end_ms") or 0) + 1000)
+            self.timeline_tracks.set_data(dur, segs, clip_markers=[])
+            if hasattr(self, "video_editor"):
+                self.video_editor.set_segments(segs)
+            self._update_button_states()
+            QTimer.singleShot(50, self._run_translate)
+            return
+
+        # Priority 2: No original subtitle -> extract speech / OCR then auto-translate
+        self._run_extract(auto_translate_after=True)
 
     def _on_social_download_completed(self, downloaded_files: list, should_merge: bool):
         if not downloaded_files:
@@ -2082,6 +2190,7 @@ class MainWindow(QMainWindow):
             return
 
         written = SRTHandler.export_srt(segments, out_path, mode=mode)
+        self._maybe_write_rights_credit(out_path)
         self.status_lbl.setText(tr(self.lang, "status_srt_exported", count=written, name=Path(out_path).name))
 
     def _export_ass(self):
@@ -2096,7 +2205,28 @@ class MainWindow(QMainWindow):
             return
         edits = self.db.get_project_edits(self.project_id)
         MediaEngine.write_ass_subtitles(segments, edits, out_path)
+        self._maybe_write_rights_credit(out_path)
         self.status_lbl.setText(tr(self.lang, "status_srt_exported", count=len(segments), name=Path(out_path).name))
+
+    def _maybe_write_rights_credit(self, exported_path: str):
+        """Writes `<export_stem>_credit.txt` and warns if project carries an ND/restricted licence."""
+        try:
+            rights = load_rights_sidecar(self.video_path) if self.video_path else None
+            if not rights and self.project_id:
+                raw_json = (self.db.get_project_edits(self.project_id) or {}).get("rights_record_json")
+                if raw_json:
+                    rights = json.loads(raw_json)
+            if not rights:
+                return
+            policy = rights.get("policy") or {}
+            if policy.get("export_share") == "no":
+                QMessageBox.information(
+                    self, "Licence Reminder (NoDerivatives / Restricted)",
+                    f"Notice: This video's licence ({rights.get('licence_label')}) is private-use only and does not permit public redistribution.",
+                )
+            write_credit_file(exported_path, rights)
+        except Exception as e:
+            print(f"[Credit Export Warning] {e}")
 
     def _open_glossary(self):
         dlg = GlossaryDialog(self.db, self.lang, self)
@@ -2750,7 +2880,7 @@ class MainWindow(QMainWindow):
             else:
                 self.video_editor.set_dubbed_video_preview(self.video_path)
 
-    def _run_extract(self):
+    def _run_extract(self, _checked: bool = False, *, auto_translate_after: bool = False):
         if not self.project_id:
             return
         if not self.video_path or not Path(self.video_path).exists():
@@ -2881,8 +3011,16 @@ class MainWindow(QMainWindow):
                 self.status_lbl.setText(f"✓ ស្រង់អត្ថបទបានជោគជ័យ {len(segs)} ជួរ!")
             else:
                 self.status_lbl.setText(f"✓ Extracted {len(segs)} lines successfully!")
+            if auto_translate_after and segs:
+                QTimer.singleShot(150, self._chain_translate_after_extract)
 
         self._run_worker(task, on_extract_done, stage_key="scan")
+
+    def _chain_translate_after_extract(self):
+        if self.worker and self.worker.isRunning():
+            self.worker.wait(1500)
+        if self.project_id and self.db.get_segments(self.project_id):
+            self._run_translate()
 
     def _open_package_updater(self):
         dlg = PackageUpdaterDialog(

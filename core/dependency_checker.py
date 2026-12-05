@@ -334,3 +334,55 @@ class DependencyChecker:
             if progress_cb:
                 progress_cb(0, f"FFmpeg download failed: {e}")
             return False
+
+    @classmethod
+    def check_yt_dlp(cls) -> tuple[bool, str]:
+        try:
+            import yt_dlp
+            ver = str(getattr(getattr(yt_dlp, "version", None), "__version__", "unknown"))
+            return True, ver
+        except Exception:
+            return False, ""
+
+    @classmethod
+    def check_js_runtime(cls) -> tuple[bool, str, str]:
+        """Checks for deno / node / bun / qjs required by modern yt-dlp YouTube extractors."""
+        candidates = (
+            ("deno", [Path.home() / ".deno" / "bin" / "deno.exe"]),
+            ("node", [Path(r"C:\Program Files\nodejs\node.exe"), Path(r"C:\Program Files (x86)\nodejs\node.exe")]),
+            ("bun", [Path.home() / ".bun" / "bin" / "bun.exe"]),
+            ("qjs", []),
+        )
+        for name, extra_paths in candidates:
+            found = shutil.which(name)
+            if found:
+                return True, name, str(found)
+            for ep in extra_paths:
+                if ep.exists():
+                    return True, name, str(ep)
+        return False, "", ""
+
+    @classmethod
+    def check_download_runtime(cls) -> Dict[str, Any]:
+        """Startup dependency audit for Download Center (yt-dlp, FFmpeg, JS runtime)."""
+        yt_ok, yt_ver = cls.check_yt_dlp()
+        ff_ok, ff_path = cls.check_ffmpeg()
+        js_ok, js_name, js_path = cls.check_js_runtime()
+        fixes: List[str] = []
+        if not yt_ok:
+            fixes.append("Missing yt-dlp -> Run: pip install -U yt-dlp")
+        if not ff_ok:
+            fixes.append("Missing FFmpeg/FFprobe -> Click Auto-Fix in Setup & Models or place ffmpeg.exe in ./bin/")
+        if not js_ok:
+            fixes.append(
+                "No JavaScript runtime (Deno / Node.js) found for YouTube extractors -> "
+                "Install Node.js (https://nodejs.org) or Deno (https://deno.com)"
+            )
+        return {
+            "ok": bool(yt_ok and ff_ok),
+            "fully_ready": bool(yt_ok and ff_ok and js_ok),
+            "yt_dlp": {"ok": yt_ok, "version": yt_ver},
+            "ffmpeg": {"ok": ff_ok, "path": ff_path},
+            "js_runtime": {"ok": js_ok, "name": js_name, "path": js_path},
+            "fixes": fixes,
+        }

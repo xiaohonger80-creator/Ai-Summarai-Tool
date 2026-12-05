@@ -1,6 +1,6 @@
 ; Inno Setup Script for Ai Summarai (Standard Windows Next -> Next -> Install Wizard)
 #define MyAppName "Ai Summarai"
-#define MyAppVersion "1.1.2"
+#define MyAppVersion "1.1.3"
 #define MyAppPublisher "Ai Summarai Studio"
 #define MyAppExeName "AiSummarai.exe"
 

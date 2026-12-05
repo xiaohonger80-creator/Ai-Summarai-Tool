@@ -1,0 +1,996 @@
+{
+  "version": 1,
+  "description": "Editable list of approved sources for Download Center. Never add pirate or unofficial re-upload sites. Sites with mode='view_only' open only in browser with no download button.",
+  "sources": [
+    {
+      "name": "My Own Files & Channels",
+      "domain": "local",
+      "categories": ["Drama", "Anime", "3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "",
+      "note": "My own original files or personal channel uploads. Requires explicit owner confirmation tick.",
+      "last_tested": null
+    },
+    {
+      "name": "Blender Studio Open Movies",
+      "domain": "studio.blender.org",
+      "categories": ["3D Movie", "Anime"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://studio.blender.org/terms-of-use/",
+      "note": "Official Blender Studio open movies. Check each film's Creative Commons licence before download.",
+      "last_tested": null
+    },
+    {
+      "name": "Blender Video (PeerTube Open Movies)",
+      "domain": "video.blender.org",
+      "categories": ["3D Movie", "Anime"],
+      "mode": "download",
+      "search_adapter": "blender_peertube",
+      "terms_url": "https://video.blender.org/about/instance",
+      "note": "Official Blender Foundation PeerTube instance with REST search API. Read the licence on each video.",
+      "last_tested": null
+    },
+    {
+      "name": "Internet Archive",
+      "domain": "archive.org",
+      "categories": ["Drama", "Anime", "3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": "internet_archive",
+      "terms_url": "https://archive.org/about/terms.php",
+      "note": "Read the licence of each item. Hosting on Internet Archive does NOT prove an item is free to download or redistribute.",
+      "last_tested": null
+    },
+    {
+      "name": "Wikimedia Commons",
+      "domain": "commons.wikimedia.org",
+      "categories": ["3D Movie", "Anime", "Drama"],
+      "mode": "download",
+      "search_adapter": "wikimedia_commons",
+      "terms_url": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+      "note": "Read the licence (CC0, CC BY, CC BY-SA, Public Domain) for each video file via MediaWiki extmetadata.",
+      "last_tested": null
+    },
+    {
+      "name": "YouTube (Creative Commons / Permitted)",
+      "domain": "youtube.com",
+      "categories": ["Drama", "Anime", "3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": "youtube_cc",
+      "terms_url": "https://www.youtube.com/t/terms",
+      "note": "Searches official YouTube Data API v3 with type=video&videoLicense=creativeCommon using your own API key. Check YouTube ToS and per-video licence before downloading.",
+      "last_tested": null
+    },
+    {
+      "name": "YouTube Short Links",
+      "domain": "youtu.be",
+      "categories": ["Drama", "Anime", "3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.youtube.com/t/terms",
+      "note": "YouTube short URL domain; same Terms of Service and licence checks apply.",
+      "last_tested": null
+    },
+    {
+      "name": "Vimeo (Creative Commons / Creator)",
+      "domain": "vimeo.com",
+      "categories": ["Drama", "3D Movie", "Anime", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://vimeo.com/terms",
+      "note": "Approved platform for open/CC or written-permission films. Rights check required every time.",
+      "last_tested": null
+    },
+    {
+      "name": "TikTok",
+      "domain": "tiktok.com",
+      "categories": ["Drama", "Anime", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.tiktok.com/legal/page/row/terms-of-service/en",
+      "note": "Social platform. Terms may forbid downloading; prefer requesting the original file from the creator and attach permission if not your own video.",
+      "last_tested": null
+    },
+    {
+      "name": "Douyin",
+      "domain": "douyin.com",
+      "categories": ["Drama", "Anime", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.douyin.com/draft/douyin_agreement/douyin_agreement_irs.html",
+      "note": "Social platform. Terms may forbid downloading; prefer asking the creator for original files.",
+      "last_tested": null
+    },
+    {
+      "name": "Bilibili",
+      "domain": "bilibili.com",
+      "categories": ["Anime", "Drama", "3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.bilibili.com/protocal/licence.html",
+      "note": "Requires creator permission or explicit open licence; paid/VIP and DRM streams are blocked.",
+      "last_tested": null
+    },
+    {
+      "name": "Bilibili Short Links",
+      "domain": "b23.tv",
+      "categories": ["Anime", "Drama", "3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.bilibili.com/protocal/licence.html",
+      "note": "Bilibili short link redirect domain; same licence and DRM restrictions apply.",
+      "last_tested": null
+    },
+    {
+      "name": "Facebook",
+      "domain": "facebook.com",
+      "categories": ["Drama", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.facebook.com/terms.php",
+      "note": "Public creator posts only with ownership/written permission. Private/login posts are never bypassed.",
+      "last_tested": null
+    },
+    {
+      "name": "Facebook Watch",
+      "domain": "fb.watch",
+      "categories": ["Drama", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.facebook.com/terms.php",
+      "note": "Facebook Watch short link domain.",
+      "last_tested": null
+    },
+    {
+      "name": "Instagram",
+      "domain": "instagram.com",
+      "categories": ["Drama", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://help.instagram.com/581066165581870",
+      "note": "Terms restrict automated downloading; use only for your own reels or creator-supplied links with permission.",
+      "last_tested": null
+    },
+    {
+      "name": "X (Twitter)",
+      "domain": "x.com",
+      "categories": ["AI Drama", "Anime", "Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://x.com/en/tos",
+      "note": "Public creator videos only after licence/permission verification.",
+      "last_tested": null
+    },
+    {
+      "name": "Twitter Legacy Domain",
+      "domain": "twitter.com",
+      "categories": ["AI Drama", "Anime", "Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://x.com/en/tos",
+      "note": "Legacy X/Twitter URL domain.",
+      "last_tested": null
+    },
+    {
+      "name": "Threads",
+      "domain": "threads.net",
+      "categories": ["AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://help.instagram.com/769983657850450",
+      "note": "Creator posts only with ownership/permission.",
+      "last_tested": null
+    },
+    {
+      "name": "Dailymotion",
+      "domain": "dailymotion.com",
+      "categories": ["Drama", "Anime", "3D Movie"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://legal.dailymotion.com/en/terms-of-use/",
+      "note": "Open/CC or permitted creator videos only.",
+      "last_tested": null
+    },
+    {
+      "name": "Twitch",
+      "domain": "twitch.tv",
+      "categories": ["Anime", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.twitch.tv/p/en/legal/terms-of-service/",
+      "note": "Your own VODs/clips or written creator permission required.",
+      "last_tested": null
+    },
+    {
+      "name": "Twitch Clips",
+      "domain": "clips.twitch.tv",
+      "categories": ["Anime", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.twitch.tv/p/en/legal/terms-of-service/",
+      "note": "Public Twitch clips domain.",
+      "last_tested": null
+    },
+    {
+      "name": "Kick",
+      "domain": "kick.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://kick.com/terms-of-service",
+      "note": "Own streams or creator permission required.",
+      "last_tested": null
+    },
+    {
+      "name": "Rumble",
+      "domain": "rumble.com",
+      "categories": ["Drama", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://rumble.com/s/terms",
+      "note": "Rights check required.",
+      "last_tested": null
+    },
+    {
+      "name": "Odysee (LBRY)",
+      "domain": "odysee.com",
+      "categories": ["3D Movie", "Anime", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://odysee.com/$/tos",
+      "note": "Open/CC or creator-permitted videos.",
+      "last_tested": null
+    },
+    {
+      "name": "Framatube (PeerTube)",
+      "domain": "framatube.org",
+      "categories": ["3D Movie", "Anime"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://framatube.org/about/instance",
+      "note": "Open PeerTube instance; check video licence.",
+      "last_tested": null
+    },
+    {
+      "name": "TILvids (PeerTube)",
+      "domain": "tilvids.com",
+      "categories": ["3D Movie"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://tilvids.com/about/instance",
+      "note": "Educational PeerTube instance; check CC licence.",
+      "last_tested": null
+    },
+    {
+      "name": "MakerTube (PeerTube)",
+      "domain": "makertube.net",
+      "categories": ["3D Movie"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://makertube.net/about/instance",
+      "note": "Maker/3D PeerTube community; check CC licence.",
+      "last_tested": null
+    },
+    {
+      "name": "PeerTube Directory",
+      "domain": "peertube.tv",
+      "categories": ["3D Movie", "Anime", "Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://peertube.tv/about/instance",
+      "note": "Open federated video instance; verify item licence.",
+      "last_tested": null
+    },
+    {
+      "name": "TED Talks",
+      "domain": "ted.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.ted.com/about/our-organization/our-policies-terms/ted-com-terms-of-use",
+      "note": "TED talks carry CC BY-NC-ND 4.0 unless stated otherwise (ND forbids redistributing derivative works).",
+      "last_tested": null
+    },
+    {
+      "name": "Reddit",
+      "domain": "reddit.com",
+      "categories": ["AI Drama", "3D Movie", "Anime"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.redditinc.com/policies/user-agreement",
+      "note": "Own uploads or explicit creator permission required.",
+      "last_tested": null
+    },
+    {
+      "name": "Reddit Video CDN",
+      "domain": "v.redd.it",
+      "categories": ["AI Drama", "3D Movie"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.redditinc.com/policies/user-agreement",
+      "note": "Direct Reddit hosted clip URL; rights check required.",
+      "last_tested": null
+    },
+    {
+      "name": "LinkedIn",
+      "domain": "linkedin.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.linkedin.com/legal/user-agreement",
+      "note": "Own corporate/training videos or written permission required.",
+      "last_tested": null
+    },
+    {
+      "name": "Pinterest",
+      "domain": "pinterest.com",
+      "categories": ["3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://policy.pinterest.com/en/terms-of-service",
+      "note": "Own pins or permitted clips only.",
+      "last_tested": null
+    },
+    {
+      "name": "Tumblr",
+      "domain": "tumblr.com",
+      "categories": ["Anime", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.tumblr.com/policy/en/terms-of-service",
+      "note": "Rights check required.",
+      "last_tested": null
+    },
+    {
+      "name": "Bluesky",
+      "domain": "bsky.app",
+      "categories": ["AI Drama", "Anime"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://bsky.social/about/support/tos",
+      "note": "Public creator posts only with permission/ownership.",
+      "last_tested": null
+    },
+    {
+      "name": "Mastodon Social",
+      "domain": "mastodon.social",
+      "categories": ["3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://mastodon.social/terms",
+      "note": "Open social network; verify post licence/permission.",
+      "last_tested": null
+    },
+    {
+      "name": "SoundCloud",
+      "domain": "soundcloud.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://soundcloud.com/terms-of-use",
+      "note": "Audio/CC tracks with explicit CC or artist permission.",
+      "last_tested": null
+    },
+    {
+      "name": "Bandcamp",
+      "domain": "bandcamp.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://bandcamp.com/terms_of_use",
+      "note": "Free/CC artist audio only; paid tracks are never bypassed.",
+      "last_tested": null
+    },
+    {
+      "name": "Mixcloud",
+      "domain": "mixcloud.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.mixcloud.com/terms/",
+      "note": "Creator-permitted streams only.",
+      "last_tested": null
+    },
+    {
+      "name": "Audiomack",
+      "domain": "audiomack.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://audiomack.com/about/terms-of-service",
+      "note": "Own or permitted audio only.",
+      "last_tested": null
+    },
+    {
+      "name": "Streamable",
+      "domain": "streamable.com",
+      "categories": ["Drama", "3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://streamable.com/terms",
+      "note": "Own or permitted uploads only.",
+      "last_tested": null
+    },
+    {
+      "name": "Loom",
+      "domain": "loom.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.atlassian.com/legal/cloud-terms-of-service",
+      "note": "Public tutorials/shared videos you own or have permission to translate.",
+      "last_tested": null
+    },
+    {
+      "name": "Wistia",
+      "domain": "wistia.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://wistia.com/terms",
+      "note": "Own or client-permitted training videos.",
+      "last_tested": null
+    },
+    {
+      "name": "Vidyard",
+      "domain": "vidyard.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.vidyard.com/terms/",
+      "note": "Own or client-permitted videos.",
+      "last_tested": null
+    },
+    {
+      "name": "Niconico",
+      "domain": "nicovideo.jp",
+      "categories": ["Anime", "3D Movie"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://account.nicovideo.jp/rules/account",
+      "note": "Public creator uploads with explicit licence/permission only; paid channels are never bypassed.",
+      "last_tested": null
+    },
+    {
+      "name": "AcFun",
+      "domain": "acfun.cn",
+      "categories": ["Anime", "Drama", "3D Movie"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.acfun.cn/info/#page=agreement",
+      "note": "Creator-permitted videos only.",
+      "last_tested": null
+    },
+    {
+      "name": "Weibo",
+      "domain": "weibo.com",
+      "categories": ["Drama", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://weibo.com/signup/v5/protocol",
+      "note": "Own/permitted posts only.",
+      "last_tested": null
+    },
+    {
+      "name": "Xiaohongshu (REDnote)",
+      "domain": "xiaohongshu.com",
+      "categories": ["Drama", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://agree.xiaohongshu.com/h5/terms",
+      "note": "Check platform ToS; creator permission/ownership required.",
+      "last_tested": null
+    },
+    {
+      "name": "Kuaishou",
+      "domain": "kuaishou.com",
+      "categories": ["Drama", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.kuaishou.com/about/policy",
+      "note": "Own/permitted clips only.",
+      "last_tested": null
+    },
+    {
+      "name": "Likee",
+      "domain": "likee.video",
+      "categories": ["Drama", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://likee.video/terms",
+      "note": "Own/permitted clips only.",
+      "last_tested": null
+    },
+    {
+      "name": "Imgur",
+      "domain": "imgur.com",
+      "categories": ["3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://imgur.com/tos",
+      "note": "Open/creator-permitted clips only.",
+      "last_tested": null
+    },
+    {
+      "name": "9GAG",
+      "domain": "9gag.com",
+      "categories": ["AI Drama", "Anime"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://9gag.com/tos",
+      "note": "Verify original owner and permission.",
+      "last_tested": null
+    },
+    {
+      "name": "Coub",
+      "domain": "coub.com",
+      "categories": ["Anime", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://coub.com/tos",
+      "note": "Rights check required.",
+      "last_tested": null
+    },
+    {
+      "name": "Flickr",
+      "domain": "flickr.com",
+      "categories": ["3D Movie"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.flickr.com/help/terms",
+      "note": "Check Creative Commons licence badge per video.",
+      "last_tested": null
+    },
+    {
+      "name": "DeviantArt",
+      "domain": "deviantart.com",
+      "categories": ["Anime", "3D Movie"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.deviantart.com/about/policy/service/",
+      "note": "Check creator CC / permission.",
+      "last_tested": null
+    },
+    {
+      "name": "ArtStation",
+      "domain": "artstation.com",
+      "categories": ["3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.artstation.com/tos",
+      "note": "Artist reel/demo with permission or open licence.",
+      "last_tested": null
+    },
+    {
+      "name": "Pixiv",
+      "domain": "pixiv.net",
+      "categories": ["Anime"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://policies.pixiv.net/en.html",
+      "note": "Creator permission required.",
+      "last_tested": null
+    },
+    {
+      "name": "Newgrounds",
+      "domain": "newgrounds.com",
+      "categories": ["Anime", "3D Movie"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.newgrounds.com/wiki/help-information/terms-of-use",
+      "note": "Check each animation's Creative Commons / author permission.",
+      "last_tested": null
+    },
+    {
+      "name": "NASA Media",
+      "domain": "nasa.gov",
+      "categories": ["3D Movie", "General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.nasa.gov/nasa-brand-center/images-and-media/",
+      "note": "NASA imagery/video is generally not subject to copyright in the US; check third-party exceptions.",
+      "last_tested": null
+    },
+    {
+      "name": "NASA+ Streaming",
+      "domain": "plus.nasa.gov",
+      "categories": ["3D Movie", "General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.nasa.gov/nasa-brand-center/images-and-media/",
+      "note": "NASA public domain educational video.",
+      "last_tested": null
+    },
+    {
+      "name": "C-SPAN",
+      "domain": "c-span.org",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.c-span.org/about/copyrightsAndLicensing/",
+      "note": "Verify official federal hearing vs copyrighted event policy.",
+      "last_tested": null
+    },
+    {
+      "name": "PBS",
+      "domain": "pbs.org",
+      "categories": ["Drama", "General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.pbs.org/about/pbs-privacy-policy/terms-of-use/",
+      "note": "Check broadcast licensing; Passport/DRM videos are blocked.",
+      "last_tested": null
+    },
+    {
+      "name": "ARTE TV",
+      "domain": "arte.tv",
+      "categories": ["Drama", "Anime", "3D Movie"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.arte.tv/sites/corporate/en/general-terms-of-use/",
+      "note": "Verify rights/permission; DRM or geo-locked shows are never bypassed.",
+      "last_tested": null
+    },
+    {
+      "name": "DW (Deutsche Welle)",
+      "domain": "dw.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.dw.com/en/legal-notice/a-15718492",
+      "note": "Verify rights/permission.",
+      "last_tested": null
+    },
+    {
+      "name": "France 24",
+      "domain": "france24.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.france24.com/en/terms-and-conditions",
+      "note": "Verify rights/permission.",
+      "last_tested": null
+    },
+    {
+      "name": "NHK World",
+      "domain": "nhk.or.jp",
+      "categories": ["Anime", "Drama", "General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www3.nhk.or.jp/nhkworld/en/terms/",
+      "note": "Verify rights/permission; geo/DRM blocked.",
+      "last_tested": null
+    },
+    {
+      "name": "BBC",
+      "domain": "bbc.com",
+      "categories": ["Drama", "General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.bbc.co.uk/usingthebbc/terms",
+      "note": "Requires permission/licence; iPlayer DRM/region locks are blocked.",
+      "last_tested": null
+    },
+    {
+      "name": "CBC",
+      "domain": "cbc.ca",
+      "categories": ["Drama", "General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.cbc.ca/aboutcbc/discover/termsofuse.html",
+      "note": "Requires permission/licence.",
+      "last_tested": null
+    },
+    {
+      "name": "ABC Australia",
+      "domain": "abc.net.au",
+      "categories": ["Drama", "General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://about.abc.net.au/terms-of-use/",
+      "note": "Requires permission/licence.",
+      "last_tested": null
+    },
+    {
+      "name": "Reuters",
+      "domain": "reuters.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.reuters.com/info-pages/terms-of-use/",
+      "note": "Commercial news requires Reuters permission.",
+      "last_tested": null
+    },
+    {
+      "name": "AP News",
+      "domain": "apnews.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://apnews.com/termsofservice",
+      "note": "Permission/licence required.",
+      "last_tested": null
+    },
+    {
+      "name": "CNN",
+      "domain": "cnn.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://edition.cnn.com/terms",
+      "note": "Permission/licence required.",
+      "last_tested": null
+    },
+    {
+      "name": "CNBC",
+      "domain": "cnbc.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.nbcuniversal.com/terms",
+      "note": "Permission/licence required.",
+      "last_tested": null
+    },
+    {
+      "name": "Bloomberg",
+      "domain": "bloomberg.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.bloomberg.com/notices/tos/",
+      "note": "Paywall never bypassed; permission required.",
+      "last_tested": null
+    },
+    {
+      "name": "ESPN",
+      "domain": "espn.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://disneytermsofuse.com/",
+      "note": "Own/permitted clips only; ESPN+ paywall blocked.",
+      "last_tested": null
+    },
+    {
+      "name": "NBA",
+      "domain": "nba.com",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.nba.com/termsofuse",
+      "note": "Permission/licence required.",
+      "last_tested": null
+    },
+    {
+      "name": "Red Bull TV",
+      "domain": "redbull.com",
+      "categories": ["3D Movie", "General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.redbull.com/int-en/energydrink/terms-of-use",
+      "note": "Permission/licence required.",
+      "last_tested": null
+    },
+    {
+      "name": "National Geographic",
+      "domain": "nationalgeographic.com",
+      "categories": ["3D Movie", "General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://disneytermsofuse.com/",
+      "note": "Permission/licence required.",
+      "last_tested": null
+    },
+    {
+      "name": "Khan Academy",
+      "domain": "khanacademy.org",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://www.khanacademy.org/about/tos",
+      "note": "Khan Academy videos carry CC BY-NC-SA 3.0 US (non-commercial + ShareAlike credit).",
+      "last_tested": null
+    },
+    {
+      "name": "MIT OpenCourseWare",
+      "domain": "ocw.mit.edu",
+      "categories": ["General"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://ocw.mit.edu/terms/",
+      "note": "Typically CC BY-NC-SA 4.0.",
+      "last_tested": null
+    },
+    {
+      "name": "GoPro",
+      "domain": "gopro.com",
+      "categories": ["3D Movie"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://gopro.com/en/us/legal/terms",
+      "note": "Own/permitted footage only.",
+      "last_tested": null
+    },
+    {
+      "name": "Medal.tv",
+      "domain": "medal.tv",
+      "categories": ["3D Movie", "AI Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://medal.tv/terms",
+      "note": "Own gaming clips or creator permission.",
+      "last_tested": null
+    },
+    {
+      "name": "VK Video",
+      "domain": "vk.com",
+      "categories": ["Drama", "Anime"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://vk.com/terms",
+      "note": "Public user-owned/permitted videos only.",
+      "last_tested": null
+    },
+    {
+      "name": "OK.ru Video",
+      "domain": "ok.ru",
+      "categories": ["Drama"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://ok.ru/regulations",
+      "note": "Own/permitted uploads only.",
+      "last_tested": null
+    },
+    {
+      "name": "Naver TV",
+      "domain": "tv.naver.com",
+      "categories": ["Drama", "Anime"],
+      "mode": "download",
+      "search_adapter": null,
+      "terms_url": "https://policy.naver.com/rules/service.html",
+      "note": "Rights check required; geo-blocked streams not bypassed.",
+      "last_tested": null
+    },
+    {
+      "name": "Rakuten Viki (Official Drama — View Only)",
+      "domain": "viki.com",
+      "categories": ["Drama"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://www.viki.com/terms_of_use",
+      "note": "Official licensed Asian Drama streaming site. Watch in Browser ONLY — downloading is disabled.",
+      "last_tested": null
+    },
+    {
+      "name": "WeTV Official (Official Drama/Anime — View Only)",
+      "domain": "wetv.vip",
+      "categories": ["Drama", "Anime", "3D Movie"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://wetv.vip/static-page/agreement",
+      "note": "Official Tencent WeTV Drama & 3D Donghua portal. View only — no download button.",
+      "last_tested": null
+    },
+    {
+      "name": "iQIYI Official (Official Drama/Anime — View Only)",
+      "domain": "iq.com",
+      "categories": ["Drama", "Anime", "3D Movie"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://www.iq.com/intl-common/international-user-agreement.html",
+      "note": "Official iQIYI international streaming portal. View only — no download button.",
+      "last_tested": null
+    },
+    {
+      "name": "Youku Official (Official Drama/3D — View Only)",
+      "domain": "youku.com",
+      "categories": ["Drama", "Anime", "3D Movie"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://terms.alicdn.com/legal-agreement/terms/suit_bu1_unification/suit_bu1_unification202005142016_91107.html",
+      "note": "Official Youku Drama/Animation portal. View only — no download button.",
+      "last_tested": null
+    },
+    {
+      "name": "MangoTV Official (Official Drama — View Only)",
+      "domain": "mgtv.com",
+      "categories": ["Drama"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://www.mgtv.com/v/2018/agreement/",
+      "note": "Official MangoTV portal. View only — no download button.",
+      "last_tested": null
+    },
+    {
+      "name": "Viu Official (Official Asian Drama — View Only)",
+      "domain": "viu.com",
+      "categories": ["Drama", "Anime"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://www.viu.com/ott/sg/en-us/copyright-statement/terms-and-conditions",
+      "note": "Official Viu Drama & Anime streaming portal. View only — no download button.",
+      "last_tested": null
+    },
+    {
+      "name": "Crunchyroll Official (Official Anime — View Only)",
+      "domain": "crunchyroll.com",
+      "categories": ["Anime"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://www.crunchyroll.com/tos/",
+      "note": "Official Anime streaming platform. View only — no download button.",
+      "last_tested": null
+    },
+    {
+      "name": "Netflix (Official Streaming — View Only)",
+      "domain": "netflix.com",
+      "categories": ["Drama", "Anime", "3D Movie"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://help.netflix.com/legal/termsofuse",
+      "note": "Official DRM-protected streaming platform. View only — no download button.",
+      "last_tested": null
+    },
+    {
+      "name": "Disney+ (Official Streaming — View Only)",
+      "domain": "disneyplus.com",
+      "categories": ["3D Movie", "Drama", "Anime"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://www.disneyplus.com/legal/subscriber-agreement",
+      "note": "Official DRM-protected streaming platform. View only — no download button.",
+      "last_tested": null
+    },
+    {
+      "name": "Tubi TV Official (Free Ad-Supported — View Only)",
+      "domain": "tubitv.com",
+      "categories": ["Drama", "Anime", "3D Movie"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://tubitv.com/terms",
+      "note": "Official free ad-supported streaming site. View only — no download button.",
+      "last_tested": null
+    },
+    {
+      "name": "Pluto TV Official (Free Ad-Supported — View Only)",
+      "domain": "pluto.tv",
+      "categories": ["Drama", "Anime"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://corporate.pluto.tv/terms-of-use/",
+      "note": "Official free ad-supported streaming site. View only — no download button.",
+      "last_tested": null
+    },
+    {
+      "name": "Runway AI Showcase (AI Drama — View Only)",
+      "domain": "runwayml.com",
+      "categories": ["AI Drama"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://runwayml.com/terms-of-use",
+      "note": "Official AI film showcase / studio portal. View only or download your own generated exports directly.",
+      "last_tested": null
+    },
+    {
+      "name": "Kling AI Official (AI Drama — View Only)",
+      "domain": "klingai.com",
+      "categories": ["AI Drama"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://klingai.com/terms",
+      "note": "Official AI Drama generation showcase. Watch or export your own creations directly.",
+      "last_tested": null
+    },
+    {
+      "name": "Luma Dream Machine Showcase (AI Drama — View Only)",
+      "domain": "lumalabs.ai",
+      "categories": ["AI Drama", "3D Movie"],
+      "mode": "view_only",
+      "search_adapter": null,
+      "terms_url": "https://lumalabs.ai/legal/terms",
+      "note": "Official AI film portal. Watch in browser or import your own generated MP4 files locally.",
+      "last_tested": null
+    }
+  ]
+}

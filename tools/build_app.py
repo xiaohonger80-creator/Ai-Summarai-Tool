@@ -125,6 +125,11 @@ def main():
         src_cf = app_root / cfg_f
         if src_cf.exists():
             shutil.copy2(src_cf, app_root / "dist" / "AiSummarai" / cfg_f)
+    src_sources = app_root / "config" / "sources.json"
+    if src_sources.exists():
+        d_cfg = app_root / "dist" / "AiSummarai" / "config"
+        d_cfg.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_sources, d_cfg / "sources.json")
 
     # Step 4: Build Inno Setup Installer if ISCC.exe is available
     log("[4/4] Building Setup Installer (.exe)...")

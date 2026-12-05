@@ -1,11 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('assets', 'assets'), ('updater_config.json', '.'), ('version.json', '.'), ('data/dub_studio.db', 'data')]
+datas = [('assets', 'assets'), ('config', 'config'), ('updater_config.json', '.'), ('version.json', '.'), ('data/dub_studio.db', 'data')]
 binaries = []
 hiddenimports = [
     'PySide6.QtMultimedia',
     'PySide6.QtMultimediaWidgets',
+    'PySide6.QtWebEngineWidgets',
+    'PySide6.QtWebEngineCore',
     'edge_tts',
     'yt_dlp',
     'faster_whisper',
