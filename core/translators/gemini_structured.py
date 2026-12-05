@@ -196,6 +196,29 @@ class StructuredLLMRunner:
         self.timeout_sec = max(10, int(trans_cfg.get("timeout_sec", 45)))
         self.cache = StructuredCache(trans_cfg.get("cache_dir", "data/cache/translation_v2"))
         self.stats = {"cache_hits": 0, "llm_calls": 0, "retries": 0, "failures": 0}
+        self.fatal_error: str = ""
+
+    @staticmethod
+    def _is_auth_error(err_text: str) -> bool:
+        es = str(err_text or "").lower()
+        return any(
+            tok in es
+            for tok in (
+                "401",
+                "403",
+                "api_key_invalid",
+                "api key not valid",
+                "invalid api key",
+                "permission_denied",
+                "unauthenticated",
+                "unauthorized",
+            )
+        )
+
+    @staticmethod
+    def _is_quota_error(err_text: str) -> bool:
+        es = str(err_text or "").lower()
+        return any(tok in es for tok in ("429", "quota", "resource_exhausted", "rate_limit", "too many requests"))
 
     def _use_gemini_sdk(self) -> bool:
         if self.mock_caller is not None:
@@ -266,15 +289,21 @@ class StructuredLLMRunner:
                 except Exception as exc:
                     last_err = exc
                     es = str(exc).lower()
-                    if any(tok in es for tok in ("429", "quota", "resource_exhausted", "rate_limit")):
+                    if self._is_quota_error(es):
                         self.key_pool._rotate_next_key(failed_key=curr_key, error_msg=str(exc)[:100])
                         break
-                    if any(tok in es for tok in ("404", "not found", "unsupported")):
+                    if self._is_auth_error(es):
+                        self.key_pool._rotate_next_key(failed_key=curr_key, error_msg=str(exc)[:100])
+                        break
+                    if any(tok in es for tok in ("404", "not found", "not supported", "unsupported")):
                         continue
                     raise
         if last_err:
+            if self._is_auth_error(str(last_err)) or self._is_quota_error(str(last_err)):
+                self.fatal_error = str(last_err)[:240]
             raise last_err
-        raise RuntimeError("No valid Gemini API key available.")
+        self.fatal_error = "No valid Gemini API key available."
+        raise RuntimeError(self.fatal_error)
 
     def _call_openai_compat_once(
         self,
@@ -372,9 +401,14 @@ class StructuredLLMRunner:
                 except ValidationError:
                     pass
 
+        if self.fatal_error:
+            raise RuntimeError(self.fatal_error)
+
         repair_prompt = prompt
         last_err: Optional[Exception] = None
         for attempt in range(self.max_retries):
+            if self.fatal_error:
+                raise RuntimeError(self.fatal_error)
             try:
                 self.stats["llm_calls"] += 1
                 if self.mock_caller is not None:
@@ -386,9 +420,18 @@ class StructuredLLMRunner:
                     else:
                         raw_dict = dict(raw_obj)
                 elif self._use_gemini_sdk():
-                    raw_dict = self._call_gemini_once(
-                        repair_prompt, model_name, schema_cls, temperature, system_instruction=system_instruction
-                    )
+                    try:
+                        raw_dict = self._call_gemini_once(
+                            repair_prompt, model_name, schema_cls, temperature, system_instruction=system_instruction
+                        )
+                    except Exception as gem_exc:
+                        if self.fallback_client is not None and hasattr(self.fallback_client, "generate_json"):
+                            self.fatal_error = ""
+                            raw_dict = self._call_openai_compat_once(
+                                repair_prompt, model_name, schema_cls, temperature, system_instruction=system_instruction
+                            )
+                        else:
+                            raise gem_exc
                 else:
                     raw_dict = self._call_openai_compat_once(
                         repair_prompt, model_name, schema_cls, temperature, system_instruction=system_instruction
@@ -410,6 +453,10 @@ class StructuredLLMRunner:
             except Exception as exc:
                 last_err = exc
                 self.stats["retries"] += 1
+                if self.fatal_error or self._is_auth_error(str(exc)):
+                    if not self.fatal_error:
+                        self.fatal_error = str(exc)[:240]
+                    break
                 time.sleep(0.4 * (attempt + 1))
 
         self.stats["failures"] += 1
@@ -437,6 +484,8 @@ class StructuredLLMRunner:
         """
         if not items:
             return []
+        if self.fatal_error:
+            raise RuntimeError(self.fatal_error)
         prompt = build_prompt_fn(items)
         try:
             res_model = self.generate_structured(
@@ -453,7 +502,7 @@ class StructuredLLMRunner:
             if rows or len(items) == 1:
                 return rows
         except Exception:
-            if len(items) == 1:
+            if self.fatal_error or len(items) == 1:
                 raise
 
         mid = max(1, len(items) // 2)

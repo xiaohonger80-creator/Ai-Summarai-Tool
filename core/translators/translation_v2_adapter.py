@@ -77,6 +77,7 @@ class V2TranslationStrategy(BaseTranslator):
         self.tm = TranslationMemory()
         self.story_bible: Optional[StoryBible] = None
         self.v2_results: List[DubbedSegmentV2] = []
+        self.last_error: str = ""
 
     def _glossary_as_dict(self) -> Dict[str, str]:
         out: Dict[str, str] = {}
@@ -117,26 +118,31 @@ class V2TranslationStrategy(BaseTranslator):
             progress_cb=progress_cb,
             cancel_event=cancel_event,
             export_dir=export_dir,
+            batch_done_cb=batch_done_cb,
+            preserve_row_ids=True,
         )
         self.story_bible = pipeline.story_bible
         self.v2_results = v2_rows
+        self.last_error = str(getattr(self.runner, "fatal_error", "") or "")
 
-        v2_by_id = {r.id: r for r in v2_rows}
+        v2_by_id: Dict[int, DubbedSegmentV2] = {r.id: r for r in v2_rows}
+        # Map any merged secondary source_ids back to their parent v2 result without index shifting
+        for cs in getattr(pipeline, "clean_segments", []) or []:
+            parent = v2_by_id.get(cs.id)
+            if parent is not None:
+                for src_id in (cs.source_ids or []):
+                    v2_by_id.setdefault(int(src_id), parent)
+
         out_segments: List[Dict[str, Any]] = []
         done_map: Dict[int, str] = {}
+        missing_rows: List[Dict[str, Any]] = []
 
         for idx, orig in enumerate(segments, start=1):
             row = dict(orig)
             sid = int(orig.get("id") or idx)
             r = v2_by_id.get(sid)
-            if r is None and idx <= len(v2_rows):
-                r = v2_rows[idx - 1]
+            kh_val = (r.kh_dub or r.kh_text or "").strip() if r is not None else ""
             if r is not None:
-                kh_val = (r.kh_dub or r.kh_text or "").strip()
-                if not kh_val and self.legacy_translator is not None:
-                    kh_val = self.legacy_translator._translate_single_fallback(str(row.get("zh_text") or row.get("text") or ""))
-                row["kh_text"] = kh_val
-                row["translated"] = kh_val
                 row["intent_en"] = r.intent_en
                 row["figurative_note"] = r.figurative_note
                 row["emotion"] = r.emotion
@@ -148,9 +154,57 @@ class V2TranslationStrategy(BaseTranslator):
                 row["target_graphemes"] = r.target_graphemes
                 row["cps"] = r.cps
                 row["needs_review"] = r.needs_review
+            row["kh_text"] = kh_val
+            row["translated"] = kh_val
+            if kh_val:
                 done_map[sid] = kh_val
+            elif str(row.get("zh_text") or row.get("text") or "").strip():
+                missing_rows.append(row)
             out_segments.append(row)
+
+        # Fast batch fallback for any untranslated/LLM-failed lines (never one-by-one sequential loop after 100%)
+        if (
+            missing_rows
+            and self.legacy_translator is not None
+            and not (cancel_event is not None and cancel_event.is_set())
+        ):
+            if self.last_error and getattr(self.legacy_translator, "is_gemini", False):
+                self.legacy_translator._gemini_disabled = True
+            if progress_cb:
+                progress_cb(
+                    92,
+                    f"Translating {len(missing_rows)} remaining line(s) via fast batch fallback...",
+                )
+
+            def _fb_progress(p: int) -> None:
+                if progress_cb:
+                    scaled = 92 + int((max(0, min(100, int(p))) / 100.0) * 6)
+                    progress_cb(scaled, f"Fast batch translation fallback... {p}%")
+
+            batch_inputs = [
+                {
+                    "id": int(m.get("id") or i),
+                    "zh_text": str(m.get("zh_text") or m.get("text") or ""),
+                    "kh_text": "",
+                }
+                for i, m in enumerate(missing_rows, start=1)
+            ]
+            fb_res = self.legacy_translator.translate_segments(
+                batch_inputs,
+                progress_cb=_fb_progress,
+                batch_done_cb=batch_done_cb,
+                stop_event=cancel_event,
+            )
+            fb_by_id = {int(k): str(v or "").strip() for k, v in (fb_res or {}).items()}
+            for idx, row in enumerate(out_segments, start=1):
+                sid = int(row.get("id") or idx)
+                if not row.get("kh_text") and fb_by_id.get(sid):
+                    row["kh_text"] = fb_by_id[sid]
+                    row["translated"] = fb_by_id[sid]
+                    done_map[sid] = fb_by_id[sid]
 
         if batch_done_cb and done_map:
             batch_done_cb(done_map)
+        if progress_cb:
+            progress_cb(98, f"v2 Translation ready ({len(done_map)}/{len(segments)} lines)...")
         return out_segments

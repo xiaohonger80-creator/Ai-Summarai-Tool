@@ -3553,7 +3553,8 @@ class MainWindow(QMainWindow):
         if not self.project_id:
             return
         now = time.time()
-        if hasattr(self, "_last_live_cell_time") and now - self._last_live_cell_time < 0.25:
+        min_gap = 1.0 if self.table.rowCount() > 400 else 0.25
+        if hasattr(self, "_last_live_cell_time") and now - self._last_live_cell_time < min_gap:
             return
         self._last_live_cell_time = now
         try:
@@ -3670,6 +3671,8 @@ class MainWindow(QMainWindow):
         if not target_segs:
             return
 
+        translate_diag = {"ok_count": 0, "total": len(target_segs), "error": "", "empty_fail": False}
+
         def task(emit):
             # ជំហានទី ៣៖ បកប្រែ ចិន -> ខ្មែរ រក្សាទុកចូល SQLite (Multi-Pass Story Bible + Pass 1 + Pass 2 + Critic >= 8)
             from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
@@ -3706,7 +3709,7 @@ class MainWindow(QMainWindow):
                 enriched = translator.translate_segments_multipass(
                     target_segs,
                     target_lang="Khmer (ភាសាខ្មែរ)",
-                    progress_cb=lambda p, m="": emit(int(p), m or f"Spoken Khmer... {p}%"),
+                    progress_cb=lambda p, m="": emit(max(1, min(98, int(p))), m or f"Spoken Khmer... {p}%"),
                     batch_done_cb=_save_chunk_to_db,
                     stop_event=self._cancel_event,
                     checkpoint_dir=f"data/workspace/proj_{self.project_id}/checkpoints",
@@ -3739,7 +3742,7 @@ class MainWindow(QMainWindow):
             else:
                 translated = translator.translate_segments(
                     target_segs,
-                    progress_cb=lambda p: emit(int(p), f"កំពុងបកប្រែ ចិន → ខ្មែរ... {p}% (រក្សាទុកស្វ័យប្រវត្តិ)"),
+                    progress_cb=lambda p: emit(max(1, min(98, int(p))), f"កំពុងបកប្រែ ចិន → ខ្មែរ... {p}% (រក្សាទុកស្វ័យប្រវត្តិ)"),
                     batch_done_cb=_save_chunk_to_db,
                     stop_event=self._cancel_event,
                 )
@@ -3748,13 +3751,33 @@ class MainWindow(QMainWindow):
                     if is_valid_khmer(clean_kh):
                         self.db.update_segment(seg_id, kh_text=clean_kh, status="Ready", tts_audio_path="")
 
-            if self._cancel_event.is_set():
-                return "⏹ បានផ្អាកការបកប្រែ! ទិន្នន័យដែលធ្វើរួចត្រូវបានរក្សាទុកក្នុងគម្រោង។"
+            target_ids = {int(s["id"]) for s in target_segs if s.get("id")}
+            cur_rows = self.db.get_segments(self.project_id)
+            ok_cnt = sum(
+                1
+                for r in cur_rows
+                if (not target_ids or int(r.get("id") or 0) in target_ids)
+                and is_valid_khmer(r.get("kh_text") or "")
+            )
+            translate_diag["ok_count"] = ok_cnt
+            translate_diag["error"] = str(getattr(translator, "last_error", "") or "")
 
-            return f"បកប្រែជាខ្មែររួចរាល់ ({len(target_segs)} ជួរ)។ សូមចុចប៊ូតុង ៤. បញ្ចូលសំឡេងខ្មែរ (Dub)!"
+            if self._cancel_event.is_set():
+                return f"⏹ បានផ្អាកការបកប្រែ ({ok_cnt}/{len(target_segs)} ជួរ)! ទិន្នន័យដែលធ្វើរួចត្រូវបានរក្សាទុកក្នុងគម្រោង។"
+
+            if ok_cnt == 0 and len(target_segs) > 0:
+                translate_diag["empty_fail"] = True
+                return (
+                    f"⚠️ មិនមានអក្សរខ្មែរត្រូវបានបកប្រែទេ (0/{len(target_segs)} ជួរ)! "
+                    f"សូមពិនិត្យ API Key / Model ឬអ៊ីនធឺណិត។"
+                )
+
+            if ok_cnt < len(target_segs):
+                return f"បកប្រែជាខ្មែរបាន {ok_cnt}/{len(target_segs)} ជួរ។ សូមចុច 'Translate KH' ម្តងទៀតដើម្បីបំពេញជួរដែលនៅសល់ ឬបន្តទៅ 'Dub Voice'!"
+
+            return f"បកប្រែជាខ្មែររួចរាល់ ({ok_cnt} ជួរ)។ សូមចុចប៊ូតុង ៤. បញ្ចូលសំឡេងខ្មែរ (Dub)!"
 
         def on_complete():
-            self.btn_dub.setEnabled(True)
             self.table.blockSignals(True)
             self.table.clearContents()
             self.table.setRowCount(0)
@@ -3768,6 +3791,15 @@ class MainWindow(QMainWindow):
             if hasattr(self, "video_editor"):
                 self.video_editor.set_segments(segs)
             self._update_button_states()
+            if translate_diag.get("empty_fail"):
+                err_hint = translate_diag.get("error") or ""
+                msg_w = (
+                    f"⚠️ មិនអាចបកប្រែអត្ថបទជាភាសាខ្មែរបានទេ (0/{translate_diag['total']} ជួរ)។\n\n"
+                    f"សូមពិនិត្យ ⚙️ Settings -> API Key / Model ឬការតភ្ជាប់អ៊ីនធឺណិត"
+                    + (f"\n\nព័ត៌មានលម្អិត៖ {err_hint}" if err_hint else "")
+                )
+                self._set_footer_progress(0, "⚠️ ការបកប្រែមិនបានសម្រេច (0 ជួរ) — សូមពិនិត្យ API Key / Model", "error")
+                QMessageBox.warning(self, "Translation Warning", msg_w)
 
         self._run_worker(task, on_complete, stage_key="translate")
 
@@ -4994,6 +5026,11 @@ class MainWindow(QMainWindow):
                         stop_event=self._cancel_event,
                     )
                     _save_chunk(res_tr)
+                if not self._cancel_event.is_set():
+                    segs_chk = self.db.get_segments(proj_id)
+                    if not any(bool((s.get("kh_text") or "").strip()) and re.search(r"[\u1780-\u17ff]", s.get("kh_text") or "") for s in segs_chk):
+                        err_tr = getattr(translator, "last_error", "") or "API Key / Model ឬអ៊ីនធឺណិតមានបញ្ហា"
+                        raise RuntimeError(f"ការបកប្រែនៅ Step 3/5 មិនមានអក្សរខ្មែរទេ ({err_tr})")
             else:
                 _sub_emit(54, "[Step 3/5] អត្ថបទខ្មែរត្រូវបានបកប្រែរួចរាល់!")
 

@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-APP_VERSION = "& C:/Users/KOLDER/AppData/Local/Programs/Python/Python313/python.exe e:/Antigravity/Projests/B2Small/tools/push_to_github.py"
+APP_VERSION = "313.2.1"
 CONFIG_FILENAME = "updater_config.json"
 
 # Official GitHub Update Server (migrated from Google Drive -> GitHub)

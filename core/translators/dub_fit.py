@@ -116,7 +116,7 @@ def fit_dubbing_timing(
                 "direction": "shorten" if actual_g > max_g else "expand",
             })
 
-    if need_llm_fit and not (cancel_event is not None and cancel_event.is_set()):
+    if need_llm_fit and not getattr(runner, "fatal_error", "") and not (cancel_event is not None and cancel_event.is_set()):
         if progress_cb:
             progress_cb(85, f"Stage 6 Fitting duration for {len(need_llm_fit)} line(s)...")
 
@@ -124,20 +124,26 @@ def fit_dubbing_timing(
             return p_tmpl.format(fit_payload=json.dumps(sub_items, ensure_ascii=False, indent=2))
 
         fitted_rows: List[DubFitLine] = []
-        try:
-            fitted_rows = runner.generate_batch_with_split(
-                stage="dub_fit",
-                items=need_llm_fit,
-                build_prompt_fn=_build_fit_prompt,
-                schema_cls=DubFitBatchOutput,
-                list_field="items",
-                model_name=model_fit,
-                prompt_version=p_ver,
-                temperature=temp_fit,
-                system_instruction="Adjust spoken Khmer length to fit dubbing slot cleanly. Output strict JSON.",
-            )
-        except Exception:
-            fitted_rows = []
+        fit_batch_sz = max(1, min(15, int(trans_cfg.get("batch_size", 10))))
+        for f_start in range(0, len(need_llm_fit), fit_batch_sz):
+            if (cancel_event is not None and cancel_event.is_set()) or getattr(runner, "fatal_error", ""):
+                break
+            f_chunk = need_llm_fit[f_start : f_start + fit_batch_sz]
+            try:
+                f_res = runner.generate_batch_with_split(
+                    stage="dub_fit",
+                    items=f_chunk,
+                    build_prompt_fn=_build_fit_prompt,
+                    schema_cls=DubFitBatchOutput,
+                    list_field="items",
+                    model_name=model_fit,
+                    prompt_version=p_ver,
+                    temperature=temp_fit,
+                    system_instruction="Adjust spoken Khmer length to fit dubbing slot cleanly. Output strict JSON.",
+                )
+                fitted_rows.extend(f_res)
+            except Exception:
+                pass
 
         for row in fitted_rows:
             sid = int(row.id)

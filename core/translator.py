@@ -165,6 +165,8 @@ class ZHtoKHTranslator:
         if is_free_llm and not self.base_url:
             self.base_url = "https://text.pollinations.ai/openai"
         self.gemini_models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-3.1-flash-lite"]
+        self._gemini_disabled = False
+        self.last_error = ""
 
         self._http = requests.Session()
         self._http.headers.update({"User-Agent": self._USER_AGENT})
@@ -515,7 +517,7 @@ class ZHtoKHTranslator:
 
     def _translate_chunk_gemini_direct(self, chunk: List[Dict]) -> Dict[int, str]:
         """បកប្រែជាកញ្ចប់ផ្ទាល់តាម Google Generative Language REST API គាំទ្រ gemini-3.1-flash-lite / 3.8-flash"""
-        if not chunk or not self.api_key:
+        if not chunk or not self.api_key or getattr(self, "_gemini_disabled", False):
             return {}
 
         payload = self._build_timed_payload(chunk)
@@ -570,11 +572,26 @@ class ZHtoKHTranslator:
                                 self.model = model_name
                                 self.api_key = curr_key
                                 return res
+                        elif resp.status_code in (400, 401, 403):
+                            err_low = resp.text.lower()
+                            if "api_key" in err_low or "api key" in err_low or resp.status_code in (401, 403):
+                                self.last_error = f"HTTP {resp.status_code}: {resp.text[:140]}"
+                                next_k = self._rotate_next_key(failed_key=curr_key, error_msg=self.last_error)
+                                if next_k and next_k != curr_key:
+                                    curr_key = next_k
+                                    break
+                                self._gemini_disabled = True
+                                return {}
+                            break  # try next model on 400 invalid argument/unsupported
                         elif resp.status_code == 429 or "RESOURCE_EXHAUSTED" in resp.text or "quota" in resp.text.lower():
                             # Key អស់ Quota -> Instant failover via _rotate_next_key()!
+                            self.last_error = "429 Rate Limit / Quota Exceeded"
                             next_k = self._rotate_next_key(failed_key=curr_key, error_msg="429 Rate Limit / Quota Exceeded")
-                            if next_k:
+                            if next_k and next_k != curr_key:
                                 curr_key = next_k
+                            else:
+                                self._gemini_disabled = True
+                                return {}
                             break  # Move to next key immediately
                         elif resp.status_code == 503:
                             time.sleep(1.0 * (attempt + 1))
@@ -584,7 +601,11 @@ class ZHtoKHTranslator:
                     except Exception as ex:
                         ex_s = str(ex).lower()
                         if "429" in ex_s or "resource_exhausted" in ex_s or "quota" in ex_s or "rate" in ex_s:
-                            self._rotate_next_key(failed_key=curr_key, error_msg=str(ex))
+                            next_k = self._rotate_next_key(failed_key=curr_key, error_msg=str(ex))
+                            if not next_k or next_k == curr_key:
+                                self._gemini_disabled = True
+                                return {}
+                            curr_key = next_k
                             break
                         time.sleep(0.5)
         return {}
@@ -1335,7 +1356,7 @@ class ZHtoKHTranslator:
                 glossary=self.glossary,
                 checkpoint_dir=checkpoint_dir,
             )
-            return strat.translate(
+            res = strat.translate(
                 segments=segments,
                 target_lang=target_lang,
                 progress_cb=progress_cb,
@@ -1344,6 +1365,8 @@ class ZHtoKHTranslator:
                 story_bible=story_bible,
                 export_dir=export_dir,
             )
+            self.last_error = getattr(strat, "last_error", "")
+            return res
 
         from core.translators.multi_pass_translator import MultiPassKhmerTranslator
         mp = MultiPassKhmerTranslator(

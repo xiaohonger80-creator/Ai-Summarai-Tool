@@ -1,6 +1,6 @@
 ; Inno Setup Script for Ai Summarai (Standard Windows Next -> Next -> Install Wizard)
 #define MyAppName "Ai Summarai"
-#define MyAppVersion "& C:/Users/KOLDER/AppData/Local/Programs/Python/Python313/python.exe e:/Antigravity/Projests/B2Small/tools/push_to_github.py"
+#define MyAppVersion "313.2.1"
 #define MyAppPublisher "Ai Summarai Studio"
 #define MyAppExeName "AiSummarai.exe"
 

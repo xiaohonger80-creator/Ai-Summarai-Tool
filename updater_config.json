@@ -1,5 +1,5 @@
 {
-  "app_version": "& C:/Users/KOLDER/AppData/Local/Programs/Python/Python313/python.exe e:/Antigravity/Projests/B2Small/tools/push_to_github.py",
+  "app_version": "313.2.1",
   "update_provider": "github",
   "github_repo_url": "https://github.com/xiaohonger80-creator/Ai-Summarai-Tool",
   "github_branch": "main",

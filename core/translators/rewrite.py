@@ -132,6 +132,7 @@ def rewrite_to_spoken_khmer(
     critic_feedback: Optional[Dict[int, Dict[str, Any]]] = None,
     progress_cb: Optional[Callable[[int, str], None]] = None,
     cancel_event: Any = None,
+    batch_done_cb: Optional[Callable[[Dict[int, str]], None]] = None,
 ) -> Dict[int, RewrittenLine]:
     """
     Stage 3 entrypoint: Rewrite Stage 2 plain-English intent into vibrant, spoken Khmer.
@@ -218,10 +219,14 @@ def rewrite_to_spoken_khmer(
         except Exception:
             rows = []
 
+        batch_kh_map: Dict[int, str] = {}
         for r in rows:
             cleaned_kh = sanitize_khmer_unicode(r.kh_spoken)
             r.kh_spoken = cleaned_kh
-            rewritten[int(r.id)] = r
+            rid = int(r.id)
+            rewritten[rid] = r
+            if cleaned_kh:
+                batch_kh_map[rid] = cleaned_kh
 
         for s in batch:
             if s.id not in rewritten:
@@ -230,17 +235,41 @@ def rewrite_to_spoken_khmer(
                 if tm is not None and hasattr(tm, "exact_lookup"):
                     hit = tm.exact_lookup(s.text)
                     if hit and hit.get("natural_kh"):
-                        fallback_kh = str(hit["natural_kh"])
+                        fallback_kh = sanitize_khmer_unicode(str(hit["natural_kh"]))
                 rewritten[s.id] = RewrittenLine(
                     id=s.id,
-                    kh_spoken=sanitize_khmer_unicode(fallback_kh),
+                    kh_spoken=fallback_kh,
                     pronoun_choice="",
                     particles_used="",
                 )
+                if fallback_kh:
+                    batch_kh_map[s.id] = fallback_kh
+
+        if batch_done_cb and batch_kh_map and not critic_feedback:
+            try:
+                batch_done_cb(batch_kh_map)
+            except Exception:
+                pass
 
         if progress_cb and not critic_feedback:
             done_cnt = min(total, start + len(batch))
             pct = 40 + int((done_cnt / max(1, total)) * 25)
             progress_cb(pct, f"Stage 3 Rewriting natural spoken Khmer ({done_cnt}/{total})...")
+
+        if getattr(runner, "fatal_error", ""):
+            for rem in segments[start + len(batch) :]:
+                if rem.id not in rewritten:
+                    fallback_kh = ""
+                    if tm is not None and hasattr(tm, "exact_lookup"):
+                        hit = tm.exact_lookup(rem.text)
+                        if hit and hit.get("natural_kh"):
+                            fallback_kh = sanitize_khmer_unicode(str(hit["natural_kh"]))
+                    rewritten[rem.id] = RewrittenLine(
+                        id=rem.id,
+                        kh_spoken=fallback_kh,
+                        pronoun_choice="",
+                        particles_used="",
+                    )
+            break
 
     return rewritten

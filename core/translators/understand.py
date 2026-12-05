@@ -145,4 +145,21 @@ def understand_segments_intent(
             pct = 15 + int((done_cnt / max(1, total)) * 25)
             progress_cb(pct, f"Stage 2 Understanding intent ({done_cnt}/{total})...")
 
+        if getattr(runner, "fatal_error", ""):
+            for rem in segments[start + len(batch) :]:
+                if rem.id not in understood:
+                    sp, addr = speaker_map.get(rem.id, (rem.speaker, "LISTENER"))
+                    understood[rem.id] = UnderstoodLine(
+                        id=rem.id,
+                        speaker=sp,
+                        addressee=addr,
+                        intent_en=rem.text,
+                        figurative_note="fallback_direct",
+                        emotion="neutral",
+                        speech_register="casual",
+                        is_question=rem.text.strip().endswith(("?", "？")),
+                        needs_pause_after=rem.text.strip().endswith(("...", "…")),
+                    )
+            break
+
     return understood

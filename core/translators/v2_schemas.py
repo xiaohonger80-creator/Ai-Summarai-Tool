@@ -23,6 +23,7 @@ class CleanSegment(BaseModel):
     voice_override: str = "female"
     bbox_json: str = ""
     words: List[Any] = Field(default_factory=list)
+    source_ids: List[int] = Field(default_factory=list)
 
 
 class GlossaryEntry(BaseModel):

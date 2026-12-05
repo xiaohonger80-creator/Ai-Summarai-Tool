@@ -220,8 +220,115 @@ class WorkflowAllTests(unittest.TestCase):
         self.assertNotIn("[5]", msg)
 
         # Parse core modules cleanly with AST to guarantee zero syntax errors
-        for rel in ("core/free_ai_providers.py", "core/project_manager.py", "ui/workflow_view.py", "ui/main_window.py"):
+        for rel in (
+            "core/free_ai_providers.py",
+            "core/project_manager.py",
+            "core/translator.py",
+            "core/translators/v2_schemas.py",
+            "core/translators/clean_merge.py",
+            "core/translators/gemini_structured.py",
+            "core/translators/understand.py",
+            "core/translators/rewrite.py",
+            "core/translators/critic.py",
+            "core/translators/dub_fit.py",
+            "core/translators/v2_pipeline.py",
+            "core/translators/translation_v2_adapter.py",
+            "ui/workflow_view.py",
+            "ui/main_window.py",
+        ):
             ast.parse((ROOT / rel).read_text(encoding="utf-8"), filename=rel)
+
+    def test_06_v2_translation_writeback_failfast_and_batch_fallback(self):
+        from core.translators.translation_v2_adapter import V2TranslationStrategy
+        from core.translators.v2_pipeline import KhmerDubbingPipelineV2
+        from core.translators.gemini_structured import StructuredLLMRunner, load_v2_config
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            cfg = load_v2_config()
+            cfg["translation"]["cache_dir"] = str(td_p / "cache")
+
+            # 1. Incremental batch_done_cb during Stage 3 & progress < 100 before completion
+            segs = [
+                {"id": 101, "start_ms": 0, "end_ms": 1200, "zh_text": "别在这儿"},
+                {"id": 102, "start_ms": 1300, "end_ms": 2600, "zh_text": "装蒜了"},
+                {"id": 103, "start_ms": 2800, "end_ms": 4200, "zh_text": "你到底什么意思？"},
+            ]
+            prog_events = []
+            chunk_saves = []
+
+            def _ok_mock(stage, prompt, model, schema_cls):
+                import re as _re
+                ids = [int(x) for x in _re.findall(r'"id":\s*(\d+)', prompt)]
+                if stage == "story_bible":
+                    return {"genre": "drama", "characters": [], "relationships": [], "glossary": []}
+                if stage == "understand":
+                    return {"items": [{"id": i, "intent_en": f"line {i}"} for i in ids]}
+                if stage in ("rewrite", "rewrite_retry"):
+                    return {"items": [{"id": i, "kh_spoken": f"សាកល្បង {i}!"} for i in ids]}
+                if stage == "critic":
+                    return {"reviews": [{"id": i, "score": 9} for i in ids]}
+                return {"items": []}
+
+            runner = StructuredLLMRunner(config=cfg, mock_caller=_ok_mock)
+            pipe = KhmerDubbingPipelineV2(runner=runner, config=cfg, checkpoint_dir=td_p)
+            res = pipe.run(
+                segs,
+                progress_cb=lambda p, m: prog_events.append((p, m)),
+                batch_done_cb=lambda cmap: chunk_saves.append(dict(cmap)),
+                preserve_row_ids=True,
+            )
+            self.assertEqual(len(res), 3, "preserve_row_ids keeps all 3 DB rows mapped 1:1")
+            self.assertEqual([r.id for r in res], [101, 102, 103])
+            self.assertTrue(len(chunk_saves) >= 1 and 101 in chunk_saves[0])
+            self.assertTrue(all(p < 100 for p, _ in prog_events), f"Pipeline emitted premature 100%: {prog_events}")
+
+            # 2. Simulate fatal auth/quota failure -> fast fail without single-line sequential hang, uses batch translate_segments
+            fail_calls = {"n": 0}
+
+            def _auth_fail_mock(stage, prompt, model, schema_cls):
+                fail_calls["n"] += 1
+                raise RuntimeError("401 API_KEY_INVALID: API key not valid")
+
+            class _FakeLegacy:
+                is_gemini = True
+
+                def __init__(self):
+                    self.batch_calls = 0
+                    self.single_calls = 0
+                    self._gemini_disabled = False
+
+                def _translate_single_fallback(self, text):
+                    self.single_calls += 1
+                    return "គួរតែមិនត្រូវហៅទេ"
+
+                def translate_segments(self, rows, progress_cb=None, batch_done_cb=None, stop_event=None):
+                    self.batch_calls += 1
+                    out = {int(r["id"]): f"ខ្មែរ {r['id']}" for r in rows}
+                    if batch_done_cb:
+                        batch_done_cb(out)
+                    if progress_cb:
+                        progress_cb(100)
+                    return out
+
+            legacy = _FakeLegacy()
+            strat = V2TranslationStrategy(
+                legacy_translator=legacy,
+                checkpoint_dir=str(td_p / "ckpt2"),
+                mock_caller=_auth_fail_mock,
+            )
+            adapter_prog = []
+            adapter_saved = {}
+            out_segs = strat.translate(
+                segs,
+                progress_cb=lambda p, m="": adapter_prog.append((p, m)),
+                batch_done_cb=lambda m: adapter_saved.update(m),
+            )
+            self.assertEqual(legacy.single_calls, 0, "Must NOT run slow 1-by-1 _translate_single_fallback loop!")
+            self.assertEqual(legacy.batch_calls, 1, "Must run fast batch translate_segments once!")
+            self.assertEqual([s["kh_text"] for s in out_segs], ["ខ្មែរ 101", "ខ្មែរ 102", "ខ្មែរ 103"])
+            self.assertEqual(len(adapter_saved), 3)
+            self.assertTrue(strat.last_error and "API_KEY_INVALID" in strat.last_error)
 
 
 if __name__ == "__main__":

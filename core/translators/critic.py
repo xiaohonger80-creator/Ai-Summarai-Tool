@@ -137,13 +137,21 @@ def review_and_refine_flagged_lines(
                 scores.setdefault(s.id, 9.2)
             break
 
-        # Evaluate ONLY Stage-4-flagged lines with Critic LLM
+        # Evaluate ONLY Stage-4-flagged lines with non-empty Khmer (empty lines go to fast batch fallback)
+        if getattr(runner, "fatal_error", ""):
+            for sid in flagged_ids:
+                scores[sid] = 5.0
+            break
+
         critic_payload: List[Dict[str, Any]] = []
         for sid in flagged_ids:
+            kh = rewritten[sid].kh_spoken if sid in rewritten else ""
+            if not kh.strip():
+                scores[sid] = 4.0
+                continue
             s = seg_by_id[sid]
             u = understood.get(sid)
             sp, addr = speaker_map.get(sid, (s.speaker, "LISTENER"))
-            kh = rewritten[sid].kh_spoken if sid in rewritten else ""
             critic_payload.append({
                 "id": sid,
                 "source_text": s.text,
@@ -157,6 +165,9 @@ def review_and_refine_flagged_lines(
                 "auto_flags": [f"[{f.code}] {f.message}" for f in flags_map[sid]],
             })
 
+        if not critic_payload:
+            break
+
         def _build_critic_prompt(sub_items: List[Dict[str, Any]]) -> str:
             return p_tmpl.format(
                 story_bible_summary=bible_summary,
@@ -165,20 +176,26 @@ def review_and_refine_flagged_lines(
             )
 
         reviews: List[CriticReviewLine] = []
-        try:
-            reviews = runner.generate_batch_with_split(
-                stage="critic",
-                items=critic_payload,
-                build_prompt_fn=_build_critic_prompt,
-                schema_cls=CriticBatchOutput,
-                list_field="reviews",
-                model_name=model_critic,
-                prompt_version=p_ver,
-                temperature=temp_critic,
-                system_instruction="You are a strict Khmer dubbing script supervisor reviewing only flagged lines. Output strict JSON.",
-            )
-        except Exception:
-            reviews = []
+        critic_batch_sz = max(1, min(15, int(trans_cfg.get("batch_size", 10))))
+        for c_start in range(0, len(critic_payload), critic_batch_sz):
+            if (cancel_event is not None and cancel_event.is_set()) or getattr(runner, "fatal_error", ""):
+                break
+            c_chunk = critic_payload[c_start : c_start + critic_batch_sz]
+            try:
+                c_res = runner.generate_batch_with_split(
+                    stage="critic",
+                    items=c_chunk,
+                    build_prompt_fn=_build_critic_prompt,
+                    schema_cls=CriticBatchOutput,
+                    list_field="reviews",
+                    model_name=model_critic,
+                    prompt_version=p_ver,
+                    temperature=temp_critic,
+                    system_instruction="You are a strict Khmer dubbing script supervisor reviewing only flagged lines. Output strict JSON.",
+                )
+                reviews.extend(c_res)
+            except Exception:
+                pass
 
         review_by_id = {int(r.id): r for r in reviews}
         retry_ids: List[int] = []

@@ -98,6 +98,7 @@ def clean_and_merge_segments(
     max_duration_ms: int = 5500,
     max_chars_zh: int = 28,
     max_chars_en: int = 95,
+    preserve_row_ids: bool = False,
 ) -> List[CleanSegment]:
     """
     Stage 0 entrypoint:
@@ -119,8 +120,9 @@ def clean_and_merge_segments(
         e_ms = int(seg.get("end_ms", 0) or 0)
         if e_ms <= s_ms:
             e_ms = s_ms + max(600, min(3500, len(cleaned) * (130 if lang == "zh" else 65)))
+        sid_val = int(seg.get("id") or idx)
         prepped.append({
-            "id": int(seg.get("id") or idx),
+            "id": sid_val,
             "start_ms": s_ms,
             "end_ms": e_ms,
             "text": cleaned,
@@ -129,10 +131,18 @@ def clean_and_merge_segments(
             "voice_override": str(seg.get("voice_override") or "female").strip(),
             "bbox_json": str(seg.get("bbox_json") or ""),
             "words": list(seg.get("words") or []),
+            "source_ids": [sid_val],
         })
 
     if not prepped:
         return []
+
+    if preserve_row_ids:
+        out_preserved: List[CleanSegment] = []
+        for item in prepped:
+            item["end_ms"] = max(int(item["start_ms"]) + 300, int(item["end_ms"]))
+            out_preserved.append(CleanSegment.model_validate(item))
+        return out_preserved
 
     prepped.sort(key=lambda x: (int(x["start_ms"]), int(x["id"])))
 
@@ -146,9 +156,10 @@ def clean_and_merge_segments(
         comb_dur = max(int(cur["end_ms"]), int(prev["end_ms"])) - int(prev["start_ms"])
         same_speaker = prev["speaker"] == cur["speaker"]
 
-        # Drop near-identical OCR echo frames
+        # Drop near-identical OCR echo frames while remembering absorbed source IDs
         if gap <= 800 and prev["text"] == cur["text"]:
             prev["end_ms"] = max(int(prev["end_ms"]), int(cur["end_ms"]))
+            prev["source_ids"].extend(cur["source_ids"])
             continue
 
         prev_dur = int(prev["end_ms"]) - int(prev["start_ms"])
@@ -172,6 +183,7 @@ def clean_and_merge_segments(
             joiner = "" if (prev["lang"] == "zh" and cur["lang"] == "zh") else " "
             prev["text"] = f"{prev['text']}{joiner}{cur['text']}".strip()
             prev["end_ms"] = max(int(prev["end_ms"]), int(cur["end_ms"]))
+            prev["source_ids"].extend(cur["source_ids"])
             if not prev["bbox_json"] and cur["bbox_json"]:
                 prev["bbox_json"] = cur["bbox_json"]
             if cur["words"]:

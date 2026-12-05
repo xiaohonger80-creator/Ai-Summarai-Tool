@@ -86,6 +86,7 @@ class KhmerDubbingPipelineV2:
         )
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         self.story_bible: Optional[StoryBible] = None
+        self.clean_segments: List[Any] = []
 
     def run(
         self,
@@ -99,6 +100,8 @@ class KhmerDubbingPipelineV2:
         cancel_event: Any = None,
         export_dir: Optional[str | Path] = None,
         export_stem: str = "dubbed_v2",
+        batch_done_cb: Optional[Callable[[Dict[int, str]], None]] = None,
+        preserve_row_ids: bool = False,
     ) -> List[DubbedSegmentV2]:
         if not segments:
             return []
@@ -108,7 +111,12 @@ class KhmerDubbingPipelineV2:
         # Stage 0: Code-only clean & merge
         if progress_cb:
             progress_cb(5, "Stage 0 Cleaning & merging OCR/ASR segments (ZH/EN)...")
-        clean_segs = clean_and_merge_segments(segments, source_lang=source_lang)
+        clean_segs = clean_and_merge_segments(
+            segments,
+            source_lang=source_lang,
+            preserve_row_ids=preserve_row_ids,
+        )
+        self.clean_segments = clean_segs
         if not clean_segs or (cancel_event is not None and cancel_event.is_set()):
             return []
 
@@ -155,6 +163,18 @@ class KhmerDubbingPipelineV2:
             return []
 
         # Stage 3: Spoken Khmer Rewrite
+        def _on_rewrite_batch(batch_map: Dict[int, str]) -> None:
+            if not batch_done_cb or not batch_map:
+                return
+            by_clean_id = {s.id: s for s in clean_segs}
+            db_map: Dict[int, str] = {}
+            for cid, txt in batch_map.items():
+                cs = by_clean_id.get(int(cid))
+                target_sid = int(cs.source_ids[0]) if (cs and cs.source_ids) else int(cid)
+                db_map[target_sid] = txt
+            if db_map:
+                batch_done_cb(db_map)
+
         rewritten = rewrite_to_spoken_khmer(
             segments=clean_segs,
             understood=understood,
@@ -165,6 +185,7 @@ class KhmerDubbingPipelineV2:
             config=self.config,
             progress_cb=progress_cb,
             cancel_event=cancel_event,
+            batch_done_cb=_on_rewrite_batch if batch_done_cb else None,
         )
         if cancel_event is not None and cancel_event.is_set():
             return []
@@ -246,6 +267,7 @@ class KhmerDubbingPipelineV2:
         if export_dir is not None:
             export_v2_outputs(out, export_dir, stem=export_stem)
 
+        kh_ok = sum(1 for r in out if (r.kh_dub or r.kh_text or "").strip())
         if progress_cb:
-            progress_cb(100, f"v2 Translation & Dub-Fit finished ({len(out)} lines).")
+            progress_cb(90, f"v2 Translation stage complete ({kh_ok}/{len(out)} lines)...")
         return out
