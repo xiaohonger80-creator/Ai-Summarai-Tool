@@ -143,13 +143,6 @@ def main():
         except Exception:
             pass
 
-    if getattr(sys, "frozen", False):
-        os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
-    try:
-        from PySide6.QtCore import Qt, QCoreApplication
-        QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
-    except Exception:
-        pass
     app = QApplication(sys.argv)
     app.setApplicationName("Ai Summarai")
     app.setStyle("Fusion")
