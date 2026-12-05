@@ -35,6 +35,7 @@ class ProjectManager:
         settings: Dict[str, Any],
         speaker_map: Optional[Dict[str, Dict[str, Any]]] = None,
         batch_items: Optional[List[Dict[str, Any]]] = None,
+        edits: Optional[Dict[str, Any]] = None,
     ) -> str:
         """
         Saves the current workspace state to a `.vfxproj` UTF-8 JSON file.
@@ -61,6 +62,7 @@ class ProjectManager:
             "auto_split_minutes": int((settings or {}).get("auto_split_minutes", 0)),
             "speaker_map": speaker_map or (settings or {}).get("speaker_map", {}),
             "settings": dict(settings or {}),
+            "edits": {k: v for k, v in (edits or {}).items() if k != "project_id"},
             "segments": normalize_segments(segments or []),
             "batch_queue": list(batch_items or []),
         }

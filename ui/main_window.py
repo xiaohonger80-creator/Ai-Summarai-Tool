@@ -1203,16 +1203,15 @@ class MainWindow(QMainWindow):
         self.btn_step_voice_clone.clicked.connect(self._open_voice_clone_studio)
         step_layout.addWidget(self.btn_step_voice_clone)
 
-        self.btn_step_roles = QPushButton("🗣️ Roles")
+        self.btn_step_roles = QPushButton("🗣️ តួអង្គ" if self.lang == "kh" else "🗣️ Roles")
         self.btn_step_roles.setObjectName("BtnGlass")
         self.btn_step_roles.setFixedHeight(28)
         self.btn_step_roles.setToolTip("🗣️ កំណត់សំឡេងតួអង្គ (Multi-Speaker Role Mapper)")
         self.btn_step_roles.clicked.connect(self._open_speaker_mapper_dialog)
         step_layout.addWidget(self.btn_step_roles)
 
-        # Ghost utility buttons
-        self.btn_top_workflow = self.btn_step_roles  # alias safety
-        self.btn_workflow_views = QPushButton("🔀 Workflow ▾")
+        self.btn_workflow_views = QPushButton("🔀 មើលដំណើរការ ▾" if self.lang == "kh" else "🔀 Workflow Views ▾")
+        self.btn_top_workflow = self.btn_workflow_views  # alias safety without touching btn_step_roles
         self.btn_workflow_views.setObjectName("BtnGlass")
         self.btn_workflow_views.setFixedHeight(28)
         self.btn_workflow_views.setStyleSheet(
@@ -1767,12 +1766,22 @@ class MainWindow(QMainWindow):
             self.status_lbl.setText(tr(L, "status_loaded", name=Path(self.video_path).name))
 
         self.btn_open.setText(tr(L, "btn_open"))
+        if hasattr(self, "btn_step_roles"):
+            self.btn_step_roles.setText("🗣️ តួអង្គ" if L == "kh" else "🗣️ Roles")
         if hasattr(self, "btn_top_redo"):
             self.btn_top_redo.setText("🔄 កំណត់ឡើងវិញ" if L == "kh" else "🔄 Re-do / Reset")
-        if hasattr(self, "btn_top_workflow"):
-            self.btn_top_workflow.setText("🔀 មើលដំណើរការ" if L == "kh" else "🔀 Workflow View")
         if hasattr(self, "btn_workflow_views"):
             self.btn_workflow_views.setText("🔀 មើលដំណើរការ ▾" if L == "kh" else "🔀 Workflow Views ▾")
+        if hasattr(self, "act_wf_flow"):
+            self.act_wf_flow.setText("🔀 Visual Pipeline Flow (Flowchart ផ្ទាល់)" if L == "kh" else "🔀 Visual Pipeline Flow")
+            self.act_wf_metrics.setText("📊 Live Stage Metrics (តារាងស្ថិតិផ្ទាល់)" if L == "kh" else "📊 Live Stage Metrics")
+            self.act_wf_log.setText("📜 Live Process Log (កំណត់ត្រា Real-Time)" if L == "kh" else "📜 Live Process Log")
+            self.act_wf_links.setText("🔗 Workflow & Free AI Links (តំណភ្ជាប់)" if L == "kh" else "🔗 Workflow & Free AI Links")
+            self.act_wf_diag.setText("🧪 Deep Self-Test (Start -> Export Alert)" if L == "kh" else "🧪 Deep Self-Test (Start -> Export)")
+            self.act_wf_mini.setText("📌 Mini Live Monitor (ផ្ទាំងតូចជាប់លើអេក្រង់)" if L == "kh" else "📌 Mini Live Monitor")
+            self.act_wf_auto.setText("⚡ Auto-Open Workflow ពេលចាប់ផ្តើមដំណើរការ" if L == "kh" else "⚡ Auto-Open Workflow on Task Start")
+        if getattr(self, "_workflow_dialog", None) is not None:
+            self._workflow_dialog.set_language(L)
         self.btn_import_social.setText("🔗 Social Link")
         if hasattr(self, "btn_tools"):
             self.btn_tools.setText("🛠️ Tools ▾" if L != "kh" else "🛠️ ឧបករណ៍ ▾")
@@ -1940,7 +1949,9 @@ class MainWindow(QMainWindow):
             self.timeline_tracks.set_data(dur_ms, [], clip_markers=[])
             self._update_encoder_badge()
             self._update_button_states()
-            self.status_lbl.setText(tr(self.lang, "status_loaded", name=Path(path).name))
+            msg_loaded = tr(self.lang, "status_loaded", name=Path(path).name)
+            self._set_footer_progress(0, msg_loaded, "idle")
+            self._sync_workflow_snapshot()
         finally:
             QApplication.restoreOverrideCursor()
 
@@ -1983,6 +1994,8 @@ class MainWindow(QMainWindow):
             self.timeline_tracks.set_data(total_ms, [], clip_markers=markers)
             self._update_encoder_badge()
             self._update_button_states()
+            self._set_footer_progress(0, self.status_lbl.text(), "idle")
+            self._sync_workflow_snapshot()
 
         self._run_worker(task, on_merged)
 
@@ -2265,9 +2278,9 @@ class MainWindow(QMainWindow):
         self.timeline_tracks.set_sfx_events(self.db.get_sfx_events(self.project_id))
         self._update_encoder_badge()
         self._update_button_states()
-        self.status_lbl.setText(
-            tr(self.lang, "status_proj_loaded", name=proj_name, count=len(segments))
-        )
+        msg_proj = tr(self.lang, "status_proj_loaded", name=proj_name, count=len(segments))
+        self._set_footer_progress(0, msg_proj, "idle")
+        self._sync_workflow_snapshot()
 
     def _open_reset_project_dialog(self):
         """កំណត់ឡើងវិញនូវជំហាននានាក្នុងគម្រោងចាស់ (Reset & Re-do Workflow Steps)"""
@@ -2369,6 +2382,12 @@ class MainWindow(QMainWindow):
         if hasattr(self, "video_editor"):
             self.video_editor.set_segments(segs)
         self._update_button_states()
+        self._set_footer_progress(
+            0,
+            "🔄 បានកំណត់ជំហានគម្រោងឡើងវិញរួចរាល់" if kh else "🔄 Project workflow step reset",
+            "idle",
+        )
+        self._sync_workflow_snapshot()
 
     def close_current_project(self, confirm: bool = True, save_edits: bool = True) -> bool:
         """
@@ -2580,7 +2599,7 @@ class MainWindow(QMainWindow):
 
     def _open_workflow_view(self, tab_idx: int = 0, compact: bool = False):
         wf = self._ensure_workflow_dialog()
-        wf.lang = self.lang
+        wf.set_language(self.lang)
         self._sync_workflow_snapshot()
         wf.set_view_mode(tab_index=tab_idx, compact=compact)
         wf.show()
@@ -2588,20 +2607,77 @@ class MainWindow(QMainWindow):
         wf.activateWindow()
 
     def _on_workflow_stage_clicked(self, stage_key: str):
+        kh = self.lang == "kh"
+        has_video = bool(self.video_path and Path(self.video_path).exists())
+        segs = self.db.get_segments(self.project_id) if self.project_id else []
         if stage_key == "input":
             self._browse_video()
         elif stage_key == "scan":
+            if not self.project_id or not has_video:
+                QMessageBox.information(
+                    self,
+                    "Ai Summarai",
+                    "🎬 សូមជ្រើសរើស ឬបើកវីដេអូជាមុនសិន (Step 01)!" if kh else "🎬 Please open or load a video first (Step 01)!",
+                )
+                self._browse_video()
+                return
             self._run_extract()
         elif stage_key == "translate":
+            if not self.project_id:
+                QMessageBox.information(
+                    self,
+                    "Ai Summarai",
+                    "🎬 សូមបើកវីដេអូ ឬ Project ជាមុនសិន!" if kh else "🎬 Please open a video or project first!",
+                )
+                self._browse_video()
+                return
+            if not segs:
+                QMessageBox.information(
+                    self,
+                    "Ai Summarai",
+                    "🔍 មិនទាន់មានអត្ថបទចិនសម្រាប់បកប្រែទេ! សូមចុច 'Scan ZH' (Step 02) ជាមុនសិន។"
+                    if kh else
+                    "🔍 No source lines extracted yet! Please run 'Scan ZH' (Step 02) first.",
+                )
+                return
             self._run_translate()
         elif stage_key == "dub":
+            if not self.project_id or not segs:
+                QMessageBox.information(
+                    self,
+                    "Ai Summarai",
+                    "🔍 សូមស្កេន និងបកប្រែអត្ថបទជាមុនសិន!" if kh else "🔍 Please extract and translate subtitles first!",
+                )
+                return
+            if not any((s.get("kh_text") or "").strip() for s in segs):
+                QMessageBox.information(
+                    self,
+                    "Ai Summarai",
+                    "🤖 មិនទាន់មានអត្ថបទខ្មែរសម្រាប់បង្កើតសំឡេងទេ! សូមចុច 'Translate KH' (Step 03) ជាមុនសិន។"
+                    if kh else
+                    "🤖 No Khmer translation found yet! Please run 'Translate KH' (Step 03) first.",
+                )
+                return
             self._run_dub_voice()
         elif stage_key == "fx":
-            if hasattr(self, "video_editor") and self.video_path and Path(self.video_path).exists():
+            if hasattr(self, "video_editor") and has_video:
                 self.video_editor._on_render_exact_frame()
             else:
+                QMessageBox.information(
+                    self,
+                    "Ai Summarai",
+                    "🎨 សូមបើកវីដេអូជាមុនសិន ដើម្បីអនុវត្ត VideoFX / Mask!" if kh else "🎨 Please open a video first to preview VideoFX / Mask!",
+                )
                 self._browse_video()
         elif stage_key == "export":
+            if not self.project_id or not has_video:
+                QMessageBox.information(
+                    self,
+                    "Ai Summarai",
+                    "📦 សូមបើកវីដេអូជាមុនសិន មុននឹង Export!" if kh else "📦 Please open a video first before exporting!",
+                )
+                self._browse_video()
+                return
             self._run_export_video()
 
     def _set_footer_progress(self, pct: int, msg: str = "", state: str = "running"):
@@ -2626,12 +2702,24 @@ class MainWindow(QMainWindow):
         if wf is None:
             return
         try:
-            proj_name = Path(self.video_path).name if self.video_path else ""
-            segs = self.db.get_segments(self.project_id) if self.project_id else []
+            if not self.project_id:
+                wf.sync_project_snapshot(
+                    project_name="",
+                    video_info="",
+                    total_segs=0,
+                    translated_segs=0,
+                    dubbed_segs=0,
+                    fx_summary="",
+                    exported_name="",
+                )
+                return
+
+            proj_name = Path(self.video_path).name if self.video_path else f"Project #{self.project_id}"
+            segs = self.db.get_segments(self.project_id)
             total_s = len(segs)
             trans_s = sum(1 for s in segs if (s.get("kh_text") or "").strip())
             dub_s = sum(1 for s in segs if s.get("tts_audio_path") and Path(s["tts_audio_path"]).exists())
-            edits = self.db.get_project_edits(self.project_id) if self.project_id else {}
+            edits = self.db.get_project_edits(self.project_id)
 
             # Include live v2 architecture status (Translation v2, Story Bible, RenderSpec, Parity SSIM)
             try:
@@ -2643,8 +2731,8 @@ class MainWindow(QMainWindow):
                 t_eng, e_eng = "v2", "v2"
 
             fx_bits = [f"Trans:{t_eng}", f"Exp:{e_eng}"]
-            bible_p = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json") if self.project_id else None
-            if bible_p and bible_p.exists():
+            bible_p = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json")
+            if bible_p.exists():
                 fx_bits.append("Bible:Locked")
             v2_res = getattr(MediaEngine, "last_export_v2_result", None) or {}
             p_rep = v2_res.get("parity_report") or {}
@@ -2652,13 +2740,17 @@ class MainWindow(QMainWindow):
                 fx_bits.append(f"SSIM:{p_rep['min_ssim']:.3f}")
             if edits.get("lut_preset") and edits.get("lut_preset") != "none":
                 fx_bits.append(f"LUT:{edits['lut_preset']}")
+            if edits.get("mask_enabled") or edits.get("auto_blur_chinese"):
+                fx_bits.append("Mask")
             if edits.get("auto_timed_blur"):
                 fx_bits.append("TimedBlur")
+            if edits.get("anti_copyright_enabled"):
+                fx_bits.append("AC")
             if edits.get("keep_bgm_only"):
                 fx_bits.append("BGM-Only")
             wf.sync_project_snapshot(
                 project_name=proj_name,
-                video_info=f"Project #{self.project_id}" if self.project_id else "",
+                video_info=f"Project #{self.project_id}",
                 total_segs=total_s,
                 translated_segs=trans_s,
                 dubbed_segs=dub_s,
@@ -3143,17 +3235,51 @@ class MainWindow(QMainWindow):
             return
         edits = self.db.get_project_edits(self.project_id)
         if fx_settings.get("bottom_cover_box") or fx_settings.get("mask_enabled"):
-            edits["mask_enabled"] = True
-            edits["mask_type"] = "blur"
-        if fx_settings.get("anti_cr_mirror"):
-            edits["ac_mirror"] = True
-        if fx_settings.get("anti_cr_zoom"):
-            edits["ac_zoom"] = 1.05
+            edits["mask_enabled"] = 1
+            edits["mask_mode"] = "blur"
+            edits["auto_blur_chinese"] = 1
+        elif "mask_enabled" in fx_settings and not fx_settings.get("bottom_cover_box"):
+            edits["mask_enabled"] = 0
+
+        has_mirror = bool(fx_settings.get("anti_cr_mirror"))
+        has_zoom = bool(fx_settings.get("anti_cr_zoom"))
+        if has_mirror or has_zoom:
+            edits["anti_copyright_enabled"] = 1
+            edits["anti_copyright_flip"] = 1 if has_mirror else int(edits.get("anti_copyright_flip", 0))
+            if has_zoom:
+                edits["anti_copyright_level"] = "medium"
+        elif "anti_cr_mirror" in fx_settings or "anti_cr_zoom" in fx_settings:
+            edits["anti_copyright_flip"] = 0
+
         if fx_settings.get("font_size"):
             edits["sub_font_size"] = int(fx_settings["font_size"])
-        self.db.save_project_edits(self.project_id, edits)
-        self.video_editor.load_project_edits(edits)
+        if fx_settings.get("lut_enabled"):
+            raw_lut = str(fx_settings.get("lut_preset") or "").strip().lower()
+            from core.lut_presets import LUT_PRESETS, LUT_PRESETS_BY_ID
+            norm_lut = raw_lut.replace(".cube", "").replace("cinematic_", "").strip()
+            matched_id = ""
+            if raw_lut in LUT_PRESETS_BY_ID:
+                matched_id = raw_lut
+            elif norm_lut in LUT_PRESETS_BY_ID:
+                matched_id = norm_lut
+            else:
+                for p in LUT_PRESETS:
+                    pid = p["id"]
+                    if pid != "none" and (pid in norm_lut or norm_lut in pid):
+                        matched_id = pid
+                        break
+            edits["lut_preset"] = matched_id or "cinematic"
+        elif "lut_enabled" in fx_settings:
+            edits["lut_preset"] = "none"
+
+        self.db.update_project_edits(self.project_id, edits_dict={k: v for k, v in edits.items() if k != "project_id"})
+        self.video_editor.load_project_edits(self.db.get_project_edits(self.project_id))
+        if hasattr(self, "btn_bottom_blur"):
+            self.btn_bottom_blur.blockSignals(True)
+            self.btn_bottom_blur.setChecked(bool(edits.get("mask_enabled", 0) or edits.get("auto_blur_chinese", 0)))
+            self.btn_bottom_blur.blockSignals(False)
         self._rebuild_smooth_preview()
+        self._sync_workflow_snapshot()
         self.status_lbl.setText("✨ បានអនុវត្ត VideoFX (3D LUT + Mask + Animated Text) ទៅលើ Live Video Preview រួចរាល់!")
 
     def _on_integrated_run_pipeline(self, ai_settings: dict):
@@ -3193,7 +3319,16 @@ class MainWindow(QMainWindow):
         )
         if not out_path:
             return
+        if self.project_id and hasattr(self, "video_editor") and hasattr(self.video_editor, "_sync_ui_to_edits"):
+            try:
+                self.video_editor._sync_ui_to_edits()
+                ed_live = {k: v for k, v in (self.video_editor.edits or {}).items() if k != "project_id"}
+                if ed_live:
+                    self.db.update_project_edits(self.project_id, edits_dict=ed_live)
+            except Exception:
+                pass
         segs = self.db.get_segments(self.project_id) if self.project_id else []
+        edits = self.db.get_project_edits(self.project_id) if self.project_id else {}
         settings = self.integrated_inspector.inspector_tabs.get_settings() if hasattr(self, "integrated_inspector") else {}
         batch_items = [it.to_dict() for it in self.inline_batch_drawer.batch_manager.items] if hasattr(self, "inline_batch_drawer") else []
         saved = ProjectManager.save_project(
@@ -3202,6 +3337,7 @@ class MainWindow(QMainWindow):
             segments=segs,
             settings=settings,
             batch_items=batch_items,
+            edits=edits,
         )
         self.status_lbl.setText(f"💾 បានរក្សាទុកគម្រោង .vfxproj រួចរាល់៖ {Path(saved).name}")
 
@@ -3247,15 +3383,37 @@ class MainWindow(QMainWindow):
             self.db.insert_segments(self.project_id, sqlite_segs)
 
         if self.project_id and isinstance(data.get("edits"), dict):
-            self.db.update_project_edits(self.project_id, data["edits"])
+            ed = {k: v for k, v in data["edits"].items() if k != "project_id"}
+            if ed:
+                self.db.update_project_edits(self.project_id, ed)
+            loaded_ed = self.db.get_project_edits(self.project_id)
             if hasattr(self, "video_editor"):
-                self.video_editor.load_project_edits(self.db.get_project_edits(self.project_id))
+                self.video_editor.load_project_edits(loaded_ed)
+            if hasattr(self, "btn_keep_bgm_only"):
+                self.btn_keep_bgm_only.blockSignals(True)
+                self.btn_keep_bgm_only.setChecked(bool(loaded_ed.get("keep_bgm_only", 0)))
+                self.btn_keep_bgm_only.blockSignals(False)
+            if hasattr(self, "btn_bottom_blur"):
+                self.btn_bottom_blur.blockSignals(True)
+                self.btn_bottom_blur.setChecked(bool(loaded_ed.get("mask_enabled", 0) or loaded_ed.get("auto_blur_chinese", 0)))
+                self.btn_bottom_blur.blockSignals(False)
 
         self._refresh_table()
+        loaded_segs = self.db.get_segments(self.project_id) if self.project_id else []
+        dur_ms = MediaEngine.get_duration_ms(self.video_path) if (self.video_path and Path(self.video_path).exists()) else 60000
+        if loaded_segs:
+            dur_ms = max(dur_ms, int(loaded_segs[-1].get("end_ms") or 0) + 1000)
+        if hasattr(self, "timeline_tracks"):
+            self.timeline_tracks.set_data(dur_ms, loaded_segs)
+        if hasattr(self, "video_editor"):
+            self.video_editor.set_segments(loaded_segs)
+        self._update_button_states()
         if not vpath or not Path(vpath).exists():
-            self.status_lbl.setText(f"📁 បានបើក .vfxproj ({len(raw_segs)} lines — វីដេអូដើមត្រូវបានផ្លាស់ទី ឬមិនមាន): {Path(path).name}")
+            msg_done = f"📁 បានបើក .vfxproj ({len(raw_segs)} lines — វីដេអូដើមត្រូវបានផ្លាស់ទី ឬមិនមាន): {Path(path).name}"
         else:
-            self.status_lbl.setText(f"📁 បានបើកគម្រោង .vfxproj រួចរាល់ ({len(raw_segs)} lines)៖ {Path(path).name}")
+            msg_done = f"📁 បានបើកគម្រោង .vfxproj រួចរាល់ ({len(raw_segs)} lines)៖ {Path(path).name}"
+        self._set_footer_progress(0, msg_done, "idle")
+        self._sync_workflow_snapshot()
 
     def _open_speaker_mapper_dialog(self):
         """បើកផ្ទាំង Multi-Speaker Role Mapper Dialog"""
@@ -3472,6 +3630,8 @@ class MainWindow(QMainWindow):
         self._run_worker(task, self._apply_tmp_preview_to_player, stage_key="fx")
 
     def _run_translate(self, force_all: bool = False, target_segment_ids: list = None):
+        if not self.project_id:
+            return
         segments = self.db.get_segments(self.project_id)
         if not segments:
             return
@@ -3849,7 +4009,7 @@ class MainWindow(QMainWindow):
                 except Exception as prev_err:
                     print(f"[Preview Warning] Failed to update preview: {prev_err}")
 
-            return tr(self.lang, "status_dub_done", count=generated_count)
+            return tr(self.lang, "status_dub_done", count=generated_count[0])
 
         def after_dub():
             # បិទសំឡេងដើម (0%) ស្វ័យប្រវត្តិតាមការស្នើសុំ ធានាឮតែសំឡេងខ្មែរ 100% គ្មានសំឡេងចិនដើមលេចឮឡើយ

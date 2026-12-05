@@ -153,7 +153,7 @@ TOOL_LINKS: List[Dict[str, str]] = [
     },
     {
         "title": "📘 Project Releases & Updates (GitHub)",
-        "url": "https://github.com/KOLDER-KH/Ai-Summarai/releases",
+        "url": "https://github.com/xiaohonger80-creator/Ai-Summarai-Tool/releases",
         "desc": "Check latest releases, changelog, and desktop installers.",
     },
 ]
@@ -400,7 +400,7 @@ class FreeAIRouter:
                 "Content-Type": "application/json",
             }
             if "openrouter.ai" in u.lower():
-                headers["HTTP-Referer"] = "https://github.com/KOLDER-KH/Ai-Summarai"
+                headers["HTTP-Referer"] = "https://github.com/xiaohonger80-creator/Ai-Summarai-Tool"
                 headers["X-Title"] = "Ai Summarai"
             body = {
                 "model": m or "llama-3.3-70b-versatile",

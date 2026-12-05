@@ -429,6 +429,7 @@ class WorkflowViewDialog(QDialog):
         self.lang = lang
         self._compact_mode = False
         self._active_stage = ""
+        self._last_project_key = ""
         self._stage_start_ts: Dict[str, float] = {}
         self._log_lines: List[str] = []
         self._stage_states: Dict[str, Dict] = {
@@ -568,13 +569,13 @@ class WorkflowViewDialog(QDialog):
         self.canvas = WorkflowFlowCanvas(lang=self.lang)
         self.canvas.stage_clicked.connect(self.stage_triggered.emit)
         fv.addWidget(self.canvas, 1)
-        hint = QLabel(
+        self.lbl_flow_hint = QLabel(
             "💡 ចុចលើប្រអប់ណាមួយក្នុង Flowchart ដើម្បីចាប់ផ្តើម ឬបើកដំណាក់កាលនោះភ្លាមៗ • ព្រួញភ្លឺបង្ហាញដំណើរការផ្ទាល់ (Real-Time)"
             if kh else
             "💡 Click any stage node to jump to or run that step • Animated glowing arrows show live processing"
         )
-        hint.setStyleSheet("color: #64748B; font-size: 10.5px; padding-left: 4px;")
-        fv.addWidget(hint)
+        self.lbl_flow_hint.setStyleSheet("color: #64748B; font-size: 10.5px; padding-left: 4px;")
+        fv.addWidget(self.lbl_flow_hint)
         self.tabs.addTab(flow_wrap, "🔀 Visual Flow (Flowchart ផ្ទាល់)" if kh else "🔀 Visual Flow")
 
         # Tab 1: Stage Metrics Table
@@ -638,9 +639,9 @@ class WorkflowViewDialog(QDialog):
         links_v.setSpacing(10)
 
         wf_hdr_row = QHBoxLayout()
-        lbl_wf = QLabel("🗺️ End-to-End Tool Workflow (ចុចលើជំហានដើម្បីដំណើរការ)" if kh else "🗺️ End-to-End Tool Workflow (Click any step to launch)")
-        lbl_wf.setStyleSheet("font-size: 13px; font-weight: 800; color: #38BDF8;")
-        wf_hdr_row.addWidget(lbl_wf, 1)
+        self.lbl_wf_hdr = QLabel("🗺️ End-to-End Tool Workflow (ចុចលើជំហានដើម្បីដំណើរការ)" if kh else "🗺️ End-to-End Tool Workflow (Click any step to launch)")
+        self.lbl_wf_hdr.setStyleSheet("font-size: 13px; font-weight: 800; color: #38BDF8;")
+        wf_hdr_row.addWidget(self.lbl_wf_hdr, 1)
 
         btn_run_deep_test = QPushButton("🧪 Run Deep Self-Test (Start -> Export)")
         btn_run_deep_test.setStyleSheet(
@@ -674,9 +675,9 @@ class WorkflowViewDialog(QDialog):
             c_lay.addWidget(btn_go)
             links_v.addWidget(card)
 
-        lbl_lnk_hdr = QLabel("🔗 Free AI API Keys & Official Resource Links" if not kh else "🔗 តំណភ្ជាប់ Free AI APIs និងធនធានផ្លូវការ")
-        lbl_lnk_hdr.setStyleSheet("font-size: 13px; font-weight: 800; color: #A78BFA; margin-top: 6px;")
-        links_v.addWidget(lbl_lnk_hdr)
+        self.lbl_lnk_hdr = QLabel("🔗 Free AI API Keys & Official Resource Links" if not kh else "🔗 តំណភ្ជាប់ Free AI APIs និងធនធានផ្លូវការ")
+        self.lbl_lnk_hdr.setStyleSheet("font-size: 13px; font-weight: 800; color: #A78BFA; margin-top: 6px;")
+        links_v.addWidget(self.lbl_lnk_hdr)
 
         for lnk in TOOL_LINKS:
             l_card = QFrame()
@@ -764,6 +765,55 @@ class WorkflowViewDialog(QDialog):
         if badge_text:
             self.lbl_hw.setText(badge_text)
 
+    def set_language(self, lang: str):
+        """Updates dialog chrome, tabs, and canvas strings dynamically when toggling KH <-> EN."""
+        self.lang = lang or "kh"
+        kh = self.lang == "kh"
+        self.setWindowTitle(
+            "🔀 Ai Summarai — ផ្ទាំងតាមដានដំណើរការផ្ទាល់ (Real-Time Workflow Views)" if kh
+            else "🔀 Ai Summarai — Real-Time Workflow Views"
+        )
+        self.btn_pin_mini.setText("📌 ផ្ទាំងតូច" if kh else "📌 Mini HUD")
+        self.btn_stop_task.setText("⏹ បញ្ឈប់" if kh else "⏹ Stop")
+        self.tabs.setTabText(0, "🔀 Visual Flow (Flowchart ផ្ទាល់)" if kh else "🔀 Visual Flow")
+        self.tabs.setTabText(1, "📊 Stage Metrics (ស្ថិតិផ្ទាល់)" if kh else "📊 Stage Metrics")
+        self.tabs.setTabText(2, "📜 Live Process Log (កំណត់ត្រា)" if kh else "📜 Live Process Log")
+        self.tabs.setTabText(3, "🔗 Workflow & Free Links (តំណភ្ជាប់)" if kh else "🔗 Workflow & Free Links")
+        if hasattr(self, "lbl_flow_hint"):
+            self.lbl_flow_hint.setText(
+                "💡 ចុចលើប្រអប់ណាមួយក្នុង Flowchart ដើម្បីចាប់ផ្តើម ឬបើកដំណាក់កាលនោះភ្លាមៗ • ព្រួញភ្លឺបង្ហាញដំណើរការផ្ទាល់ (Real-Time)"
+                if kh else
+                "💡 Click any stage node to jump to or run that step • Animated glowing arrows show live processing"
+            )
+        if hasattr(self, "lbl_wf_hdr"):
+            self.lbl_wf_hdr.setText(
+                "🗺️ End-to-End Tool Workflow (ចុចលើជំហានដើម្បីដំណើរការ)" if kh
+                else "🗺️ End-to-End Tool Workflow (Click any step to launch)"
+            )
+        if hasattr(self, "lbl_lnk_hdr"):
+            self.lbl_lnk_hdr.setText(
+                "🔗 តំណភ្ជាប់ Free AI APIs និងធនធានផ្លូវការ" if kh
+                else "🔗 Free AI API Keys & Official Resource Links"
+            )
+        self.tbl_stages.setHorizontalHeaderLabels(
+            ["ដំណាក់កាល (Stage)", "ស្ថានភាព (Status)", "វឌ្ឍនភាព (%)", "ទិន្នន័យ (Metrics)", "ព័ត៌មានលម្អិត (Live Detail)"]
+            if kh else
+            ["Stage", "Status", "Progress", "Metrics", "Live Detail"]
+        )
+        self.txt_log.setPlaceholderText(
+            "កំណត់ត្រាដំណើរការផ្ទាល់ (Real-Time Process Log) នឹងបង្ហាញនៅទីនេះ..." if kh
+            else "Real-time process events will stream here..."
+        )
+        if not self._active_stage:
+            self.lbl_state_badge.setText("● IDLE — រង់ចាំដំណើរការ" if kh else "● IDLE — Ready")
+            if not self._last_project_key:
+                self.lbl_project.setText("📁 គ្មានវីដេអូ" if kh else "📁 No project loaded")
+                self.lbl_live_action.setText(
+                    "ត្រៀមរួចរាល់ — សូមជ្រើសរើសមុខងារ ឬចុចលើដំណាក់កាលណាមួយក្នុង Flowchart" if kh
+                    else "Ready — trigger any pipeline step or click a node below"
+                )
+        self._refresh_views()
+
     def sync_project_snapshot(
         self,
         project_name: str = "",
@@ -775,34 +825,75 @@ class WorkflowViewDialog(QDialog):
         exported_name: str = "",
     ):
         """Synchronizes stage cards from the current SQLite project state."""
-        if project_name:
-            self.lbl_project.setText(f"📁 {project_name}" + (f"  ({video_info})" if video_info else ""))
-            self._set_stage("input", "done", 100, video_info or project_name, "Loaded")
-        else:
-            self.lbl_project.setText("📁 គ្មានវីដេអូ" if self.lang == "kh" else "📁 No project loaded")
-            self._set_stage("input", "pending", 0, "", "")
+        kh = self.lang == "kh"
+        proj_key = f"{project_name}|{video_info}" if project_name else ""
+
+        if not project_name:
+            self._last_project_key = ""
+            self.lbl_project.setText("📁 គ្មានវីដេអូ" if kh else "📁 No project loaded")
+            if not self._active_stage:
+                for s in PIPELINE_STAGES:
+                    self._stage_states[s["key"]] = {
+                        "status": "pending",
+                        "pct": 0,
+                        "detail": "",
+                        "metric": "",
+                        "elapsed": "",
+                    }
+                self.overall_bar.setValue(0)
+                self.lbl_state_badge.setText("● IDLE — រង់ចាំដំណើរការ" if kh else "● IDLE — Ready")
+                self.lbl_state_badge.setStyleSheet(
+                    "background: #1A2233; color: #94A3B8; border: 1px solid #2E3A54; "
+                    "border-radius: 10px; padding: 3px 10px; font-weight: 800; font-size: 11px;"
+                )
+                self.lbl_live_action.setText(
+                    "ត្រៀមរួចរាល់ — សូមជ្រើសរើសមុខងារ ឬចុចលើដំណាក់កាលណាមួយក្នុង Flowchart" if kh
+                    else "Ready — trigger any pipeline step or click a node below"
+                )
+            self._refresh_views()
+            return
+
+        # Clear stale export state & elapsed timers when switching to a different project
+        if proj_key != self._last_project_key:
+            self._last_project_key = proj_key
+            if not self._active_stage:
+                for st in self._stage_states.values():
+                    st["elapsed"] = ""
+                if not exported_name:
+                    self._stage_states["export"] = {
+                        "status": "pending", "pct": 0, "detail": "", "metric": "", "elapsed": ""
+                    }
+                    self.overall_bar.setValue(0)
+
+        self.lbl_project.setText(f"📁 {project_name}" + (f"  ({video_info})" if video_info else ""))
+        self._set_stage("input", "done", 100, video_info or project_name, "Loaded")
 
         if self._active_stage != "scan":
             if total_segs > 0:
-                self._set_stage("scan", "done", 100, f"{total_segs} ជួរចិន", f"{total_segs} lines")
+                d_txt = f"{total_segs} ជួរចិន" if kh else f"{total_segs} lines"
+                self._set_stage("scan", "done", 100, d_txt, f"{total_segs} lines")
             else:
                 self._set_stage("scan", "pending", 0, "", "0 lines")
 
         if self._active_stage != "translate":
             if total_segs > 0 and translated_segs >= total_segs:
-                self._set_stage("translate", "done", 100, f"បកប្រែរួច {translated_segs}/{total_segs}", f"{translated_segs}/{total_segs}")
+                d_txt = f"បកប្រែរួច {translated_segs}/{total_segs}" if kh else f"Translated {translated_segs}/{total_segs}"
+                self._set_stage("translate", "done", 100, d_txt, f"{translated_segs}/{total_segs}")
             elif translated_segs > 0:
                 p = int((translated_segs / max(1, total_segs)) * 100)
-                self._set_stage("translate", "stopped", p, f"បកប្រែបាន {translated_segs}/{total_segs}", f"{translated_segs}/{total_segs}")
+                d_txt = f"បកប្រែបាន {translated_segs}/{total_segs}" if kh else f"Partial {translated_segs}/{total_segs}"
+                self._set_stage("translate", "stopped", p, d_txt, f"{translated_segs}/{total_segs}")
             else:
                 self._set_stage("translate", "pending", 0, "", f"0/{total_segs}")
 
         if self._active_stage != "dub":
             if total_segs > 0 and dubbed_segs >= total_segs:
-                self._set_stage("dub", "done", 100, f"សំឡេងខ្មែររួច {dubbed_segs}/{total_segs}", f"{dubbed_segs}/{total_segs}")
+                d_txt = f"សំឡេងខ្មែររួច {dubbed_segs}/{total_segs}" if kh else f"Dubbed {dubbed_segs}/{total_segs}"
+                self._set_stage("dub", "done", 100, d_txt, f"{dubbed_segs}/{total_segs}")
             elif dubbed_segs > 0:
                 p = int((dubbed_segs / max(1, total_segs)) * 100)
-                self._set_stage("dub", "stopped", p, f"បង្កើតបាន {dubbed_segs}/{total_segs}", f"{dubbed_segs}/{total_segs}")
+                d_txt = f"បង្កើតបាន {dubbed_segs}/{total_segs}" if kh else f"Partial {dubbed_segs}/{total_segs}"
+                self._set_stage("dub", "stopped", p, d_txt, f"{dubbed_segs}/{total_segs}")
             else:
                 self._set_stage("dub", "pending", 0, "", f"0/{total_segs}")
 
@@ -858,6 +949,11 @@ class WorkflowViewDialog(QDialog):
                 if t0:
                     self._stage_states[self._active_stage]["elapsed"] = f"{time.monotonic() - t0:.1f}s"
                 self._set_stage(self._active_stage, "done", 100)
+                # Auto-complete intermediate bypassed stages (e.g. 'fx' between 'dub' -> 'export')
+                for mid_idx in range(prev_idx + 1, new_idx):
+                    mid_key = PIPELINE_STAGES[mid_idx]["key"]
+                    if self._stage_states.get(mid_key, {}).get("status") != "done":
+                        self._set_stage(mid_key, "done", 100, "Auto-Applied", "Applied")
             self._active_stage = key
             self._stage_start_ts.setdefault(key, time.monotonic())
 

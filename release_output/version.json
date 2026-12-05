@@ -1,11 +1,11 @@
 {
-  "version": "1.1.4",
-  "app_version": "1.1.4",
+  "version": "& C:/Users/KOLDER/AppData/Local/Programs/Python/Python313/python.exe e:/Antigravity/Projests/B2Small/tools/push_to_github.py",
+  "app_version": "& C:/Users/KOLDER/AppData/Local/Programs/Python/Python313/python.exe e:/Antigravity/Projests/B2Small/tools/push_to_github.py",
   "provider": "github",
   "release_date": "2026-12-05",
   "repo_url": "https://github.com/xiaohonger80-creator/Ai-Summarai-Tool",
   "manifest_url": "https://raw.githubusercontent.com/xiaohonger80-creator/Ai-Summarai-Tool/main/version.json",
   "download_url": "https://raw.githubusercontent.com/xiaohonger80-creator/Ai-Summarai-Tool/main/release_output/AiSummarai_Update.zip",
-  "changelog": "• កែសម្រួលប្រព័ន្ធទូទៅ បង្កើនល្បឿន និងបន្ថែមមុខងារថ្មី (GitHub Auto-Update)",
-  "file_size_kb": 2285.2
+  "changelog": "& C:/Users/KOLDER/AppData/Local/Programs/Python/Python313/python.exe e:/Antigravity/Projests/B2Small/tools/push_to_github.py",
+  "file_size_kb": 2291.0
 }
