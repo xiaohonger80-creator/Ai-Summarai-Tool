@@ -38,6 +38,7 @@ class IntegratedInspectorContainer(QWidget):
     load_vfxproj_requested = Signal()
     speaker_mapper_requested = Signal()
     perf_profile_changed = Signal(str)
+    settings_changed = Signal(dict)
 
     def __init__(self, classic_inspector_widget: QWidget, parent=None):
         super().__init__(parent)
@@ -228,11 +229,33 @@ class IntegratedInspectorContainer(QWidget):
         mode = "low" if "Low-Spec" in text else "high"
         self.settings = HardwareProfiler.apply_performance_profile(mode, self.settings)
         SubtitleSettings.save(self.settings)
+        self.inspector_tabs.sync_from_settings(self.settings)
         self.perf_profile_changed.emit(mode)
+        if not getattr(self, "_syncing", False):
+            self.settings_changed.emit(dict(self.settings))
 
     def _on_inspector_settings_changed(self, new_settings: Dict[str, Any]) -> None:
         self.settings.update(new_settings)
         SubtitleSettings.save(self.settings)
+        if not getattr(self, "_syncing", False):
+            self.settings_changed.emit(dict(self.settings))
+
+    def sync_from_settings(self, cfg: Dict[str, Any]) -> None:
+        """Synchronize container + nested InspectorTabs from MainWindow/DB settings without feedback loops."""
+        if not isinstance(cfg, dict):
+            return
+        self._syncing = True
+        try:
+            self.settings.update(cfg)
+            self.combo_perf.blockSignals(True)
+            try:
+                self.combo_perf.setCurrentIndex(1 if self.settings.get("hardware_profile") == "low" else 0)
+            finally:
+                self.combo_perf.blockSignals(False)
+            self.inspector_tabs.sync_from_settings(self.settings)
+            SubtitleSettings.save(self.settings)
+        finally:
+            self._syncing = False
 
     def _on_render_preview_clicked(self) -> None:
         self.settings.update(self.inspector_tabs.get_settings())

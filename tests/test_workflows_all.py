@@ -443,6 +443,352 @@ class WorkflowAllTests(unittest.TestCase):
                 self._cleanup_window(win)
                 shutil.rmtree(f"data/workspace/proj_{pid}", ignore_errors=True)
 
+    def test_08_only_male_and_female_dubbing_voices(self):
+        from core.tts_engine import KhmerTTSEngine
+        from ui.main_window import DEFAULT_VOICES
+        from ui.dub_voice_dialog import DubVoiceSelectionDialog
+        from ui.dialogs.speaker_mapper_dialog import SpeakerMapperDialog
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            win = self._new_main_window(td_p)
+            try:
+                # Seed a cloned voice in SQLite to ensure dubbing selectors ignore cloned/human extras
+                win.db.add_cloned_voice(name="CustomClone", gender="male", base_voice="km-KH-PisethNeural")
+
+                # 1. Core TTS profiles & registry
+                self.assertEqual(set(KhmerTTSEngine.VOICE_PROFILES.keys()), {"female", "male"})
+                self.assertEqual(set(KhmerTTSEngine.VOICES.values()), {"female", "male"})
+                all_prof = KhmerTTSEngine.get_all_voice_profiles(win.db)
+                self.assertEqual(set(all_prof.keys()), {"female", "male"})
+
+                # Legacy & alias key normalization
+                self.assertEqual(KhmerTTSEngine.normalize_profile_key("somleng_male"), "male")
+                self.assertEqual(KhmerTTSEngine.normalize_profile_key("phone_call"), "male")
+                self.assertEqual(KhmerTTSEngine.normalize_profile_key("km-KH-PisethNeural"), "male")
+                self.assertEqual(KhmerTTSEngine.normalize_profile_key("human_male_deep"), "male")
+                self.assertEqual(KhmerTTSEngine.normalize_profile_key("somleng_female"), "female")
+                self.assertEqual(KhmerTTSEngine.normalize_profile_key("inner_thought"), "female")
+                self.assertEqual(KhmerTTSEngine.normalize_profile_key("km-KH-SreymomNeural"), "female")
+                self.assertEqual(KhmerTTSEngine.normalize_profile_key(""), "female")
+
+                # 2. DEFAULT_VOICES & Settings
+                self.assertEqual(set(DEFAULT_VOICES.values()), {"female", "male"})
+                self.assertEqual(len(DEFAULT_VOICES), 2)
+
+                # 3. DubVoiceSelectionDialog
+                dlg = DubVoiceSelectionDialog(win.db, unvoiced_count=2, total_count=5, lang="kh")
+                try:
+                    ai_keys = [dlg.combo_ai.itemData(i) for i in range(dlg.combo_ai.count())]
+                    self.assertEqual(ai_keys, ["female", "male"])
+                    self.assertTrue(dlg.grp_clone.isHidden())
+                    dlg.combo_ai.setCurrentIndex(1)
+                    v_type, p_key, _lbl, _force = dlg.get_selection()
+                    self.assertEqual((v_type, p_key), ("ai", "male"))
+                finally:
+                    dlg.close()
+                    dlg.deleteLater()
+
+                # 4. SpeakerMapperDialog
+                spk_choices = [vid for _lbl, vid in SpeakerMapperDialog.VOICE_CHOICES]
+                self.assertEqual(spk_choices, ["km-KH-SreymomNeural", "km-KH-PisethNeural"])
+
+                # 5. MainWindow selectors & hidden Voice Clone buttons
+                self.assertFalse(win.btn_step_voice_clone.isVisibleTo(win))
+                self.assertFalse(win.act_tool_voice_clone.isVisible())
+
+                bulk_keys = [win.combo_bulk_voice.itemData(i) for i in range(win.combo_bulk_voice.count())]
+                self.assertEqual(bulk_keys, ["", "female", "male", "all_female", "all_male"])
+
+                filter_keys = [win.combo_table_filter.itemData(i) for i in range(win.combo_table_filter.count())]
+                self.assertNotIn("inner_thought", filter_keys)
+                self.assertNotIn("phone_call", filter_keys)
+
+                # 6. Per-row table combo exposes ONLY Default ('') / female / male and maps legacy values accurately
+                pid = win.db.create_project("VoiceRestrictTest", "dummy.mp4", "voice")
+                win.project_id = pid
+                win.db.insert_segments(pid, [
+                    {"start_ms": 0, "end_ms": 1000, "zh_text": "女", "kh_text": "ស្រី", "voice_override": "inner_thought"},
+                    {"start_ms": 1100, "end_ms": 2000, "zh_text": "男", "kh_text": "ប្រុស", "voice_override": "somleng_male"},
+                    {"start_ms": 2100, "end_ms": 3000, "zh_text": "默认", "kh_text": "លំនាំដើម", "voice_override": ""},
+                ])
+                win._refresh_table()
+                c0 = win.table.cellWidget(0, 4)
+                c1 = win.table.cellWidget(1, 4)
+                c2 = win.table.cellWidget(2, 4)
+                self.assertIsNotNone(c0)
+                self.assertIsNotNone(c1)
+                self.assertIsNotNone(c2)
+                self.assertEqual([c0.itemData(i) for i in range(c0.count())], ["", "female", "male"])
+                self.assertEqual(c0.currentData(), "female")
+                self.assertEqual(c1.currentData(), "male")
+                self.assertEqual(c2.currentData(), "")
+            finally:
+                self._cleanup_window(win)
+
+    def test_09_make_dubbing_single_button_runs_all_steps_and_stops_for_review(self):
+        import subprocess
+        from PySide6.QtWidgets import QMessageBox
+        from core.media_engine import MediaEngine
+        from core.tts_engine import KhmerTTSEngine
+        from core.translator import ZHtoKHTranslator
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            src_vid = td_p / "src_demo.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=black:s=320x240:d=2.5:r=25",
+                    "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=2.5",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(src_vid),
+                ],
+                check=True,
+            )
+
+            win = self._new_main_window(td_p)
+            try:
+                # 1. Step Bar consolidates separate buttons into 1 Make Dubbing button
+                self.assertTrue(win.btn_make_dubbing.isHidden() is False)
+                self.assertTrue(win.btn_extract.isHidden())
+                self.assertTrue(win.btn_clean_noise.isHidden())
+                self.assertTrue(win.btn_translate.isHidden())
+                self.assertTrue(win.btn_dub.isHidden())
+
+                win.extract_mode.setCurrentIndex(0)
+                combo_idx = win.combo_trans_style.findData("literal")
+                win.combo_trans_style.setCurrentIndex(combo_idx if combo_idx >= 0 else 2)
+                win._load_video(str(src_vid))
+                pid = win.project_id
+                wf = win._ensure_workflow_dialog()
+
+                def _fake_stream_voice(*_a, **_kw):
+                    return [
+                        {"start_ms": 100, "end_ms": 1000, "zh_text": "你好", "voice_override": "female"},
+                        {"start_ms": 1200, "end_ms": 2200, "zh_text": "谢谢你", "voice_override": "male"},
+                    ]
+
+                def _fake_translate_segs(self_tr, segs, progress_cb=None, batch_done_cb=None, stop_event=None):
+                    out = {
+                        int(segs[0]["id"]): "សួស្តី",
+                        int(segs[1]["id"]): "អរគុណច្រើន",
+                    }
+                    if batch_done_cb:
+                        batch_done_cb(out)
+                    return out
+
+                def _fake_synth_uncut(self_tts, chunks, profile_key, out_wav, **_kw):
+                    Path(out_wav).parent.mkdir(parents=True, exist_ok=True)
+                    subprocess.run(
+                        [
+                            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                            "-f", "lavfi", "-i", "aevalsrc='between(t,0.03,0.58)*0.35*sin(2*PI*330*t)':d=0.65:s=44100",
+                            "-ar", "44100", "-ac", "2", "-acodec", "pcm_s16le", out_wav,
+                        ],
+                        check=True,
+                    )
+                    return {"ok": True, "chunks_ok": len(chunks), "chunks_total": len(chunks)}
+
+                with patch("core.long_video_engine.LongVideoStreamEngine.stream_voice_long_video", side_effect=_fake_stream_voice), \
+                     patch.object(ZHtoKHTranslator, "translate_segments", new=_fake_translate_segs), \
+                     patch.object(KhmerTTSEngine, "generate_complete_uncut_clip", new=_fake_synth_uncut), \
+                     patch.object(MediaEngine, "render_final_video", side_effect=AssertionError("Export MUST NOT auto-run during Make Dubbing!")), \
+                     patch.object(QMessageBox, "information", return_value=QMessageBox.Ok):
+                    win._run_make_dubbing_pipeline(force_rescan=False)
+                    self.assertIsNotNone(win.worker)
+                    for _ in range(200):
+                        self.app.processEvents()
+                        if not win.worker.isRunning():
+                            break
+                        import time
+                        time.sleep(0.05)
+                    self.app.processEvents()
+
+                # 2. Verify all stages completed: segments scanned, cleaned, translated, voiced, & dubbed preview built
+                segs_done = win.db.get_segments(pid)
+                self.assertEqual(len(segs_done), 2)
+                self.assertEqual(segs_done[0]["kh_text"], "សួស្តី")
+                self.assertEqual(segs_done[1]["kh_text"], "អរគុណច្រើន")
+                self.assertTrue(all(s["status"] == "Voiced" and Path(s["tts_audio_path"]).exists() for s in segs_done))
+                self.assertTrue(win.video_editor.has_dub_track)
+                self.assertIn("✓", win.btn_make_dubbing.text())
+                self.assertTrue(win.btn_export.isEnabled())
+
+                # 3. Verify Workflow stages show scan/translate/dub/fx DONE while export stays PENDING for user review
+                self.assertEqual(wf._stage_states["scan"]["status"], "done")
+                self.assertEqual(wf._stage_states["translate"]["status"], "done")
+                self.assertEqual(wf._stage_states["dub"]["status"], "done")
+                self.assertEqual(wf._stage_states["export"]["status"], "pending")
+            finally:
+                try:
+                    win.video_editor.unload_video()
+                except Exception:
+                    pass
+                self._cleanup_window(win)
+                shutil.rmtree(f"data/workspace/proj_{pid}", ignore_errors=True)
+
+    def test_10_full_tool_intercomponent_sync(self):
+        from config.settings import SubtitleSettings
+        from core.database import Database
+        from core.translators.story_bible import load_story_bible, save_story_bible
+        from core.translators.v2_schemas import (
+            BibleCharacter,
+            GlossaryEntry,
+            SegmentSpeakerAssignment,
+            StoryBible,
+        )
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            created_pids = []
+            series_id = 0
+            settings_patcher = patch.object(
+                SubtitleSettings, "_get_settings_path", return_value=td_p / "subtitle_settings.json"
+            )
+            settings_patcher.start()
+            try:
+                # 1. Seed DB before MainWindow launches -> verifies startup DB -> Step Bar -> InspectorTabs sync
+                seed_db = Database(str(td_p / "test.db"))
+                seed_db.set_setting("api_url", "https://api.groq.com/openai/v1")
+                seed_db.set_setting("model", "llama-3.3-70b-versatile")
+                seed_db.set_setting("api_key", "gsk_test_key_sync")
+                seed_db.set_setting("kh_voice_label", "Male (Piseth)")
+                seed_db.set_setting("extract_mode_idx", "2")
+                seed_db.set_setting("dub_style", "recap")
+                seed_db.close()
+
+                from ui.main_window import MainWindow
+                win = MainWindow(db=Database(str(td_p / "test.db")))
+                try:
+                    tabs = win.integrated_inspector.inspector_tabs
+                    self.assertEqual(win.extract_mode.currentIndex(), 2)
+                    self.assertEqual(win.combo_trans_style.currentData(), "recap")
+                    self.assertEqual(tabs.combo_model.currentText(), "llama-3.3-70b-versatile")
+                    self.assertIn("hybrid", tabs.combo_extractor.currentText().lower())
+                    self.assertIn("recap", tabs.combo_strategy.currentText().lower())
+                    self.assertIn("cloud", tabs.combo_provider.currentText().lower())
+
+                    # 2. Step Bar -> DB + InspectorTabs bidirectional sync
+                    win.extract_mode.setCurrentIndex(1)
+                    lit_idx = win.combo_trans_style.findData("literal")
+                    win.combo_trans_style.setCurrentIndex(lit_idx)
+                    self.app.processEvents()
+                    self.assertEqual(win.db.get_setting("extract_mode_idx"), "1")
+                    self.assertEqual(win.db.get_setting("dub_style"), "literal")
+                    self.assertIn("ocr", tabs.combo_extractor.currentText().lower())
+                    self.assertIn("fast batch", tabs.combo_strategy.currentText().lower())
+
+                    # 3. InspectorTabs -> Step Bar + MainWindow + DB sync (without overwriting unrelated keys)
+                    tabs.combo_extractor.setCurrentText("Audio ASR (FunASR SenseVoice)")
+                    tabs.combo_strategy.setCurrentText("Multi-Pass Spoken Khmer (Story Bible + Pass1 + Pass2 + Critic>=8)")
+                    tabs.combo_vocal.setCurrentText("Demucs (htdemucs - True Vocal & BGM/SFX Stem Separation)")
+                    tabs.combo_provider.setCurrentText("100% Local Offline (Ollama)")
+                    tabs.combo_model.setCurrentText("qwen2.5:14b")
+                    self.app.processEvents()
+
+                    self.assertEqual(win.extract_mode.currentIndex(), 0)
+                    self.assertEqual(win.combo_trans_style.currentData(), "multi_pass")
+                    self.assertTrue(win.btn_keep_bgm_only.isChecked())
+                    self.assertEqual(win.db.get_setting("model"), "qwen2.5:14b")
+                    self.assertIn("localhost:11434", win.db.get_setting("api_url"))
+
+                    cfg_auto = win._collect_auto_pipeline_cfg()
+                    self.assertEqual(cfg_auto["dub_style"], "multi_pass")
+                    self.assertIn("demucs", cfg_auto["vocal_removal_engine"].lower())
+                    self.assertEqual(cfg_auto["default_voice"], "male")
+
+                    # 4. Story Bible -> Glossary, SpeakerMap, Segments & SeriesProfile continuity
+                    pid1 = win.db.create_project("ep1_sync_test", "", "voice")
+                    created_pids.append(pid1)
+                    win.project_id = pid1
+                    win.db.insert_segments(
+                        pid1,
+                        [
+                            {"start_ms": 0, "end_ms": 1200, "zh_text": "林雪：你好吗？", "kh_text": "លីនស៊ូ៖ សុខសប្បាយទេ?", "status": "Ready"},
+                            {"start_ms": 1300, "end_ms": 2600, "zh_text": "顾寒：我很好。", "kh_text": "គូហាន៖ ខ្ញុំសុខទុក្ខធម្មតា។", "status": "Ready"},
+                        ],
+                    )
+                    segs_ep1 = win.db.get_segments(pid1)
+                    bible_p1 = Path(f"data/workspace/proj_{pid1}/checkpoints/story_bible_v2.json")
+                    bible_obj = StoryBible(
+                        genre="romance",
+                        era="modern",
+                        setting="office",
+                        characters=[
+                            BibleCharacter(name="林雪", gender="female", default_register="casual"),
+                            BibleCharacter(name="顾寒", gender="male", default_register="warm"),
+                        ],
+                        glossary=[GlossaryEntry(source="林总", target="អ្នកនាង លីន")],
+                        line_speakers=[
+                            SegmentSpeakerAssignment(id=int(segs_ep1[0]["id"]), speaker="林雪", addressee="顾寒"),
+                            SegmentSpeakerAssignment(id=int(segs_ep1[1]["id"]), speaker="顾寒", addressee="林雪"),
+                        ],
+                    )
+                    save_story_bible(bible_obj, bible_p1)
+
+                    series_id = win.db.save_series_profile(series_name="Test Sync Series Ep1-50")
+                    win.active_series_profile_id = series_id
+                    win._sync_story_bible_to_project_and_speakers(pid1, overwrite_segments=True)
+
+                    segs_after_bible = win.db.get_segments(pid1)
+                    self.assertEqual(segs_after_bible[0]["voice_override"], "female")
+                    self.assertEqual(segs_after_bible[1]["voice_override"], "male")
+                    self.assertTrue(
+                        any(g["src_term"] == "林总" and g["kh_term"] == "អ្នកនាង លីន" for g in win.db.get_glossary())
+                    )
+                    sp_saved = SubtitleSettings.load().get("speaker_map", {})
+                    self.assertEqual(sp_saved.get("林雪", {}).get("voice"), "km-KH-SreymomNeural")
+                    self.assertEqual(sp_saved.get("顾寒", {}).get("voice"), "km-KH-PisethNeural")
+
+                    # Flip speaker voices via _on_speaker_map_saved -> verify SQLite, StoryBible & SeriesProfile all update
+                    win._on_speaker_map_saved({
+                        "林雪": {"voice": "km-KH-PisethNeural", "rate": "+0%", "pitch": "+0Hz"},
+                        "顾寒": {"voice": "km-KH-SreymomNeural", "rate": "+0%", "pitch": "+0Hz"},
+                    })
+                    segs_flipped = win.db.get_segments(pid1)
+                    self.assertEqual(segs_flipped[0]["voice_override"], "male")
+                    self.assertEqual(segs_flipped[1]["voice_override"], "female")
+                    reloaded_b1 = load_story_bible(bible_p1)
+                    genders_b1 = {c.name: c.gender for c in reloaded_b1.characters}
+                    self.assertEqual(genders_b1.get("林雪"), "male")
+                    self.assertEqual(genders_b1.get("顾寒"), "female")
+
+                    # Switch to Episode 2 under the same SeriesProfile -> inherits shared Story Bible & voices
+                    pid2 = win.db.create_project("ep2_sync_test", "", "voice")
+                    created_pids.append(pid2)
+                    win.project_id = pid2
+                    win.db.insert_segments(
+                        pid2,
+                        [
+                            {"start_ms": 0, "end_ms": 1100, "zh_text": "林雪：走吧！", "kh_text": "លីនស៊ូ៖ តោះទៅ!", "status": "Ready"},
+                        ],
+                    )
+                    win._apply_series_profile_to_current_project(series_id, quiet=True)
+                    bible_p2 = Path(f"data/workspace/proj_{pid2}/checkpoints/story_bible_v2.json")
+                    self.assertTrue(bible_p2.exists(), "Episode 2 must inherit Story Bible from Series Profile!")
+                    segs_ep2 = win.db.get_segments(pid2)
+                    self.assertEqual(segs_ep2[0]["voice_override"], "male")
+
+                    # 5. Unified multi-view refresh (_sync_all_views + _toggle_bottom_blur)
+                    win.db.replace_text_in_segments(pid2, "តោះទៅ", "ទៅឥឡូវ", target="kh")
+                    win._sync_all_views()
+                    self.assertEqual(win.table.item(0, 3).text(), "លីនស៊ូ៖ ទៅឥឡូវ!")
+                    self.assertEqual(win.video_editor.segments[0]["kh_text"], "លីនស៊ូ៖ ទៅឥឡូវ!")
+                    self.assertEqual(win.timeline_tracks.canvas.segments[0]["kh_text"], "លីនស៊ូ៖ ទៅឥឡូវ!")
+
+                    before_blur = win.btn_bottom_blur.isChecked()
+                    win._toggle_bottom_blur()
+                    self.assertEqual(win.btn_bottom_blur.isChecked(), not before_blur)
+                    self.assertEqual(tabs.chk_bottom_box.isChecked(), not before_blur)
+                finally:
+                    self._cleanup_window(win)
+            finally:
+                settings_patcher.stop()
+                for cpid in created_pids:
+                    shutil.rmtree(f"data/workspace/proj_{cpid}", ignore_errors=True)
+                if series_id:
+                    Path(f"data/series_bibles/series_{series_id}_bible.json").unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

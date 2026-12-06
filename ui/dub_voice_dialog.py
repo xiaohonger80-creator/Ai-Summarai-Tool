@@ -140,7 +140,7 @@ class DubVoiceSelectionDialog(QDialog):
         header.setStyleSheet("color: #F4F6FB;")
         root.addWidget(header)
 
-        sub_header = QLabel("ជ្រើសរើសសំឡេង AI ធម្មតា ឬប្រើប្រាស់សំឡេងមនុស្សពិតដែលបានក្លូន (Cloned Voice)")
+        sub_header = QLabel("ជ្រើសរើសសំឡេងបញ្ចូលខ្មែរ (ប្រុស ឬ ស្រី) — Select Khmer Dubbing Voice")
         sub_header.setStyleSheet("color: #8E95A5; font-size: 11px;")
         root.addWidget(sub_header)
 
@@ -166,8 +166,6 @@ class DubVoiceSelectionDialog(QDialog):
         self.combo_ai = QComboBox()
         self.combo_ai.addItem("👩 នារីផ្អែមល្ហែម — Female (Sreymom)", "female")
         self.combo_ai.addItem("👨 បុរសរឹងមាំ — Male (Piseth)", "male")
-        self.combo_ai.addItem("📡 Somleng នារីទូរគមនាគមន៍ — Somleng Telecom Female", "somleng_female")
-        self.combo_ai.addItem("📡 Somleng បុរសទូរគមនាគមន៍ — Somleng Telecom Male", "somleng_male")
 
         saved_voice = self.db.get_setting("kh_voice_label", "Female (Sreymom)")
         if "Piseth" in saved_voice or "Male" in saved_voice:
@@ -180,7 +178,7 @@ class DubVoiceSelectionDialog(QDialog):
         v_ai.addLayout(ai_row)
         root.addWidget(grp_ai)
 
-        # BOX 2: Real Cloned Voice & Human Presets
+        # BOX 2: Real Cloned Voice & Human Presets (Hidden - Male & Female voices only)
         grp_clone = QGroupBox("👤 សំឡេង Clone មនុស្សពិត (Real Cloned Voice & Human Presets)")
         v_clone = QVBoxLayout(grp_clone)
         v_clone.setSpacing(8)
@@ -210,9 +208,12 @@ class DubVoiceSelectionDialog(QDialog):
         btn_studio_row.addWidget(self.btn_open_studio)
         v_clone.addLayout(btn_studio_row)
 
+        self.grp_clone = grp_clone
+        self.grp_clone.setVisible(False)
         root.addWidget(grp_clone)
 
         # Toggle combo enablement based on selected radio
+        self.rb_ai.setChecked(True)
         self.rb_ai.toggled.connect(self._on_voice_type_toggled)
         self.rb_clone.toggled.connect(self._on_voice_type_toggled)
         self._on_voice_type_toggled()
@@ -307,26 +308,20 @@ class DubVoiceSelectionDialog(QDialog):
         """
         Returns:
             (voice_type, profile_key, voice_label, force_all)
-            voice_type: 'ai' or 'clone'
-            profile_key: 'female', 'male', 'clone_<id>', or 'human_*'
+            voice_type: 'ai'
+            profile_key: 'female' or 'male'
             voice_label: user visible label string
             force_all: bool (whether to redub all lines or only missing)
         """
-        is_clone = self.rb_clone.isChecked()
-        if is_clone:
-            voice_type = "clone"
-            profile_key = str(self.combo_clone.currentData() or "human_male_deep")
-            voice_label = self.combo_clone.currentText()
-        else:
-            voice_type = "ai"
-            profile_key = str(self.combo_ai.currentData() or "female")
-            labels_map = {
-                "female": "Female (Sreymom)",
-                "male": "Male (Piseth)",
-                "somleng_female": "Somleng Khmer Female (Telecom)",
-                "somleng_male": "Somleng Khmer Male (Telecom)",
-            }
-            voice_label = labels_map.get(profile_key, "Female (Sreymom)")
+        voice_type = "ai"
+        profile_key = str(self.combo_ai.currentData() or "female")
+        if profile_key not in ("female", "male"):
+            profile_key = "female"
+        labels_map = {
+            "female": "Female (Sreymom)",
+            "male": "Male (Piseth)",
+        }
+        voice_label = labels_map.get(profile_key, "Female (Sreymom)")
 
         force_all = self.rb_all.isChecked() if self.rb_all is not None else False
         return voice_type, profile_key, voice_label, force_all

@@ -550,6 +550,99 @@ class InspectorTabs(QTabWidget):
         self._update_voice_clone_subpanel_visibility()
         self._emit_changed()
 
+    def sync_from_settings(self, cfg: Dict[str, Any]) -> None:
+        """Synchronize InspectorTabs controls from external settings without triggering feedback loops."""
+        if not isinstance(cfg, dict):
+            return
+        self._syncing_from_external = True
+        self._settings.update(cfg)
+        widgets = [
+            self.combo_smart_preset, self.combo_extractor, self.combo_strategy,
+            self.combo_provider, self.combo_model, self.combo_target_lang,
+            self.combo_dub_mode, self.chk_scene_cut, self.chk_mirror,
+            self.chk_zoom, self.spin_recap_dur, self.combo_vocal,
+            self.combo_tts, self.chk_rate_sync, self.edit_ref_voice,
+            self.edit_ref_transcript, self.chk_text_fx, self.combo_text_style,
+            self.chk_bottom_box, self.combo_font, self.spin_font_size,
+            self.chk_mask, self.combo_mask_engine, self.combo_bg_mode,
+            self.chk_lut, self.combo_lut, self.slider_lut,
+        ]
+        for w in widgets:
+            w.blockSignals(True)
+        try:
+            if "smart_workflow_preset" in cfg:
+                self._select_combo_text(self.combo_smart_preset, str(cfg["smart_workflow_preset"]))
+            if "extraction_engine" in cfg:
+                self._select_combo_text(self.combo_extractor, str(cfg["extraction_engine"]))
+            if "translation_strategy" in cfg:
+                self._select_combo_text(self.combo_strategy, str(cfg["translation_strategy"]))
+            if "ai_provider" in cfg:
+                self._select_combo_text(self.combo_provider, str(cfg["ai_provider"]))
+            if "model_name" in cfg and str(cfg["model_name"]).strip():
+                self.combo_model.setCurrentText(str(cfg["model_name"]).strip())
+            if "target_language" in cfg:
+                self._select_combo_text(self.combo_target_lang, str(cfg["target_language"]))
+            if "dub_mode" in cfg:
+                self._select_combo_text(self.combo_dub_mode, str(cfg["dub_mode"]))
+            if "scene_auto_cut" in cfg:
+                self.chk_scene_cut.setChecked(bool(cfg["scene_auto_cut"]))
+            if "anti_cr_mirror" in cfg:
+                self.chk_mirror.setChecked(bool(cfg["anti_cr_mirror"]))
+            if "anti_cr_zoom" in cfg:
+                self.chk_zoom.setChecked(bool(cfg["anti_cr_zoom"]))
+            if "recap_target_minutes" in cfg:
+                try:
+                    self.spin_recap_dur.setValue(float(cfg["recap_target_minutes"]))
+                except Exception:
+                    pass
+            if "vocal_removal_engine" in cfg:
+                self._select_combo_text(self.combo_vocal, str(cfg["vocal_removal_engine"]))
+            if "tts_engine" in cfg:
+                self._select_combo_text(self.combo_tts, str(cfg["tts_engine"]))
+            if "auto_rate_sync" in cfg:
+                self.chk_rate_sync.setChecked(bool(cfg["auto_rate_sync"]))
+            if "ref_voice_wav" in cfg:
+                self.edit_ref_voice.setText(str(cfg["ref_voice_wav"] or ""))
+            if "ref_voice_transcript" in cfg:
+                self.edit_ref_transcript.setText(str(cfg["ref_voice_transcript"] or ""))
+            if "text_fx_enabled" in cfg:
+                self.chk_text_fx.setChecked(bool(cfg["text_fx_enabled"]))
+            if "text_fx_style" in cfg:
+                self._select_combo_text(self.combo_text_style, str(cfg["text_fx_style"]))
+            if "bottom_cover_box" in cfg:
+                self.chk_bottom_box.setChecked(bool(cfg["bottom_cover_box"]))
+            if "font_family" in cfg:
+                self._select_combo_text(self.combo_font, str(cfg["font_family"]))
+            if "font_size" in cfg:
+                try:
+                    self.spin_font_size.setValue(int(cfg["font_size"]))
+                except Exception:
+                    pass
+            if "mask_enabled" in cfg:
+                self.chk_mask.setChecked(bool(cfg["mask_enabled"]))
+            if "mask_engine" in cfg:
+                self._select_combo_text(self.combo_mask_engine, str(cfg["mask_engine"]))
+            if "mask_bg_mode" in cfg:
+                self._select_combo_text(self.combo_bg_mode, str(cfg["mask_bg_mode"]))
+            if "lut_enabled" in cfg:
+                self.chk_lut.setChecked(bool(cfg["lut_enabled"]))
+            if "lut_preset" in cfg:
+                self._select_combo_text(self.combo_lut, str(cfg["lut_preset"]))
+            if "lut_intensity" in cfg:
+                try:
+                    val = int(cfg["lut_intensity"])
+                    self.slider_lut.setValue(val)
+                    self.lbl_lut_pct.setText(f"{val}%")
+                except Exception:
+                    pass
+            self._update_voice_clone_subpanel_visibility()
+        finally:
+            for w in widgets:
+                w.blockSignals(False)
+            self._syncing_from_external = False
+
     def _emit_changed(self, *_args) -> None:
+        if getattr(self, "_syncing_from_external", False):
+            return
         self._settings.update(self.get_settings())
         self.settings_changed.emit(self.get_settings())

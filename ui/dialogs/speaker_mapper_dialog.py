@@ -29,8 +29,6 @@ class SpeakerMapperDialog(QDialog):
     VOICE_CHOICES = [
         ("Female — Sreymom (km-KH-SreymomNeural)", "km-KH-SreymomNeural"),
         ("Male — Piseth (km-KH-PisethNeural)", "km-KH-PisethNeural"),
-        ("Chinese Male — Yunxi (zh-CN-YunxiNeural)", "zh-CN-YunxiNeural"),
-        ("English Male — Andrew (en-US-AndrewNeural)", "en-US-AndrewNeural"),
     ]
 
     RATE_CHOICES = ["-15%", "-10%", "-5%", "+0%", "+5%", "+10%", "+15%", "+20%"]

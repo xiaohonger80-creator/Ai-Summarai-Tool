@@ -28,8 +28,6 @@ from ui.multi_clip_dialog import MultiClipComposerDialog
 DEFAULT_VOICES = {
     "Female (Sreymom)": "female",
     "Male (Piseth)": "male",
-    "Somleng Khmer Female (Telecom)": "somleng_female",
-    "Somleng Khmer Male (Telecom)": "somleng_male",
 }
 from ui.glossary_dialog import GlossaryDialog
 from ui.find_replace_dialog import FindReplaceDialog
@@ -326,6 +324,18 @@ class SettingsDialog(QDialog):
 
     def _on_pool_keys_saved(self, keys_str: str):
         self.api_key.setPlainText(keys_str)
+        saved_url = self.db.get_setting("api_url", "").strip()
+        saved_model = self.db.get_setting("model", "").strip()
+        if saved_url:
+            self.api_url.blockSignals(True)
+            self.api_url.setText(saved_url)
+            self.api_url.blockSignals(False)
+            self._on_api_url_changed(saved_url)
+        if saved_model:
+            self.model_name.blockSignals(True)
+            self._set_model_by_id(saved_model)
+            self.model_name.blockSignals(False)
+        self._update_key_pool_badge()
 
     def _get_current_model(self) -> str:
         idx = self.model_name.currentIndex()
@@ -599,6 +609,8 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         self._apply_language()
+        self._restore_main_controls_from_db()
+        self._sync_db_to_inspector_and_controls()
         self._probe_encoder_async()
 
         # Real-time System Hardware Performance Monitor (CPU, RAM, GPU)
@@ -887,6 +899,7 @@ class MainWindow(QMainWindow):
         self.act_tool_review_qa = self.tools_menu.addAction("🧑‍🏫 ត្រួតពិនិត្យ && របាយការណ៍ (Human Review && QA)", self._open_review_dialog)
         self.act_tool_clean_zh = self.tools_menu.addAction("🧹 សម្អាតអក្សរចិនចេញពីតារាង (Clean Chinese in Script)", self._clean_chinese_from_khmer_script)
         self.act_tool_voice_clone = self.tools_menu.addAction("🎙️ ក្លូនសំឡេងមនុស្ស (Voice Clone)", self._open_voice_clone_studio)
+        self.act_tool_voice_clone.setVisible(False)
         self.act_tool_speaker_map = self.tools_menu.addAction("🗣️ កំណត់សំឡេងតួអង្គ (Multi-Speaker Role Mapper)", self._open_speaker_mapper_dialog)
         self.act_tool_setup_mgr = self.tools_menu.addAction("🛠️ ពិនិត្យប្រព័ន្ធ && ម៉ូដែល AI (Setup && Models Manager)", self._open_setup_manager_dialog)
         self.act_tool_deep_diag = self.tools_menu.addAction("🧪 តេស្តប្រព័ន្ធទាំងមូល Start -> Export (Deep Self-Test)", self._open_deep_diagnostic_dialog)
@@ -1053,20 +1066,15 @@ class MainWindow(QMainWindow):
         self.btn_extract.setObjectName("BtnCyan")
         self.btn_extract.setEnabled(False)
         self.btn_extract.clicked.connect(self._run_extract)
-        step_layout.addWidget(self.btn_extract)
+        self.btn_extract.setVisible(False)
 
-        lbl_sep2 = QLabel("›")
-        lbl_sep2.setStyleSheet("color: #343B4C; font-size: 16px; font-weight: 800;")
-        step_layout.addWidget(lbl_sep2)
-
-        # Step 3: Translate
         self.btn_translate = QPushButton()
         self.btn_translate.setObjectName("BtnViolet")
         self.btn_translate.setEnabled(False)
         self.btn_translate.setContextMenuPolicy(Qt.CustomContextMenu)
         self.btn_translate.customContextMenuRequested.connect(self._show_translate_context_menu)
         self.btn_translate.clicked.connect(self._run_translate)
-        step_layout.addWidget(self.btn_translate)
+        self.btn_translate.setVisible(False)
 
         self.combo_trans_style = QComboBox()
         self.combo_trans_style.setFixedHeight(30)
@@ -1084,24 +1092,47 @@ class MainWindow(QMainWindow):
         self.combo_trans_style.setToolTip(
             "រចនាប័ទ្មបកប្រែ៖ Spoken Khmer v2 (Story Bible + EN Intent + AutoChecks + Critic + Grapheme Fit), Legacy Multi-Pass, Literal, ឬ AI Recap"
         )
+        self.extract_mode.currentIndexChanged.connect(self._on_main_controls_changed)
+        self.combo_trans_style.currentIndexChanged.connect(self._on_main_controls_changed)
         step_layout.addWidget(self.combo_trans_style)
 
-        lbl_sep3 = QLabel("›")
-        lbl_sep3.setStyleSheet("color: #343B4C; font-size: 16px; font-weight: 800;")
-        step_layout.addWidget(lbl_sep3)
-
-        # Step 4: Dub
         self.btn_dub = QPushButton()
         self.btn_dub.setObjectName("BtnAmber")
         self.btn_dub.setEnabled(False)
         self.btn_dub.setContextMenuPolicy(Qt.CustomContextMenu)
         self.btn_dub.customContextMenuRequested.connect(self._show_dub_context_menu)
         self.btn_dub.clicked.connect(self._run_dub_voice)
-        step_layout.addWidget(self.btn_dub)
+        self.btn_dub.setVisible(False)
 
         lbl_sep4 = QLabel("›")
         lbl_sep4.setStyleSheet("color: #343B4C; font-size: 16px; font-weight: 800;")
         step_layout.addWidget(lbl_sep4)
+
+        # Unified 1-Click Pipeline Button: Scan -> Clean -> Translate -> Dub & Fit -> Preview (Stops for Review before Export)
+        self.btn_make_dubbing = QPushButton("🎬 Make Dubbing")
+        self.btn_make_dubbing.setFixedHeight(30)
+        self.btn_make_dubbing.setCursor(Qt.PointingHandCursor)
+        self.btn_make_dubbing.setStyleSheet(
+            "QPushButton { background: #3B82F6; "
+            "color: #FFFFFF; border: 1px solid #3B82F6; border-radius: 6px; padding: 2px 14px; "
+            "font-size: 11.5px; font-weight: 700; } "
+            "QPushButton:hover { background: #2563EB; border-color: #2563EB; } "
+            "QPushButton:disabled { background: #20242C; color: #94A3B8; border-color: #2C323C; }"
+        )
+        self.btn_make_dubbing.setToolTip(
+            "🎬 Make Dubbing (ចុចតែម្តងដំណើរការទាំងអស់ ហើយឈប់ឲ្យពិនិត្យមុន Export)៖\n"
+            "[1/5] Scan ZH → [2/5] Clean Noise & Fix Overlaps → [3/5] Translate KH → "
+            "[4/5] Generate Voice & Timing Fit → [5/5] Build Preview (រួចរាល់សម្រាប់ពិនិត្យ និងចុច Export Video តាមក្រោយ)"
+        )
+        self.btn_make_dubbing.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.btn_make_dubbing.customContextMenuRequested.connect(self._show_make_dubbing_menu)
+        self.btn_make_dubbing.clicked.connect(lambda: self._run_make_dubbing_pipeline(force_rescan=False))
+        self.btn_one_click_auto = self.btn_make_dubbing  # Backward-compatible alias
+        step_layout.addWidget(self.btn_make_dubbing)
+
+        lbl_sep5 = QLabel("›")
+        lbl_sep5.setStyleSheet("color: #343B4C; font-size: 16px; font-weight: 800;")
+        step_layout.addWidget(lbl_sep5)
 
         # AI Anti-Copyright Button & Level Selector
         self.btn_anti_copyright = QPushButton("🛡️ កាត់ផ្តាច់ Copyright (Auto) ▾")
@@ -1127,24 +1158,6 @@ class MainWindow(QMainWindow):
         self.act_ac_custom = self.anti_copyright_menu.addAction("⚙️ កំណត់ជម្រើសលម្អិត (Advanced Anti-Copyright Settings)...", self._open_anti_copyright_dialog)
         self.btn_anti_copyright.setMenu(self.anti_copyright_menu)
         step_layout.addWidget(self.btn_anti_copyright)
-
-        # 5. 1-Click Full-Auto Hands-Free Pipeline Button (Feature 5)
-        self.btn_one_click_auto = QPushButton("🚀 1-Click Auto Dub && Export")
-        self.btn_one_click_auto.setFixedHeight(30)
-        self.btn_one_click_auto.setCursor(Qt.PointingHandCursor)
-        self.btn_one_click_auto.setStyleSheet(
-            "QPushButton { background: #3B82F6; "
-            "color: #FFFFFF; border: 1px solid #3B82F6; border-radius: 6px; padding: 2px 11px; "
-            "font-size: 11px; font-weight: 700; } "
-            "QPushButton:hover { background: #2563EB; border-color: #2563EB; } "
-            "QPushButton:disabled { background: #20242C; color: #94A3B8; border-color: #2C323C; }"
-        )
-        self.btn_one_click_auto.setToolTip(
-            "🚀 1-Click Auto Dub & Export (ដំណើរការស្វ័យប្រវត្តិទាំងអស់):\n"
-            "[Step 1/5] ស្កេនចិន → [Step 2/5] សម្អាតសំរាម → [Step 3/5] បកប្រែខ្មែរ → [Step 4/5] បង្កើតសំឡេង → [Step 5/5] Export .mp4 ដោយស្វ័យប្រវត្តិ!"
-        )
-        self.btn_one_click_auto.clicked.connect(self._run_one_click_auto_pipeline)
-        step_layout.addWidget(self.btn_one_click_auto)
 
         step_layout.addStretch()
 
@@ -1201,6 +1214,7 @@ class MainWindow(QMainWindow):
         self.btn_step_voice_clone.setFixedHeight(28)
         self.btn_step_voice_clone.setToolTip("🎙️ ក្លូនសំឡេងមនុស្សពិត (Voice Clone Studio)")
         self.btn_step_voice_clone.clicked.connect(self._open_voice_clone_studio)
+        self.btn_step_voice_clone.setVisible(False)
         step_layout.addWidget(self.btn_step_voice_clone)
 
         self.btn_step_roles = QPushButton("🗣️ តួអង្គ" if self.lang == "kh" else "🗣️ Roles")
@@ -1249,7 +1263,7 @@ class MainWindow(QMainWindow):
         self.btn_clean_noise.setObjectName("BtnGlass")
         self.btn_clean_noise.setToolTip("លុបអក្សរ Watermark ដដែលៗ និងជួរសំរាមដោយស្វ័យប្រវត្តិ")
         self.btn_clean_noise.clicked.connect(self._run_clean_noise)
-        step_layout.addWidget(self.btn_clean_noise)
+        self.btn_clean_noise.setVisible(False)
 
         root.addWidget(self.step_bar)
 
@@ -1347,8 +1361,6 @@ class MainWindow(QMainWindow):
         self.combo_bulk_voice.addItem("🎙 Bulk Voice...", "")
         self.combo_bulk_voice.addItem("🎙 Set Selected -> Female", "female")
         self.combo_bulk_voice.addItem("🎙 Set Selected -> Male", "male")
-        self.combo_bulk_voice.addItem("🎙 Set Selected -> Inner Thought", "inner_thought")
-        self.combo_bulk_voice.addItem("🎙 Set Selected -> Phone Call", "phone_call")
         self.combo_bulk_voice.addItem("🎙 Set ALL Rows -> Female", "all_female")
         self.combo_bulk_voice.addItem("🎙 Set ALL Rows -> Male", "all_male")
         self.combo_bulk_voice.setToolTip("កំណត់សំឡេងតួអង្គច្រើនជួរព្រមគ្នា (Bulk Voice Assignment)")
@@ -1411,8 +1423,6 @@ class MainWindow(QMainWindow):
         self.combo_table_filter.addItem("🎙️ Missing Audio", "unvoiced")
         self.combo_table_filter.addItem("👩 Female Only", "female")
         self.combo_table_filter.addItem("👨 Male Only", "male")
-        self.combo_table_filter.addItem("💭 Inner Thought", "inner_thought")
-        self.combo_table_filter.addItem("📞 Phone Call", "phone_call")
         self.combo_table_filter.setToolTip("ចម្រាញ់មើលតែជួរដែលត្រូវការ (Table Filter)")
         self.combo_table_filter.currentIndexChanged.connect(self._apply_table_filter)
 
@@ -1569,6 +1579,8 @@ class MainWindow(QMainWindow):
         self.integrated_inspector.load_vfxproj_requested.connect(self._on_integrated_load_vfxproj)
         self.integrated_inspector.speaker_mapper_requested.connect(self._open_speaker_mapper_dialog)
         self.integrated_inspector.inspector_tabs.emotion_tag_selected.connect(self._on_integrated_emotion_tag_selected)
+        self.integrated_inspector.settings_changed.connect(self._on_integrated_settings_changed)
+        self.integrated_inspector.perf_profile_changed.connect(self._on_integrated_perf_profile_changed)
         right_v.addWidget(self.integrated_inspector, 1)
 
         # Original Video Sound Slider + Keep BGM Only Vocal Remover Toggle (Feature 2)
@@ -1714,6 +1726,37 @@ class MainWindow(QMainWindow):
         if self.project_id:
             ed_to_save = {k: v for k, v in ed.items() if k != "project_id"}
             self.db.update_project_edits(self.project_id, edits_dict=ed_to_save)
+        if hasattr(self, "btn_bottom_blur"):
+            self.btn_bottom_blur.blockSignals(True)
+            self.btn_bottom_blur.setChecked(bool(ed.get("mask_enabled", 0) or ed.get("auto_blur_chinese", 0)))
+            self.btn_bottom_blur.blockSignals(False)
+        if hasattr(self, "btn_keep_bgm_only") and "keep_bgm_only" in ed:
+            self.btn_keep_bgm_only.blockSignals(True)
+            self.btn_keep_bgm_only.setChecked(bool(ed.get("keep_bgm_only", 0)))
+            self.btn_keep_bgm_only.blockSignals(False)
+        if hasattr(self, "integrated_inspector") and not getattr(self, "_syncing_settings", False):
+            self._syncing_settings = True
+            try:
+                lut_val = str(ed.get("lut_preset") or "none").strip()
+                sync_patch = {
+                    "mask_enabled": bool(ed.get("mask_enabled", 0)),
+                    "bottom_cover_box": bool(ed.get("auto_blur_chinese", 0) or ed.get("mask_enabled", 0)),
+                    "lut_enabled": bool(lut_val and lut_val.lower() != "none"),
+                }
+                if ed.get("sub_font_size"):
+                    sync_patch["font_size"] = int(ed["sub_font_size"])
+                if ed.get("sub_font_family"):
+                    sync_patch["font_family"] = str(ed["sub_font_family"])
+                if "keep_bgm_only" in ed:
+                    cur_voc = str(self.integrated_inspector.inspector_tabs.combo_vocal.currentText() or "")
+                    if bool(ed.get("keep_bgm_only", 0)):
+                        if "duck" in cur_voc.lower() or not cur_voc:
+                            sync_patch["vocal_removal_engine"] = "Demucs (htdemucs - True Vocal & BGM/SFX Stem Separation)"
+                    else:
+                        sync_patch["vocal_removal_engine"] = "Duck Original Audio -18dB"
+                self.integrated_inspector.sync_from_settings(sync_patch)
+            finally:
+                self._syncing_settings = False
         self._update_encoder_badge()
 
     def _update_encoder_badge(self):
@@ -1808,6 +1851,8 @@ class MainWindow(QMainWindow):
         self.btn_clean_noise.setText("🧹 សម្អាតសំរាម" if L == "kh" else "🧹 Clean Noise")
         self.btn_translate.setText(tr(L, "btn_translate"))
         self.btn_dub.setText(tr(L, "btn_dub"))
+        if hasattr(self, "btn_make_dubbing"):
+            self._update_button_states()
         self.btn_export.setText(tr(L, "btn_export") + " ▾")
         self.btn_glossary.setText("📖 វចនានុក្រម" if L == "kh" else "📖 Glossary")
         self.btn_find_replace.setText("🔍 កែពាក្យខុស (Replace)" if L == "kh" else "🔍 Find & Replace")
@@ -1819,10 +1864,10 @@ class MainWindow(QMainWindow):
         if hasattr(self, "lbl_empty_title"):
             if L == "kh":
                 self.lbl_empty_title.setText("មិនទាន់មានអត្ថបទរត់នៅឡើយទេ")
-                self.lbl_empty_sub.setText("ចុច 'បើកវីដេអូ' និង 'ស្កេនសំឡេង' ដើម្បីទាញយកអក្សរស្វ័យប្រវត្តិ")
+                self.lbl_empty_sub.setText("ចុច 'បើកវីដេអូ' ហើយចុច 'Make Dubbing' ដើម្បីដំណើរការទាំងអស់ជាស្វ័យប្រវត្តិ")
             else:
                 self.lbl_empty_title.setText("No transcript loaded yet")
-                self.lbl_empty_sub.setText("Click 'Open Video' and run 'Scan ZH' to auto-generate bilingual lines")
+                self.lbl_empty_sub.setText("Click 'Open Video' then 'Make Dubbing' to run all steps before Export")
 
         self.btn_srt.setText(tr(L, "btn_srt"))
         self.act_imp_zh.setText(tr(L, "srt_imp_zh"))
@@ -2123,8 +2168,10 @@ class MainWindow(QMainWindow):
 
     def _open_glossary(self):
         dlg = GlossaryDialog(self.db, self.lang, self)
-        if dlg.exec():
-            self.status_lbl.setText("Character Name Glossary saved.")
+        res = dlg.exec()
+        self._sync_glossary_everywhere()
+        if res:
+            self.status_lbl.setText("📖 បានរក្សាទុក & ភ្ជាប់ Glossary ទៅ Story Bible និង Series Profile រួចរាល់!")
 
     def _open_ai_caption(self):
         segments = self.db.get_segments(self.project_id) if self.project_id else []
@@ -2140,7 +2187,10 @@ class MainWindow(QMainWindow):
     def _open_api_pool(self):
         from ui.api_pool_dialog import APIKeyPoolDialog
         dlg = APIKeyPoolDialog(self.db, parent=self, lang=self.lang)
-        dlg.exec()
+        dlg.keys_saved.connect(lambda _k: self._sync_db_to_inspector_and_controls())
+        if dlg.exec():
+            self._sync_db_to_inspector_and_controls()
+            self.status_lbl.setText("🔑 បានរក្សាទុក & ភ្ជាប់ API Key Pool ទៅគ្រប់ឧបករណ៍រួចរាល់!")
 
     def _open_deep_diagnostic_dialog(self):
         from ui.dialogs.deep_diagnostic_dialog import DeepDiagnosticDialog
@@ -2173,6 +2223,7 @@ class MainWindow(QMainWindow):
     def _open_settings(self):
         dlg = SettingsDialog(self.db, self.lang, self)
         if dlg.exec():
+            self._sync_db_to_inspector_and_controls()
             self.status_lbl.setText(tr(self.lang, "status_settings_saved"))
 
     def _open_batch_dialog(self):
@@ -2575,6 +2626,20 @@ class MainWindow(QMainWindow):
             self.btn_translate.setText("បកប្រែជាខ្មែរ" if kh else "Translate KH")
             self.btn_translate.setStyleSheet(style_pending)
 
+        # Unified 1-Click Make Dubbing Button state (always clickable; highlights primary blue when ready)
+        if hasattr(self, "btn_make_dubbing"):
+            self.btn_make_dubbing.setCursor(Qt.PointingHandCursor)
+            self.btn_make_dubbing.setEnabled(True)
+            if has_voiced:
+                self.btn_make_dubbing.setText("✓ Make Dubbing" if not kh else "✓ Make Dubbing")
+                self.btn_make_dubbing.setStyleSheet(style_completed)
+            elif has_video:
+                self.btn_make_dubbing.setText("🎬 Make Dubbing")
+                self.btn_make_dubbing.setStyleSheet(style_active_blue)
+            else:
+                self.btn_make_dubbing.setText("🎬 Make Dubbing")
+                self.btn_make_dubbing.setStyleSheet(style_pending)
+
         # Step: AI Dubbing
         self.btn_dub.setCursor(Qt.PointingHandCursor)
         if has_voiced:
@@ -2734,6 +2799,11 @@ class MainWindow(QMainWindow):
             bible_p = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json")
             if bible_p.exists():
                 fx_bits.append("Bible:Locked")
+            sp_id = int(getattr(self, "active_series_profile_id", 0) or 0)
+            if sp_id > 0:
+                sp_prof = self.db.get_series_profile(sp_id)
+                if sp_prof:
+                    fx_bits.append(f"Series:{sp_prof['series_name']}")
             v2_res = getattr(MediaEngine, "last_export_v2_result", None) or {}
             p_rep = v2_res.get("parity_report") or {}
             if p_rep.get("min_ssim"):
@@ -2759,6 +2829,49 @@ class MainWindow(QMainWindow):
             )
         except Exception:
             pass
+
+    def _sync_all_views(self, rebuild_subs: bool = False, refresh_inspector: bool = False) -> None:
+        """
+        Centralized workspace synchronizer: refreshes Table, Timeline Tracks, VideoPreviewEditor subtitles,
+        Step Bar buttons, encoder badge, Workflow Flowchart snapshot, and optionally IntegratedInspector.
+        """
+        if not self.project_id:
+            self._update_button_states()
+            self._sync_workflow_snapshot()
+            if refresh_inspector:
+                self._sync_db_to_inspector_and_controls()
+            return
+
+        self._refresh_table()
+        if hasattr(self, "combo_table_filter") and self.combo_table_filter.currentData() != "all":
+            self._apply_table_filter()
+
+        segs = self.db.get_segments(self.project_id)
+        total_ms = 60000
+        if hasattr(self, "video_editor") and hasattr(self.video_editor, "player"):
+            total_ms = self.video_editor.player.duration() or total_ms
+        if total_ms <= 60000 and self.video_path and Path(self.video_path).exists():
+            try:
+                dur_probe = MediaEngine.get_duration_ms(self.video_path)
+                if dur_probe > total_ms:
+                    total_ms = dur_probe
+            except Exception:
+                pass
+        if segs:
+            total_ms = max(total_ms, int(segs[-1].get("end_ms") or 0) + 1000)
+
+        if hasattr(self, "timeline_tracks"):
+            self.timeline_tracks.set_data(total_ms, segs, clip_markers=getattr(self, "_clip_markers", []))
+            self.timeline_tracks.set_sfx_events(self.db.get_sfx_events(self.project_id))
+
+        if hasattr(self, "video_editor"):
+            self.video_editor.set_segments(segs)
+
+        self._update_button_states()
+        self._update_encoder_badge()
+        self._sync_workflow_snapshot()
+        if refresh_inspector:
+            self._sync_db_to_inspector_and_controls()
 
     def _run_worker(self, fn, on_complete_extra=None, stage_key: str = ""):
         if self.worker and self.worker.isRunning():
@@ -3054,16 +3167,11 @@ class MainWindow(QMainWindow):
             return
 
         def on_updated(count: int, single: bool):
-            self._refresh_table()
-            segs = self.db.get_segments(self.project_id)
-            total_ms = self.video_editor.player.duration() or 60000
-            if segs:
-                total_ms = max(total_ms, segs[-1]["end_ms"] + 1000)
-            self.timeline_tracks.set_data(total_ms, segs)
+            self._sync_all_views()
             if self.lang == "kh":
-                self.status_lbl.setText(f"✏️ បានកែពាក្យខុសចំនួន {count} ជួររួចរាល់!")
+                self.status_lbl.setText(f"✏️ បានកែពាក្យខុសចំនួន {count} ជួរ និងអាប់ដេតគ្រប់ផ្ទាំងរួចរាល់!")
             else:
-                self.status_lbl.setText(f"✏️ Replaced text in {count} row(s)!")
+                self.status_lbl.setText(f"✏️ Replaced text in {count} row(s) and synced all views!")
 
         def on_jump_row(row_idx: int):
             if 0 <= row_idx < self.table.rowCount():
@@ -3284,27 +3392,18 @@ class MainWindow(QMainWindow):
 
     def _on_integrated_run_pipeline(self, ai_settings: dict):
         """ដំណើរការ AI Pipeline ពីផ្ទាំង AI Studio រួមបញ្ចូលគ្នា ដោយផ្ទាល់លើវីដេអូក្នុង MainWindow"""
-        ext_eng = (ai_settings.get("extraction_engine") or "").lower()
-        if "ocr" in ext_eng and "hybrid" not in ext_eng:
-            self.extract_mode.setCurrentIndex(1)
-        elif "hybrid" in ext_eng:
-            self.extract_mode.setCurrentIndex(2)
-        else:
-            self.extract_mode.setCurrentIndex(0)
-
+        self._on_integrated_settings_changed(ai_settings or {})
         dub_mode = (ai_settings.get("dub_mode") or "").lower()
         if "recap" in dub_mode and hasattr(self, "combo_trans_style"):
             recap_idx = self.combo_trans_style.findData("recap")
-            self.combo_trans_style.setCurrentIndex(recap_idx if recap_idx >= 0 else 2)
-        elif hasattr(self, "combo_trans_style"):
-            mp_idx = self.combo_trans_style.findData("multi_pass")
-            self.combo_trans_style.setCurrentIndex(mp_idx if mp_idx >= 0 else 0)
+            if recap_idx >= 0:
+                self.combo_trans_style.setCurrentIndex(recap_idx)
 
         if not self.video_path or not Path(self.video_path).exists():
             self._browse_video()
             if not self.video_path:
                 return
-        self._run_one_click_auto_pipeline()
+        self._run_make_dubbing_pipeline()
 
     def _on_integrated_save_vfxproj(self):
         from core.project_manager import ProjectManager
@@ -3398,6 +3497,16 @@ class MainWindow(QMainWindow):
                 self.btn_bottom_blur.setChecked(bool(loaded_ed.get("mask_enabled", 0) or loaded_ed.get("auto_blur_chinese", 0)))
                 self.btn_bottom_blur.blockSignals(False)
 
+        if hasattr(self, "integrated_inspector"):
+            vfx_settings = dict(data.get("settings") or {})
+            if isinstance(data.get("speaker_map"), dict) and data.get("speaker_map"):
+                vfx_settings["speaker_map"] = dict(data["speaker_map"])
+            if vfx_settings:
+                self.integrated_inspector.sync_from_settings(vfx_settings)
+                self._on_integrated_settings_changed(vfx_settings)
+            else:
+                self._sync_db_to_inspector_and_controls()
+
         self._refresh_table()
         loaded_segs = self.db.get_segments(self.project_id) if self.project_id else []
         dur_ms = MediaEngine.get_duration_ms(self.video_path) if (self.video_path and Path(self.video_path).exists()) else 60000
@@ -3416,16 +3525,114 @@ class MainWindow(QMainWindow):
         self._sync_workflow_snapshot()
 
     def _open_speaker_mapper_dialog(self):
-        """បើកផ្ទាំង Multi-Speaker Role Mapper Dialog"""
+        """បើកផ្ទាំង Multi-Speaker Role Mapper Dialog និងភ្ជាប់តួអង្គពី Story Bible + Script + Series"""
         try:
             from ui.dialogs.speaker_mapper_dialog import SpeakerMapperDialog
             from config.settings import SubtitleSettings
+            from core.translators.story_bible import load_story_bible
+
             cfg = SubtitleSettings.load()
-            dlg = SpeakerMapperDialog(speaker_map=cfg.get("speaker_map", {}), parent=self)
-            dlg.speaker_map_saved.connect(lambda m: SubtitleSettings.set("speaker_map", m))
+            seeded_map = {k: dict(v) for k, v in (cfg.get("speaker_map") or {}).items() if isinstance(v, dict)}
+            detected_speakers = list(seeded_map.keys())
+
+            def _ensure_speaker(name: str, gender_hint: str = ""):
+                nm = str(name or "").strip()
+                if not nm:
+                    return
+                if nm not in detected_speakers:
+                    detected_speakers.append(nm)
+                if nm not in seeded_map:
+                    g = self._normalize_gender_voice(gender_hint)
+                    edge_id = "km-KH-PisethNeural" if g == "male" else "km-KH-SreymomNeural"
+                    seeded_map[nm] = {"voice": edge_id, "rate": "+0%", "pitch": "+0Hz"}
+
+            if self.project_id:
+                bible_p = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json")
+                bible = load_story_bible(bible_p)
+                if bible:
+                    for ch in (bible.characters or []):
+                        _ensure_speaker(ch.name, ch.gender)
+                for s in self.db.get_segments(self.project_id):
+                    zh = (s.get("zh_text") or "").strip()
+                    m_sp = re.match(r"^([\u4e00-\u9fffA-Za-z0-9_\-]{1,12})\s*[:：]", zh)
+                    if m_sp:
+                        _ensure_speaker(m_sp.group(1), s.get("voice_override") or "")
+
+            sp_id = int(getattr(self, "active_series_profile_id", 0) or 0)
+            if sp_id > 0:
+                prof = self.db.get_series_profile(sp_id)
+                if prof:
+                    for ch_name, v_code in (prof.get("default_voice_map", {}).get("speaker_voices") or {}).items():
+                        _ensure_speaker(ch_name, v_code)
+
+            dlg = SpeakerMapperDialog(
+                speaker_map=seeded_map,
+                detected_speakers=detected_speakers,
+                parent=self,
+            )
+            dlg.speaker_map_saved.connect(self._on_speaker_map_saved)
             dlg.exec()
         except Exception as e:
             QMessageBox.critical(self, "Speaker Mapper Error", f"មិនអាចបើក Speaker Mapper បានទេ: {e}")
+
+    def _on_speaker_map_saved(self, new_map: dict):
+        """Sync saved SpeakerMapperDialog roles -> SubtitleSettings, Script Segments, Story Bible & Series Profile."""
+        from config.settings import SubtitleSettings
+        from core.translators.story_bible import load_story_bible, save_story_bible
+
+        SubtitleSettings.set("speaker_map", new_map)
+        speaker_voices = {
+            str(name).strip(): self._normalize_gender_voice((cfg or {}).get("voice", "female"))
+            for name, cfg in (new_map or {}).items()
+            if str(name).strip() and isinstance(cfg, dict)
+        }
+        if not speaker_voices:
+            return
+
+        updated_segs = 0
+        if self.project_id:
+            updated_segs = self._apply_series_voice_memory_to_segments(
+                self.project_id, {"speaker_voices": speaker_voices}, overwrite=True
+            )
+            bible_p = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json")
+            bible = load_story_bible(bible_p)
+            if bible and bible.characters:
+                changed_bible = False
+                for ch in bible.characters:
+                    if ch.name in speaker_voices and ch.gender != speaker_voices[ch.name]:
+                        ch.gender = speaker_voices[ch.name]
+                        changed_bible = True
+                if changed_bible:
+                    save_story_bible(bible, bible_p)
+
+        sp_id = int(getattr(self, "active_series_profile_id", 0) or 0)
+        if sp_id > 0:
+            prof = self.db.get_series_profile(sp_id)
+            if prof:
+                vmap = dict(prof.get("default_voice_map") or {})
+                merged_sp = dict(vmap.get("speaker_voices") or {})
+                merged_sp.update(speaker_voices)
+                vmap["speaker_voices"] = merged_sp
+                self.db.save_series_profile(
+                    series_name=prof["series_name"],
+                    default_voice_map=vmap,
+                    glossary=prof.get("glossary") or [],
+                    edits_preset=prof.get("edits_preset") or {},
+                    intro_path=prof.get("intro_path") or "",
+                    outro_path=prof.get("outro_path") or "",
+                )
+                if self.project_id:
+                    src_b = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json")
+                    if src_b.exists():
+                        dest_b = Path(f"data/series_bibles/series_{sp_id}_bible.json")
+                        dest_b.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src_b, dest_b)
+
+        if self.project_id:
+            self._sync_all_views(rebuild_subs=False)
+        self.status_lbl.setText(
+            f"🎙️ បានរក្សាទុក & ភ្ជាប់សំឡេងតួអង្គ ({len(speaker_voices)} តួ, {updated_segs} ជួរ) រួចរាល់!"
+        )
 
     def _open_setup_manager_dialog(self):
         """បើកផ្ទាំង Setup & Model Manager Modal (FFmpeg, NVENC GPU, Ollama)"""
@@ -3458,16 +3665,7 @@ class MainWindow(QMainWindow):
                 parent=self,
             )
             dlg.exec()
-            self._refresh_table()
-            segs_rev = self.db.get_segments(self.project_id) if self.project_id else []
-            dur_rev = MediaEngine.get_duration_ms(self.video_path) if (self.video_path and Path(self.video_path).exists()) else 60000
-            if segs_rev:
-                dur_rev = max(dur_rev, int(segs_rev[-1].get("end_ms") or 0) + 1000)
-            self.timeline_tracks.set_data(dur_rev, segs_rev, clip_markers=getattr(self, "_clip_markers", []))
-            if hasattr(self, "video_editor"):
-                self.video_editor.set_segments(segs_rev)
-            self._update_button_states()
-            self._sync_workflow_snapshot()
+            self._sync_all_views()
         except Exception as e:
             QMessageBox.critical(self, "Review QA Error", f"មិនអាចបើកផ្ទាំង Review QA បានទេ: {e}")
 
@@ -3478,10 +3676,15 @@ class MainWindow(QMainWindow):
             return
         try:
             from ui.dialogs.story_bible_dialog import StoryBibleDialog
+            sp_id = int(getattr(self, "active_series_profile_id", 0) or 0)
+            if sp_id > 0:
+                self._seed_project_bible_from_series(self.project_id, sp_id)
             bible_path = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json")
             dlg = StoryBibleDialog(bible_path=bible_path, parent=self)
             if dlg.exec():
-                self.status_lbl.setText("📖 បានរក្សាទុក & ចាក់សោ Story Bible រួចរាល់!")
+                self._sync_story_bible_to_project_and_speakers(self.project_id, overwrite_segments=True)
+                self._sync_all_views(rebuild_subs=False)
+                self.status_lbl.setText("📖 បានរក្សាទុក & ភ្ជាប់ Story Bible ទៅតួអង្គ, Glossary & Series រួចរាល់!")
         except Exception as e:
             QMessageBox.critical(self, "Story Bible Error", f"មិនអាចបើកផ្ទាំង Story Bible បានទេ: {e}")
 
@@ -3715,6 +3918,9 @@ class MainWindow(QMainWindow):
                 if ckpt_file.exists():
                     ckpt_file.unlink(missing_ok=True)
 
+            if getattr(self, "active_series_profile_id", 0) > 0:
+                self._seed_project_bible_from_series(self.project_id, self.active_series_profile_id)
+
             if is_multipass_mode:
                 engine_override = "legacy" if dub_style == "legacy_multi_pass" else None
                 enriched = translator.translate_segments_multipass(
@@ -3761,6 +3967,8 @@ class MainWindow(QMainWindow):
                     clean_kh = strip_chinese_from_khmer(kh_text) if kh_text else ""
                     if is_valid_khmer(clean_kh):
                         self.db.update_segment(seg_id, kh_text=clean_kh, status="Ready", tts_audio_path="")
+
+            self._sync_story_bible_to_project_and_speakers(self.project_id, overwrite_segments=False)
 
             target_ids = {int(s["id"]) for s in target_segs if s.get("id")}
             cur_rows = self.db.get_segments(self.project_id)
@@ -4484,13 +4692,8 @@ class MainWindow(QMainWindow):
     def _delete_single_segment(self, seg_id: int):
         """លុប Segment មួយជាក់លាក់ចេញពីគម្រោង"""
         self.db.delete_segments([seg_id])
-        self._refresh_table()
-        segs = self.db.get_segments(self.project_id)
-        total_ms = self.video_editor.player.duration() or 60000
-        if segs:
-            total_ms = max(total_ms, segs[-1]["end_ms"] + 1000)
-        self.timeline_tracks.set_data(total_ms, segs)
-        self.status_lbl.setText(f"🗑️ បានលុបជួរ ID #{seg_id} រួចរាល់!")
+        self._sync_all_views()
+        self.status_lbl.setText(f"🗑️ បានលុបជួរ ID #{seg_id} និងធ្វើសមកាលកម្មគ្រប់ផ្ទាំងរួចរាល់!")
 
     def _on_bgm_changed(self, value: int):
         self.lbl_bgm_val.setText(f"{value}%")
@@ -4518,8 +4721,16 @@ class MainWindow(QMainWindow):
         self.combo_series_profile.setCurrentIndex(idx if idx >= 0 else 0)
         self.combo_series_profile.blockSignals(False)
 
-    def _apply_series_voice_memory_to_segments(self, project_id: int, voice_map: dict) -> int:
-        """Applies remembered Series Profile character voice overrides & speed settings to matching segments."""
+    @staticmethod
+    def _normalize_gender_voice(raw_voice: str) -> str:
+        """Keep all voices strictly Female ('female') or Male ('male')."""
+        v = str(raw_voice or "").strip().lower()
+        if v == "male" or "piseth" in v or "ប្រុស" in v:
+            return "male"
+        return "female"
+
+    def _apply_series_voice_memory_to_segments(self, project_id: int, voice_map: dict, overwrite: bool = False) -> int:
+        """Applies remembered Series/Character voice overrides & speed settings to matching segments (Female/Male only)."""
         if not project_id or not isinstance(voice_map, dict):
             return 0
         def_label = voice_map.get("default_voice_label")
@@ -4539,28 +4750,217 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
 
-        speaker_voices = voice_map.get("speaker_voices") or {}
+        speaker_voices = {
+            str(k).strip(): self._normalize_gender_voice(v)
+            for k, v in (voice_map.get("speaker_voices") or {}).items()
+            if str(k).strip() and str(v).strip()
+        }
         if not speaker_voices:
             return 0
+
+        bible_line_speaker = {}
+        try:
+            from core.translators.story_bible import load_story_bible
+            bible = load_story_bible(Path(f"data/workspace/proj_{project_id}/checkpoints/story_bible_v2.json"))
+            if bible and bible.line_speakers:
+                for row in bible.line_speakers:
+                    if row.speaker:
+                        bible_line_speaker[int(row.id)] = str(row.speaker).strip()
+        except Exception:
+            pass
 
         segs = self.db.get_segments(project_id)
         applied = 0
         # Sort longest character name/cue first to avoid partial match collisions
-        sorted_cues = sorted(
-            [(str(k).strip(), str(v).strip()) for k, v in speaker_voices.items() if str(k).strip() and str(v).strip()],
-            key=lambda kv: len(kv[0]),
-            reverse=True,
-        )
+        sorted_cues = sorted(speaker_voices.items(), key=lambda kv: len(kv[0]), reverse=True)
         for seg in segs:
-            if (seg.get("voice_override") or "").strip():
+            if not overwrite and (seg.get("voice_override") or "").strip():
+                continue
+            sid = int(seg.get("id") or 0)
+            b_sp = bible_line_speaker.get(sid, "")
+            if b_sp and b_sp in speaker_voices:
+                v_code = speaker_voices[b_sp]
+                if (seg.get("voice_override") or "").strip() != v_code:
+                    self.db.update_segment(sid, voice_override=v_code)
+                    applied += 1
                 continue
             hay = f"{seg.get('zh_text') or ''} {seg.get('kh_text') or ''}"
             for cue, v_code in sorted_cues:
                 if cue in hay:
-                    self.db.update_segment(seg["id"], voice_override=v_code)
-                    applied += 1
+                    if (seg.get("voice_override") or "").strip() != v_code:
+                        self.db.update_segment(sid, voice_override=v_code)
+                        applied += 1
                     break
         return applied
+
+    def _seed_project_bible_from_series(self, project_id: int, profile_id: int) -> None:
+        """Seed or merge shared Series Story Bible + SQLite Glossary into the active episode checkpoints."""
+        if not project_id or profile_id <= 0:
+            return
+        try:
+            from core.translators.story_bible import load_story_bible, save_story_bible
+            from core.translators.v2_schemas import GlossaryEntry
+
+            series_bible_p = Path(f"data/series_bibles/series_{profile_id}_bible.json")
+            proj_bible_p = Path(f"data/workspace/proj_{project_id}/checkpoints/story_bible_v2.json")
+            series_bible = load_story_bible(series_bible_p)
+            if not series_bible:
+                return
+            proj_bible = load_story_bible(proj_bible_p)
+            if proj_bible is None:
+                merged_g = series_bible.glossary_dict()
+                for g in self.db.get_glossary():
+                    s_t = (g.get("src_term") or "").strip()
+                    k_t = (g.get("kh_term") or "").strip()
+                    if s_t and k_t:
+                        merged_g.setdefault(s_t, k_t)
+                series_bible.glossary = [GlossaryEntry(source=k, target=v) for k, v in merged_g.items()]
+                series_bible.line_speakers = []
+                save_story_bible(series_bible, proj_bible_p)
+            else:
+                changed = False
+                seen_chars = {c.name for c in proj_bible.characters}
+                for ch in series_bible.characters:
+                    if ch.name not in seen_chars:
+                        proj_bible.characters.append(ch)
+                        seen_chars.add(ch.name)
+                        changed = True
+                seen_rels = {(r.speaker_a, r.speaker_b) for r in proj_bible.relationships}
+                for rel in series_bible.relationships:
+                    if (rel.speaker_a, rel.speaker_b) not in seen_rels:
+                        proj_bible.relationships.append(rel)
+                        seen_rels.add((rel.speaker_a, rel.speaker_b))
+                        changed = True
+                seen_hon = {h.source_term for h in proj_bible.honorifics}
+                for h in series_bible.honorifics:
+                    if h.source_term not in seen_hon:
+                        proj_bible.honorifics.append(h)
+                        seen_hon.add(h.source_term)
+                        changed = True
+                mg = proj_bible.glossary_dict()
+                for k, v in series_bible.glossary_dict().items():
+                    if k not in mg:
+                        mg[k] = v
+                        changed = True
+                if changed:
+                    proj_bible.glossary = [GlossaryEntry(source=k, target=v) for k, v in mg.items()]
+                    save_story_bible(proj_bible, proj_bible_p)
+        except Exception:
+            pass
+
+    def _sync_glossary_everywhere(self) -> None:
+        """Sync SQLite glossary -> active project Story Bible + active Series Profile + shared series bible."""
+        try:
+            from core.translators.story_bible import load_story_bible, save_story_bible
+            from core.translators.v2_schemas import GlossaryEntry
+
+            all_g = self.db.get_glossary()
+            if self.project_id:
+                bible_p = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json")
+                bible = load_story_bible(bible_p)
+                if bible is not None:
+                    merged = bible.glossary_dict()
+                    for g in all_g:
+                        s_t = (g.get("src_term") or "").strip()
+                        k_t = (g.get("kh_term") or "").strip()
+                        if s_t and k_t:
+                            merged[s_t] = k_t
+                    bible.glossary = [GlossaryEntry(source=k, target=v) for k, v in merged.items()]
+                    save_story_bible(bible, bible_p)
+
+            sp_id = int(getattr(self, "active_series_profile_id", 0) or 0)
+            if sp_id > 0:
+                prof = self.db.get_series_profile(sp_id)
+                if prof:
+                    segs = self.db.get_segments(self.project_id) if self.project_id else []
+                    corpus = " ".join(f"{s.get('zh_text') or ''} {s.get('kh_text') or ''}" for s in segs)
+                    series_glossary = []
+                    for g in all_g:
+                        src = (g.get("src_term") or "").strip()
+                        kh = (g.get("kh_term") or "").strip()
+                        cat = (g.get("category") or "general").strip()
+                        if cat in ("series", "custom", "character", "names") or (src and (src in corpus or (kh and kh in corpus))):
+                            series_glossary.append({"src_term": src, "kh_term": kh, "category": cat})
+                    self.db.save_series_profile(
+                        series_name=prof["series_name"],
+                        default_voice_map=prof.get("default_voice_map") or {},
+                        glossary=series_glossary[:300],
+                        edits_preset=prof.get("edits_preset") or {},
+                        intro_path=prof.get("intro_path") or "",
+                        outro_path=prof.get("outro_path") or "",
+                    )
+        except Exception:
+            pass
+        self._sync_workflow_snapshot()
+
+    def _sync_story_bible_to_project_and_speakers(self, project_id: int, overwrite_segments: bool = False) -> None:
+        """Propagate Stage 1 Story Bible glossary, characters & gender voices into DB, Speaker Map, Segments & Series Profile."""
+        if not project_id:
+            return
+        try:
+            from config.settings import SubtitleSettings
+            from core.translators.story_bible import load_story_bible
+
+            bible_p = Path(f"data/workspace/proj_{project_id}/checkpoints/story_bible_v2.json")
+            bible = load_story_bible(bible_p)
+            if not bible:
+                return
+
+            # 1. Upsert Bible glossary -> SQLite Glossary
+            tuples = [
+                (g.source.strip(), g.target.strip(), "series")
+                for g in (bible.glossary or [])
+                if g.source.strip() and g.target.strip()
+            ]
+            if tuples:
+                self.db.bulk_upsert_glossary(tuples)
+
+            # 2. Seed character gender voices -> SubtitleSettings["speaker_map"] + Segments (Female / Male only)
+            cfg = SubtitleSettings.load()
+            sp_map = {k: dict(v) for k, v in (cfg.get("speaker_map") or {}).items() if isinstance(v, dict)}
+            char_voices = {}
+            for ch in (bible.characters or []):
+                cname = (ch.name or "").strip()
+                if not cname or ch.gender not in ("female", "male"):
+                    continue
+                char_voices[cname] = ch.gender
+                edge_id = "km-KH-PisethNeural" if ch.gender == "male" else "km-KH-SreymomNeural"
+                if cname not in sp_map or overwrite_segments:
+                    prev_entry = sp_map.get(cname, {})
+                    sp_map[cname] = {
+                        "voice": edge_id,
+                        "rate": str(prev_entry.get("rate") or "+0%"),
+                        "pitch": str(prev_entry.get("pitch") or "+0Hz"),
+                    }
+            if sp_map:
+                SubtitleSettings.set("speaker_map", sp_map)
+            if char_voices:
+                self._apply_series_voice_memory_to_segments(
+                    project_id, {"speaker_voices": char_voices}, overwrite=overwrite_segments
+                )
+
+            # 3. Propagate into active Series Profile + shared series bible file
+            sp_id = int(getattr(self, "active_series_profile_id", 0) or 0)
+            if sp_id > 0:
+                series_b_p = Path(f"data/series_bibles/series_{sp_id}_bible.json")
+                series_b_p.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(bible_p, series_b_p)
+                prof = self.db.get_series_profile(sp_id)
+                if prof:
+                    vmap = dict(prof.get("default_voice_map") or {})
+                    sp_v = dict(vmap.get("speaker_voices") or {})
+                    sp_v.update(char_voices)
+                    vmap["speaker_voices"] = sp_v
+                    self.db.save_series_profile(
+                        series_name=prof["series_name"],
+                        default_voice_map=vmap,
+                        glossary=prof.get("glossary") or [],
+                        edits_preset=prof.get("edits_preset") or {},
+                        intro_path=prof.get("intro_path") or "",
+                        outro_path=prof.get("outro_path") or "",
+                    )
+        except Exception:
+            pass
 
     def _apply_series_profile_to_current_project(self, profile_id: int, quiet: bool = False):
         prof = self.db.get_series_profile(profile_id)
@@ -4582,11 +4982,27 @@ class MainWindow(QMainWindow):
             if tuples:
                 self.db.bulk_upsert_glossary(tuples)
 
-        # 2. Apply default voice map & character voice memory
+        # 2. Apply default voice map & character voice memory + seed shared Story Bible
         v_map = prof.get("default_voice_map") or {}
         voiced_applied = 0
         if self.project_id:
+            self._seed_project_bible_from_series(self.project_id, profile_id)
             voiced_applied = self._apply_series_voice_memory_to_segments(self.project_id, v_map)
+
+        try:
+            from config.settings import SubtitleSettings
+            cfg_sp = SubtitleSettings.load()
+            sp_map = {k: dict(v) for k, v in (cfg_sp.get("speaker_map") or {}).items() if isinstance(v, dict)}
+            for ch_name, v_code in (v_map.get("speaker_voices") or {}).items():
+                nm = str(ch_name or "").strip()
+                if nm:
+                    g = self._normalize_gender_voice(v_code)
+                    edge_id = "km-KH-PisethNeural" if g == "male" else "km-KH-SreymomNeural"
+                    prev_e = sp_map.get(nm, {})
+                    sp_map[nm] = {"voice": edge_id, "rate": str(prev_e.get("rate") or "+0%"), "pitch": str(prev_e.get("pitch") or "+0Hz")}
+            SubtitleSettings.set("speaker_map", sp_map)
+        except Exception:
+            pass
 
         # 3. Apply edits layout + Intro/Outro clips
         edits_preset = dict(prof.get("edits_preset") or {})
@@ -4613,7 +5029,8 @@ class MainWindow(QMainWindow):
             if hasattr(self, "btn_bottom_blur"):
                 self.btn_bottom_blur.setChecked(bool(merged_edits.get("mask_enabled", 0) or merged_edits.get("auto_blur_chinese", 0)))
             if not quiet:
-                self._refresh_table()
+                self._sync_all_views(rebuild_subs=False)
+        self._sync_db_to_inspector_and_controls()
 
         if not quiet and hasattr(self, "status_lbl"):
             self.status_lbl.setText(
@@ -4681,7 +5098,7 @@ class MainWindow(QMainWindow):
                                 speaker_voices[kh] = v_ov
                             break
 
-        # Also capture explicit speaker prefix patterns like "王总：" or "ឈ្មោះ："
+        # Also capture explicit speaker prefix patterns like "王总：" or "ឈ្មោះ：" and SpeakerMapper entries
         for s in segs:
             v_ov = (s.get("voice_override") or "").strip()
             if not v_ov:
@@ -4689,7 +5106,14 @@ class MainWindow(QMainWindow):
             zh = (s.get("zh_text") or "").strip()
             m_sp = re.match(r"^([\u4e00-\u9fff]{2,5})\s*[:：]", zh)
             if m_sp:
-                speaker_voices[m_sp.group(1)] = v_ov
+                speaker_voices[m_sp.group(1)] = self._normalize_gender_voice(v_ov)
+        try:
+            from config.settings import SubtitleSettings
+            for sp_name, sp_cfg in (SubtitleSettings.load().get("speaker_map") or {}).items():
+                if sp_name and isinstance(sp_cfg, dict) and sp_name not in ("NARRATOR", "SPEAKER_00", "SPEAKER_01", "SPEAKER_02"):
+                    speaker_voices.setdefault(sp_name, self._normalize_gender_voice(sp_cfg.get("voice", "female")))
+        except Exception:
+            pass
 
         voice_map = {
             "default_voice_label": self.db.get_setting("kh_voice_label", "Female (Sreymom)"),
@@ -4725,6 +5149,11 @@ class MainWindow(QMainWindow):
             self.db.set_setting("active_series_profile_id", str(pid))
             if self.project_id:
                 self.db.update_project_edits(self.project_id, series_profile_id=pid)
+                src_bible = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json")
+                if src_bible.exists():
+                    dest_bible = Path(f"data/series_bibles/series_{pid}_bible.json")
+                    dest_bible.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src_bible, dest_bible)
             self._reload_series_profiles_combo()
             self.status_lbl.setText(
                 f"📚 បានរក្សាទុកសំណុំរឿងភាគ '{series_name}' រួចរាល់ (Voices: {len(speaker_voices)}, Glossary: {len(series_glossary)})!"
@@ -4774,9 +5203,239 @@ class MainWindow(QMainWindow):
                 mute_original_audio=0 if checked else (1 if self.bgm_slider.value() <= 0 else 0),
             )
             self._rebuild_smooth_preview()
+        if hasattr(self, "integrated_inspector") and not getattr(self, "_syncing_settings", False):
+            self._syncing_settings = True
+            try:
+                cur_voc = str(self.integrated_inspector.inspector_tabs.combo_vocal.currentText() or "")
+                new_voc = (
+                    (cur_voc if (cur_voc and "duck" not in cur_voc.lower()) else "Demucs (htdemucs - True Vocal & BGM/SFX Stem Separation)")
+                    if checked else "Duck Original Audio -18dB"
+                )
+                self.integrated_inspector.sync_from_settings({"vocal_removal_engine": new_voc})
+            finally:
+                self._syncing_settings = False
         self.status_lbl.setText(
             "🎼 បើក AI Vocal Remover (Keep BGM Only) — បំបាត់សំឡេងនិយាយចិន រក្សាទុកតែភ្លេងដើម!"
             if checked else "🔇 បានបិទ Keep BGM Only!"
+        )
+
+    def _restore_main_controls_from_db(self) -> None:
+        """Restore Step Bar controls cleanly from SQLite settings on startup."""
+        self._syncing_settings = True
+        try:
+            saved_ext = self.db.get_setting("extract_mode_idx", "")
+            if saved_ext.isdigit() and hasattr(self, "extract_mode"):
+                idx = int(saved_ext)
+                if 0 <= idx < self.extract_mode.count():
+                    self.extract_mode.blockSignals(True)
+                    self.extract_mode.setCurrentIndex(idx)
+                    self.extract_mode.blockSignals(False)
+            saved_style = self.db.get_setting("dub_style", "").strip()
+            if saved_style and hasattr(self, "combo_trans_style"):
+                sidx = self.combo_trans_style.findData(saved_style)
+                if sidx >= 0:
+                    self.combo_trans_style.blockSignals(True)
+                    self.combo_trans_style.setCurrentIndex(sidx)
+                    self.combo_trans_style.blockSignals(False)
+        finally:
+            self._syncing_settings = False
+
+    def _sync_db_to_inspector_and_controls(self) -> None:
+        """Push authoritative SQLite + MainWindow state into IntegratedInspectorContainer & SubtitleSettings."""
+        if not hasattr(self, "integrated_inspector"):
+            return
+        self._syncing_settings = True
+        try:
+            from config.settings import SubtitleSettings
+            from core.tts_engine import KhmerTTSEngine
+
+            cur_cfg = SubtitleSettings.load()
+            api_url = self.db.get_setting("api_url", "google-free").strip()
+            model = self.db.get_setting("model", "google-free").strip()
+            keys = self.db.get_api_keys()
+            first_key = keys[0] if keys else ""
+
+            is_ollama = ("localhost" in api_url.lower()) or ("127.0.0.1" in api_url.lower())
+            ai_provider = "100% Local Offline (Ollama)" if is_ollama else "Cloud API (Gemini / OpenAI)"
+            patch: dict = {
+                "ai_provider": ai_provider,
+                "model_name": model or ("qwen2.5:7b" if is_ollama else "google-free"),
+            }
+            if is_ollama:
+                patch["ollama_url"] = re.sub(r"/v1/?$", "", api_url) or "http://localhost:11434"
+            else:
+                patch["cloud_api_url"] = api_url
+                patch["cloud_api_key"] = first_key
+
+            ext_idx = self.extract_mode.currentIndex() if hasattr(self, "extract_mode") else 0
+            cur_ext = str(cur_cfg.get("extraction_engine") or "")
+            if ext_idx == 1:
+                patch["extraction_engine"] = "Hard-Subtitle OCR (PaddleOCR)"
+            elif ext_idx == 2:
+                patch["extraction_engine"] = "Hybrid (OCR Primary + ASR Check)"
+            else:
+                if "ocr" in cur_ext.lower() or "hybrid" in cur_ext.lower() or not cur_ext:
+                    patch["extraction_engine"] = "Audio ASR (FunASR SenseVoice)"
+                else:
+                    patch["extraction_engine"] = cur_ext
+
+            dub_style = str(self.combo_trans_style.currentData() or "multi_pass") if hasattr(self, "combo_trans_style") else "multi_pass"
+            style_map = {
+                "multi_pass": "Multi-Pass Spoken Khmer (Story Bible + Pass1 + Pass2 + Critic>=8)",
+                "legacy_multi_pass": "Story Context Mode (Plot + Character Glossary)",
+                "literal": "Fast Batch Mode (8 Lines/Batch)",
+                "recap": "AI Story Recap (PySceneDetect + Narration)",
+            }
+            patch["translation_strategy"] = style_map.get(dub_style, style_map["multi_pass"])
+
+            voice_lbl = self.db.get_setting("kh_voice_label", "Female (Sreymom)")
+            prof_key = KhmerTTSEngine.normalize_profile_key(DEFAULT_VOICES.get(voice_lbl, voice_lbl))
+            patch["default_voice"] = "km-KH-PisethNeural" if prof_key == "male" else "km-KH-SreymomNeural"
+
+            hw_prof = self.db.get_setting("hardware_profile", "")
+            if hw_prof in ("low", "high"):
+                patch["hardware_profile"] = hw_prof
+
+            if self.project_id:
+                edits = self.db.get_project_edits(self.project_id)
+                keep_bgm = bool(edits.get("keep_bgm_only", 0))
+                cur_voc = str(cur_cfg.get("vocal_removal_engine") or "")
+                patch["vocal_removal_engine"] = (
+                    (cur_voc if (cur_voc and "duck" not in cur_voc.lower()) else "Demucs (htdemucs - True Vocal & BGM/SFX Stem Separation)")
+                    if keep_bgm else "Duck Original Audio -18dB"
+                )
+                patch["mask_enabled"] = bool(edits.get("mask_enabled", 0))
+                patch["bottom_cover_box"] = bool(edits.get("auto_blur_chinese", 0) or edits.get("mask_enabled", 0))
+                lut_val = str(edits.get("lut_preset") or "none").strip()
+                patch["lut_enabled"] = bool(lut_val and lut_val.lower() != "none")
+                if edits.get("sub_font_size"):
+                    patch["font_size"] = int(edits["sub_font_size"])
+                if edits.get("sub_font_family"):
+                    patch["font_family"] = str(edits["sub_font_family"])
+
+            self.integrated_inspector.sync_from_settings(patch)
+            self._last_synced_ai_tuple = (
+                patch["ai_provider"],
+                patch["model_name"],
+                patch.get("cloud_api_url", str(cur_cfg.get("cloud_api_url") or "")),
+                patch.get("ollama_url", str(cur_cfg.get("ollama_url") or "")),
+                patch.get("cloud_api_key", str(cur_cfg.get("cloud_api_key") or "")),
+            )
+        finally:
+            self._syncing_settings = False
+
+    def _on_main_controls_changed(self, *_args) -> None:
+        """Persist Step Bar Extract Mode & Translation Style and mirror them into InspectorTabs."""
+        if getattr(self, "_syncing_settings", False):
+            return
+        if hasattr(self, "extract_mode"):
+            self.db.set_setting("extract_mode_idx", str(self.extract_mode.currentIndex()))
+        if hasattr(self, "combo_trans_style"):
+            self.db.set_setting("dub_style", str(self.combo_trans_style.currentData() or "multi_pass"))
+        self._sync_db_to_inspector_and_controls()
+
+    def _on_integrated_settings_changed(self, cfg: dict) -> None:
+        """Mirror InspectorTabs / Performance Profile changes back into SQLite, Step Bar, and MainWindow."""
+        if getattr(self, "_syncing_settings", False) or not isinstance(cfg, dict):
+            return
+        self._syncing_settings = True
+        try:
+            # 1. Extraction engine -> MainWindow.extract_mode
+            if "extraction_engine" in cfg and hasattr(self, "extract_mode"):
+                ext_s = str(cfg.get("extraction_engine") or "").lower()
+                target_ext_idx = 2 if "hybrid" in ext_s else (1 if "ocr" in ext_s else 0)
+                if self.extract_mode.currentIndex() != target_ext_idx:
+                    self.extract_mode.blockSignals(True)
+                    self.extract_mode.setCurrentIndex(target_ext_idx)
+                    self.extract_mode.blockSignals(False)
+                self.db.set_setting("extract_mode_idx", str(target_ext_idx))
+
+            # 2. Translation strategy -> MainWindow.combo_trans_style
+            if "translation_strategy" in cfg and hasattr(self, "combo_trans_style"):
+                st_s = str(cfg.get("translation_strategy") or "").lower()
+                if "recap" in st_s:
+                    target_style = "recap"
+                elif "fast batch" in st_s or "literal" in st_s:
+                    target_style = "literal"
+                elif "story context" in st_s:
+                    target_style = "legacy_multi_pass"
+                else:
+                    target_style = "multi_pass"
+                if self.combo_trans_style.currentData() != target_style:
+                    sidx = self.combo_trans_style.findData(target_style)
+                    if sidx >= 0:
+                        self.combo_trans_style.blockSignals(True)
+                        self.combo_trans_style.setCurrentIndex(sidx)
+                        self.combo_trans_style.blockSignals(False)
+                self.db.set_setting("dub_style", target_style)
+
+            # 3. AI Provider / Model / URL / Key -> SQLite only when changed in Inspector
+            ai_tuple = (
+                str(cfg.get("ai_provider") or ""),
+                str(cfg.get("model_name") or "").strip(),
+                str(cfg.get("cloud_api_url") or "").strip(),
+                str(cfg.get("ollama_url") or "").strip(),
+                str(cfg.get("cloud_api_key") or "").strip(),
+            )
+            if ai_tuple != getattr(self, "_last_synced_ai_tuple", None):
+                self._last_synced_ai_tuple = ai_tuple
+                prov_l = ai_tuple[0].lower()
+                mdl = ai_tuple[1]
+                if "local" in prov_l or "ollama" in prov_l:
+                    oll = (ai_tuple[3] or "http://localhost:11434").rstrip("/")
+                    if not oll.endswith("/v1"):
+                        oll = f"{oll}/v1"
+                    self.db.set_setting("api_url", oll)
+                    if mdl:
+                        self.db.set_setting("model", mdl)
+                else:
+                    if mdl == "google-free":
+                        self.db.set_setting("api_url", "google-free")
+                        self.db.set_setting("model", "google-free")
+                    else:
+                        if ai_tuple[2]:
+                            self.db.set_setting("api_url", ai_tuple[2])
+                        if mdl:
+                            self.db.set_setting("model", mdl)
+                    if ai_tuple[4]:
+                        cur_keys = self.db.get_api_keys()
+                        if ai_tuple[4] not in cur_keys:
+                            merged_keys = "\n".join([ai_tuple[4]] + cur_keys)
+                            self.db.set_api_keys(merged_keys)
+
+            # 4. Vocal removal engine -> Keep BGM Only button + project edits
+            if "vocal_removal_engine" in cfg:
+                voc_l = str(cfg.get("vocal_removal_engine") or "").lower()
+                want_keep_bgm = ("duck" not in voc_l) and bool(voc_l)
+                if hasattr(self, "btn_keep_bgm_only"):
+                    self.btn_keep_bgm_only.blockSignals(True)
+                    self.btn_keep_bgm_only.setChecked(want_keep_bgm)
+                    self.btn_keep_bgm_only.blockSignals(False)
+                if self.project_id:
+                    val = 1 if want_keep_bgm else 0
+                    self.db.update_project_edits(self.project_id, keep_bgm_only=val)
+                    if hasattr(self, "video_editor") and hasattr(self.video_editor, "edits"):
+                        self.video_editor.edits["keep_bgm_only"] = val
+
+            # 5. Default voice strictly Male / Female -> DB kh_voice_label
+            if cfg.get("default_voice"):
+                dv = str(cfg["default_voice"]).lower()
+                self.db.set_setting(
+                    "kh_voice_label",
+                    "Male (Piseth)" if ("piseth" in dv or dv == "male") else "Female (Sreymom)",
+                )
+
+            if cfg.get("hardware_profile") in ("low", "high"):
+                self.db.set_setting("hardware_profile", str(cfg["hardware_profile"]))
+        finally:
+            self._syncing_settings = False
+
+    def _on_integrated_perf_profile_changed(self, mode: str) -> None:
+        self.db.set_setting("hardware_profile", mode)
+        self.status_lbl.setText(
+            "🟢 បានប្តូរទៅ Low-Spec Safe Profile (ការពារគាំងលើម៉ាស៊ីន RAM តិច)!"
+            if mode == "low"
+            else "⚡ បានប្តូរទៅ High-Spec PC Profile (ដំណើរការលឿនបំផុត)!"
         )
 
     # =========================================================================
@@ -4823,13 +5482,532 @@ class MainWindow(QMainWindow):
         self._hook_worker.start()
 
     # =========================================================================
-    # FEATURE 5: 1-CLICK FULL-AUTO HANDS-FREE PIPELINE (STEP 1/5 -> STEP 5/5)
+    # FEATURE 5: 1-CLICK UNIFIED "MAKE DUBBING" (SCAN -> CLEAN -> TRANSLATE -> VOICE -> PREVIEW)
     # =========================================================================
+    def _show_make_dubbing_menu(self, pos):
+        menu = QMenu(self)
+        menu.setStyleSheet("""
+            QMenu { background: #181B21; color: #F1F5F9; border: 1px solid #2C323C; border-radius: 6px; padding: 4px; }
+            QMenu::item { padding: 6px 14px; border-radius: 4px; font-size: 11px; }
+            QMenu::item:selected { background: #20242C; color: #3B82F6; }
+        """)
+        kh = self.lang == "kh"
+        act_run = menu.addAction(
+            "🎬 Make Dubbing (ដំណើរការទាំងអស់ → ពិនិត្យមុន Export)" if kh
+            else "🎬 Make Dubbing (Run All Steps → Review Before Export)"
+        )
+        act_run.triggered.connect(lambda: self._run_make_dubbing_pipeline(force_rescan=False))
+
+        act_fresh = menu.addAction(
+            "🔄 ស្កេន និងធ្វើថ្មីទាំងអស់ពីដើម (Fresh Re-Scan All)" if kh
+            else "🔄 Fresh Re-Scan & Make Dubbing All Over"
+        )
+        act_fresh.triggered.connect(lambda: self._run_make_dubbing_pipeline(force_rescan=True))
+
+        menu.addSeparator()
+        act_s1 = menu.addAction("🔍 1. Scan ZH Only" if not kh else "🔍 ១. ស្កេនភាសាចិន (Scan ZH Only)")
+        act_s1.triggered.connect(self._run_extract)
+        act_s2 = menu.addAction("🧹 2. Clean Noise Only" if not kh else "🧹 ២. សម្អាតសំរាម (Clean Noise)")
+        act_s2.triggered.connect(self._run_clean_noise)
+        act_s3 = menu.addAction("🌐 3. Translate KH Only" if not kh else "🌐 ៣. បកប្រែជាខ្មែរ (Translate KH)")
+        act_s3.triggered.connect(lambda: self._run_translate(force_all=False))
+        act_s4 = menu.addAction("🎙️ 4. Generate Voice Only" if not kh else "🎙️ ៤. បង្កើតសំឡេងខ្មែរ (Generate Voice)")
+        act_s4.triggered.connect(lambda: self._run_dub_voice(force_all=False))
+
+        menu.addSeparator()
+        act_auto_exp = menu.addAction(
+            "🚀 1-Click Auto Dub + Export (.mp4)" if not kh
+            else "🚀 ដំណើរការទាំងអស់ និង Export ស្វ័យប្រវត្តិ (.mp4)"
+        )
+        act_auto_exp.triggered.connect(self._run_one_click_auto_pipeline)
+        menu.exec(self.btn_make_dubbing.mapToGlobal(pos))
+
+    def _execute_full_pre_export_steps(
+        self,
+        emit,
+        proj_id: int,
+        vid_path: str,
+        *,
+        cfg: dict,
+        force_rescan: bool = False,
+        apply_series_edits: bool = False,
+        ep_prefix: str = "",
+        base_pct: int = 0,
+        span_pct: int = 100,
+    ) -> dict:
+        """
+        Shared sequential pipeline runner:
+          [Step 1/5] Scan ZH (ASR / OCR / Hybrid)
+          [Step 2/5] Clean Noise & Fix Overlaps + Apply Series Voice Memory
+          [Step 3/5] Translate ZH -> Spoken Khmer + Cleanup residual Chinese
+          [Step 4/5] Generate Khmer Voices & Fit Actor Timing + QA Reports
+          [Step 5/5] Build Dubbed Preview Video (-c:v copy) ready for Review (stops before Export)
+        """
+        def _sub_emit(local_pct: int, text: str):
+            g_pct = min(99, base_pct + int((max(0, min(100, local_pct)) / 100.0) * span_pct))
+            emit(g_pct, f"{ep_prefix}{text}")
+
+        extract_mode = cfg["extract_mode"]
+        asr_mode = cfg["asr_mode"]
+        api_url = cfg["api_url"]
+        api_key = cfg["api_key"]
+        model = cfg["model"]
+        dub_style = cfg["dub_style"]
+        crop_y = cfg["crop_y"]
+        crop_h = cfg["crop_h"]
+        default_voice = cfg["default_voice"]
+        tts_speed_mult = cfg["tts_speed_mult"]
+        bgm_slider_vol = cfg["bgm_slider_vol"]
+        active_sp_id = cfg["active_sp_id"]
+
+        work_dir = Path(f"data/workspace/proj_{proj_id}")
+        work_dir.mkdir(parents=True, exist_ok=True)
+
+        if force_rescan:
+            with self.db.conn:
+                self.db.conn.execute("DELETE FROM segments WHERE project_id=?", (proj_id,))
+            clip_dir_old = work_dir / "tts"
+            if clip_dir_old.exists():
+                for wav_f in clip_dir_old.glob("*.wav"):
+                    try:
+                        wav_f.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+            for prev_f in work_dir.glob("preview_stream_*.mp4"):
+                try:
+                    prev_f.unlink(missing_ok=True)
+                except Exception:
+                    pass
+            (work_dir / "_tmp_preview.mp4").unlink(missing_ok=True)
+            (work_dir / "preview_muxed.mp4").unlink(missing_ok=True)
+
+        edits = self.db.get_project_edits(proj_id)
+
+        # Apply Series Profile glossary/edits/voice memory if active
+        prof = self.db.get_series_profile(active_sp_id) if active_sp_id > 0 else None
+        if prof:
+            g_list = prof.get("glossary") or []
+            if g_list:
+                tuples = [
+                    (str(g.get("src_term") or "").strip(), str(g.get("kh_term") or "").strip(), str(g.get("category") or "series"))
+                    for g in g_list if g.get("src_term") and g.get("kh_term")
+                ]
+                if tuples:
+                    self.db.bulk_upsert_glossary(tuples)
+            ep_preset = dict(prof.get("edits_preset") or {})
+            if prof.get("intro_path") and Path(prof["intro_path"]).exists():
+                ep_preset["intro_path"] = prof["intro_path"]
+                ep_preset.setdefault("intro_enabled", 1)
+            if prof.get("outro_path") and Path(prof["outro_path"]).exists():
+                ep_preset["outro_path"] = prof["outro_path"]
+                ep_preset.setdefault("outro_enabled", 1)
+            if ep_preset and apply_series_edits:
+                self.db.update_project_edits(proj_id, edits_dict=ep_preset)
+                edits = self.db.get_project_edits(proj_id)
+
+        # --- [Step 1/5] Scan Chinese Dialogue ---
+        if self._cancel_event.is_set():
+            raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 1/5។")
+        existing = self.db.get_segments(proj_id)
+        if not existing:
+            _sub_emit(5, "[Step 1/5] កំពុងស្រង់សំឡេង / អត្ថបទចិន + Actor VAD (Scan ZH)...")
+            if extract_mode == "hybrid":
+                from core.ocr_scanner import SubtitleOCRScanner
+                from core.transcriber import SpeechTranscriber
+                items = LongVideoStreamEngine.stream_hybrid_long_video(
+                    video_path=vid_path,
+                    work_dir=str(work_dir),
+                    scanner=SubtitleOCRScanner(),
+                    transcriber=SpeechTranscriber(),
+                    mode="local" if asr_mode == 0 else "api",
+                    api_cfg={"api_key": api_key, "base_url": api_url, "whisper_model": "base"},
+                    fps=2,
+                    crop_ratio=crop_h,
+                    crop_y_offset=crop_y,
+                    progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.22), f"[Step 1/5] {m}"),
+                    stop_event=self._cancel_event,
+                )
+            elif extract_mode == "voice":
+                from core.transcriber import SpeechTranscriber
+                asr = SpeechTranscriber()
+                items = LongVideoStreamEngine.stream_voice_long_video(
+                    video_path=vid_path,
+                    work_dir=str(work_dir),
+                    transcriber=asr,
+                    mode="local" if asr_mode == 0 else "api",
+                    api_cfg={"api_key": api_key, "base_url": api_url, "whisper_model": "base"},
+                    progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.22), f"[Step 1/5] {m}"),
+                    stop_event=self._cancel_event,
+                )
+            else:
+                from core.ocr_scanner import SubtitleOCRScanner
+                scanner = SubtitleOCRScanner()
+                items = LongVideoStreamEngine.stream_ocr_long_video(
+                    video_path=vid_path,
+                    work_dir=str(work_dir),
+                    scanner=scanner,
+                    fps=2,
+                    crop_ratio=crop_h,
+                    crop_y_offset=crop_y,
+                    progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.22), f"[Step 1/5] {m}"),
+                    stop_event=self._cancel_event,
+                )
+            self.db.insert_segments(proj_id, items)
+        else:
+            _sub_emit(24, f"[Step 1/5] មានអត្ថបទចិនស្រាប់ ({len(existing)} ជួរ) — បន្តទៅជំហានបន្ទាប់...")
+
+        # --- [Step 2/5] Clean Noise & Fix Overlaps ---
+        if self._cancel_event.is_set():
+            raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 2/5។")
+        _sub_emit(28, "[Step 2/5] កំពុងសម្អាតជួរសំរាម & Watermark (Clean Noise)...")
+        removed = self.db.clean_noise_segments(proj_id)
+        self.db.fix_all_overlaps(proj_id)
+        if prof and prof.get("default_voice_map"):
+            self._apply_series_voice_memory_to_segments(proj_id, prof["default_voice_map"])
+        _sub_emit(32, f"[Step 2/5] សម្អាតរួចរាល់ (លុប {removed} ជួរសំរាម)...")
+
+        # --- [Step 3/5] Translate to Natural Khmer ---
+        if self._cancel_event.is_set():
+            raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 3/5។")
+        segs = self.db.get_segments(proj_id)
+        pending_tr = [s for s in segs if (s.get("zh_text") or "").strip() and not re.search(r"[\u1780-\u17ff]", s.get("kh_text") or "")]
+        from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
+        if pending_tr:
+            _sub_emit(34, f"[Step 3/5] កំពុងបកប្រែ ចិន → ខ្មែរធម្មជាតិ ({len(pending_tr)} ជួរ)...")
+            is_mp_oneclick = dub_style in ("multi_pass", "legacy_multi_pass")
+            if active_sp_id > 0:
+                self._seed_project_bible_from_series(proj_id, active_sp_id)
+            translator = ZHtoKHTranslator(
+                api_key=api_key, base_url=api_url, model=model,
+                glossary=self.db.get_glossary(),
+                dub_style="literal" if is_mp_oneclick else dub_style,
+            )
+
+            def _save_chunk(chunk_map: dict):
+                for sid, kht in chunk_map.items():
+                    ck = strip_chinese_from_khmer(kht) if kht else ""
+                    if ck and re.search(r"[\u1780-\u17ff]", ck):
+                        self.db.update_segment(sid, kh_text=ck, status="Ready", tts_audio_path="")
+
+            if is_mp_oneclick:
+                eng_ovr = "legacy" if dub_style == "legacy_multi_pass" else None
+                enriched_tr = translator.translate_segments_multipass(
+                    pending_tr,
+                    progress_cb=lambda p, m="": _sub_emit(34 + int(p * 0.28), f"[Step 3/5] {m or f'Multi-Pass... {p}%'}"),
+                    batch_done_cb=_save_chunk,
+                    stop_event=self._cancel_event,
+                    checkpoint_dir=str(work_dir / "checkpoints"),
+                    engine_mode=eng_ovr,
+                    export_dir=str(work_dir / "reports"),
+                )
+                for row in enriched_tr:
+                    sid = int(row.get("id") or 0)
+                    ck = strip_chinese_from_khmer(row.get("kh_text") or "")
+                    if sid and ck and re.search(r"[\u1780-\u17ff]", ck):
+                        rev_st = "NEEDS REVIEW" if row.get("needs_review") else str(row.get("review_status") or "OK")
+                        notes = str(row.get("critic_notes") or "").strip()
+                        if not notes and (row.get("intent_en") or row.get("qa_flags")):
+                            parts = []
+                            if row.get("intent_en"):
+                                parts.append(f"Intent: {row['intent_en']}")
+                            if row.get("qa_flags"):
+                                parts.append(f"Flags: {', '.join(row['qa_flags'])}")
+                            notes = " | ".join(parts)
+                        self.db.update_segment(
+                            sid,
+                            kh_text=ck,
+                            literal_kh_text=str(row.get("literal_kh_text") or row.get("intent_en") or ""),
+                            critic_score=float(row.get("critic_score") or 8.0),
+                            critic_notes=notes,
+                            review_status=rev_st,
+                            status="Ready" if rev_st == "OK" else rev_st,
+                            tts_audio_path="",
+                        )
+            else:
+                res_tr = translator.translate_segments(
+                    pending_tr,
+                    progress_cb=lambda p: _sub_emit(34 + int(p * 0.28), f"[Step 3/5] បកប្រែខ្មែរ... {p}%"),
+                    batch_done_cb=_save_chunk,
+                    stop_event=self._cancel_event,
+                )
+                _save_chunk(res_tr)
+            if not self._cancel_event.is_set():
+                segs_chk = self.db.get_segments(proj_id)
+                if not any(bool((s.get("kh_text") or "").strip()) and re.search(r"[\u1780-\u17ff]", s.get("kh_text") or "") for s in segs_chk):
+                    err_tr = getattr(translator, "last_error", "") or "API Key / Model ឬអ៊ីនធឺណិតមានបញ្ហា"
+                    raise RuntimeError(f"ការបកប្រែនៅ Step 3/5 មិនមានអក្សរខ្មែរទេ ({err_tr})")
+        else:
+            _sub_emit(60, "[Step 3/5] អត្ថបទខ្មែរត្រូវបានបកប្រែរួចរាល់!")
+
+        # Clean any stray Chinese characters from Khmer column cleanly
+        zh_pat = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\u3000-\u303f\uff00-\uffef]")
+        for s in self.db.get_segments(proj_id):
+            raw_k = s.get("kh_text") or ""
+            if zh_pat.search(raw_k):
+                clean_k = strip_chinese_from_khmer(raw_k)
+                if clean_k and clean_k != raw_k:
+                    self.db.update_segment(s["id"], kh_text=clean_k)
+
+        self._sync_story_bible_to_project_and_speakers(proj_id, overwrite_segments=False)
+
+        # --- [Step 4/5] Synthesize Complete Uncut Khmer Voices & Fit Actor Timing ---
+        if self._cancel_event.is_set():
+            raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 4/5។")
+        from core.tts_engine import KhmerTTSEngine
+        from core.khmer_text_prep import KhmerTextPreparator
+        from core.dubbing_fitter import DubbingFitter, STTVerifier
+        from core.translators.multi_pass_translator import MultiPassKhmerTranslator
+        from core.dubbing_reports import DubbingReporter
+        tts = KhmerTTSEngine()
+        fitter = DubbingFitter(
+            tts_engine=tts,
+            verifier=STTVerifier(backend="auto", api_key=api_key),
+            translator_helper=MultiPassKhmerTranslator(
+                legacy_translator=ZHtoKHTranslator(api_key=api_key, base_url=api_url, model=model, glossary=self.db.get_glossary()),
+                glossary=self.db.get_glossary(),
+            ),
+        )
+        clip_dir = work_dir / "tts"
+        clip_dir.mkdir(parents=True, exist_ok=True)
+        segs = self.db.get_segments(proj_id)
+        total_s = max(1, len(segs))
+        done_cnt = [0]
+        auto_tasks = []
+        for seg in segs:
+            if self._cancel_event.is_set():
+                raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 4/5 — ទិន្នន័យត្រូវបានរក្សាទុក។")
+            clip_path = str(clip_dir / f"seg_{seg['id']}.wav")
+            dur_ms = max(250, int(seg["end_ms"]) - int(seg["start_ms"]))
+            kh_text = KhmerTextPreparator.clean_unicode(seg.get("kh_text") or "")
+            existing_wav = seg.get("tts_audio_path") or ""
+            needs_tts = (
+                seg.get("status") != "Voiced"
+                or not existing_wav
+                or not Path(existing_wav).exists()
+                or Path(existing_wav).stat().st_size <= 512
+            )
+            if needs_tts:
+                if not kh_text:
+                    tts.generate_fallback_clip(dur_ms, clip_path)
+                    self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced")
+                    done_cnt[0] += 1
+                else:
+                    chosen_v = seg.get("voice_override") or default_voice
+                    auto_tasks.append({
+                        "seg": seg,
+                        "voice_key": chosen_v,
+                        "out_wav": clip_path,
+                        "db": self.db,
+                        "speed_mult": tts_speed_mult,
+                        "dur_ms": dur_ms,
+                    })
+            else:
+                done_cnt[0] += 1
+
+        if auto_tasks:
+            import threading as _th
+            auto_db_lock = _th.Lock()
+
+            def _on_auto_dub_done(task_info, fit_res, _d, _t):
+                seg = task_info["seg"]
+                clip_path = task_info["out_wav"]
+                dur_ms = task_info["dur_ms"]
+                if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
+                    tts.generate_fallback_clip(dur_ms, clip_path)
+                rev_st = fit_res.get("status", "OK")
+                row_st = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
+                upd_kw = dict(
+                    tts_audio_path=clip_path,
+                    status=row_st,
+                    review_status=rev_st,
+                    stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
+                    fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
+                    stretch_ratio=float(fit_res.get("stretch_ratio", 1.0)),
+                    final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
+                    final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
+                )
+                if fit_res.get("rewritten_text"):
+                    upd_kw["kh_text"] = fit_res["rewritten_text"]
+                with auto_db_lock:
+                    self.db.update_segment(seg["id"], **upd_kw)
+                    done_cnt[0] += 1
+                    cur_s = done_cnt[0]
+                _sub_emit(62 + int((cur_s / total_s) * 26), f"[Step 4/5] ⚡ កំពុងបង្កើតសំឡេងខ្មែរ {cur_s}/{total_s}...")
+
+            fitter.synthesize_and_fit_batch(
+                auto_tasks,
+                cancel_event=self._cancel_event,
+                on_item_done=_on_auto_dub_done,
+            )
+
+        try:
+            DubbingReporter.write_reports(
+                segments=self.db.get_segments(proj_id),
+                out_dir=str(work_dir / "reports"),
+                original_video=vid_path,
+            )
+        except Exception:
+            pass
+
+        # --- [Step 5/5] Build Dubbed Preview Video Ready for Human Review (Stops Before Export) ---
+        if self._cancel_event.is_set():
+            raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 5/5។")
+        segs = self.db.get_segments(proj_id)
+        sfx_list = self.db.get_sfx_events(proj_id)
+        edits = self.db.get_project_edits(proj_id)
+        keep_bgm_only = bool(edits.get("keep_bgm_only", 0))
+        eff_bgm_vol = (max(0.20, bgm_slider_vol) if keep_bgm_only else 0.0)
+        if not keep_bgm_only:
+            edits["mute_original_audio"] = 1
+            edits["orig_volume"] = 0.0
+            self.db.update_project_edits(proj_id, orig_volume=0.0, mute_original_audio=1)
+
+        if vid_path and Path(vid_path).exists():
+            try:
+                _sub_emit(90, "[Step 5/5] កំពុងរៀបចំសំឡេងខ្មែរចូល Preview ដើម្បីត្រៀមពិនិត្យ...")
+                MediaEngine.build_fast_preview_video(
+                    vid_path,
+                    segs,
+                    str(work_dir / "_tmp_preview.mp4"),
+                    bgm_volume=eff_bgm_vol,
+                    voice_gain=2.2,
+                    edits=edits,
+                    sfx_events=sfx_list,
+                )
+            except Exception:
+                pass
+
+        return {
+            "segs": self.db.get_segments(proj_id),
+            "edits": edits,
+            "sfx_list": sfx_list,
+            "eff_bgm_vol": eff_bgm_vol,
+            "keep_bgm_only": keep_bgm_only,
+        }
+
+    def _collect_auto_pipeline_cfg(self) -> dict:
+        from config.settings import SubtitleSettings
+        from core.tts_engine import KhmerTTSEngine
+        ext_idx = self.extract_mode.currentIndex()
+        extract_mode = "hybrid" if ext_idx == 2 else ("ocr" if ext_idx == 1 else "voice")
+        asr_mode = int(self.db.get_setting("asr_mode", "0"))
+        api_url = self.db.get_setting("api_url", "https://text.pollinations.ai/openai").strip()
+        api_key = self.db.get_setting("api_key", "").strip()
+        model = self.db.get_setting("model", "openai").strip()
+        if not api_key and ("googleapis.com" in api_url.lower() or "openai.com" in api_url.lower()):
+            api_url = "https://text.pollinations.ai/openai"
+            model = "openai"
+        dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "multi_pass"
+        crop_y = int(self.db.get_setting("ocr_y_pct", "72")) / 100.0
+        crop_h = int(self.db.get_setting("ocr_h_pct", "28")) / 100.0
+        voice_label = self.db.get_setting("kh_voice_label", "Female (Sreymom)")
+        default_voice = KhmerTTSEngine.normalize_profile_key(DEFAULT_VOICES.get(voice_label, voice_label))
+        sub_cfg = SubtitleSettings.load()
+        return {
+            "extract_mode": extract_mode,
+            "asr_mode": asr_mode,
+            "api_url": api_url,
+            "api_key": api_key,
+            "model": model,
+            "dub_style": dub_style,
+            "crop_y": crop_y,
+            "crop_h": crop_h,
+            "default_voice": default_voice,
+            "tts_speed_mult": float(getattr(self, "tts_speed_mult", 1.0)),
+            "bgm_slider_vol": round(self.bgm_slider.value() / 100.0, 2),
+            "active_sp_id": int(getattr(self, "active_series_profile_id", 0) or 0),
+            "vocal_removal_engine": str(sub_cfg.get("vocal_removal_engine") or "FFmpeg Vocal Suppression"),
+            "auto_rate_sync": bool(sub_cfg.get("auto_rate_sync", True)),
+            "speaker_map": dict(sub_cfg.get("speaker_map") or {}),
+            "hardware_profile": str(sub_cfg.get("hardware_profile") or self.db.get_setting("hardware_profile", "high")),
+            "tts_engine": str(sub_cfg.get("tts_engine") or "Edge-TTS (Fast Online/Fallback)"),
+        }
+
+    def _run_make_dubbing_pipeline(self, force_rescan: bool = False):
+        """
+        1-Click Unified Pipeline ("Make Dubbing"):
+        Runs Scan ZH -> Clean Noise -> Translate KH -> Generate Voice & Fit -> Build Preview,
+        then STOPS cleanly so the user can review/edit and click Export Video afterwards.
+        """
+        if self.worker and self.worker.isRunning():
+            QMessageBox.information(self, "Ai Summarai", "កំពុងដំណើរការកិច្ចការមួយផ្សេងទៀត! សូមរង់ចាំ ឬចុច 'Stop' ជាមុនសិន។")
+            return
+
+        if not self.video_path or not Path(self.video_path).exists():
+            self._browse_video()
+            if not self.video_path or not Path(self.video_path).exists() or not self.project_id:
+                return
+
+        self._release_preview_audio_lock()
+        if hasattr(self, "video_editor") and hasattr(self.video_editor, "edits"):
+            self.video_editor._sync_ui_to_edits()
+            if self.project_id:
+                self._on_edits_changed(dict(self.video_editor.edits))
+
+        cfg = self._collect_auto_pipeline_cfg()
+        clip_markers = list(getattr(self, "_clip_markers", []) or [])
+        summary = {"count": 0, "keep_bgm_only": False}
+
+        def task(emit):
+            res = self._execute_full_pre_export_steps(
+                emit,
+                self.project_id,
+                self.video_path,
+                cfg=cfg,
+                force_rescan=force_rescan,
+                ep_prefix="",
+                base_pct=0,
+                span_pct=100,
+            )
+            summary["count"] = len(res["segs"])
+            summary["keep_bgm_only"] = res["keep_bgm_only"]
+            emit(100, f"✅ Make Dubbing រួចរាល់ ({summary['count']} ជួរ)! សូមពិនិត្យ រួចចុច Export។")
+            return (
+                f"✅ Make Dubbing បានបញ្ចប់គ្រប់ដំណាក់កាល ({summary['count']} ជួរ)! "
+                "សូមពិនិត្យ និងចុច Export Video តាមក្រោយ។"
+            )
+
+        def on_make_dub_done():
+            if not summary["keep_bgm_only"] and hasattr(self, "bgm_slider"):
+                self.bgm_slider.blockSignals(True)
+                self.bgm_slider.setValue(0)
+                self.bgm_slider.blockSignals(False)
+                self.lbl_bgm_val.setText("0%")
+                self.db.set_setting("bgm_volume_pct", "0")
+                if hasattr(self, "video_editor") and hasattr(self.video_editor, "edits"):
+                    self.video_editor.edits["orig_volume"] = 0.0
+                    self.video_editor.edits["mute_original_audio"] = 1
+                    self.video_editor.edits["dubbed_no_orig_audio"] = 1
+                    self.video_editor.set_original_volume(0)
+            self._apply_tmp_preview_to_player()
+            self._refresh_table()
+            segs = self.db.get_segments(self.project_id) if self.project_id else []
+            dur = MediaEngine.get_duration_ms(self.video_path) if (self.video_path and Path(self.video_path).exists()) else 60000
+            if segs:
+                dur = max(dur, int(segs[-1].get("end_ms") or 0) + 1000)
+            self.timeline_tracks.set_data(dur, segs, clip_markers=clip_markers)
+            if hasattr(self, "video_editor"):
+                self.video_editor.set_segments(segs)
+            self._update_button_states()
+            self._sync_workflow_snapshot()
+
+            kh = self.lang == "kh"
+            msg_title = "🎬 Make Dubbing Complete — Ready for Review"
+            msg_body = (
+                f"🎉 ដំណើរការ Make Dubbing ចប់គ្រប់ជំហានដោយជោគជ័យ ({len(segs)} ជួរ)!\n"
+                "ឥឡូវនេះអ្នកអាចពិនិត្យមើល និងស្តាប់ Preview កែពាក្យ/សំឡេង រួចចុច 'Export Video' ដើម្បីនាំចេញវីដេអូ។"
+                if kh else
+                f"🎉 Make Dubbing completed all steps ({len(segs)} lines)!\n"
+                "You can now review the script & preview player, then click 'Export Video' when ready."
+            )
+            QMessageBox.information(self, msg_title, msg_body)
+
+        self._run_worker(task, on_make_dub_done, stage_key="dub")
+
     def _run_one_click_auto_pipeline(self):
         """
-        Hands-free chained 5-stage pipeline:
-        [Step 1/5] Scan ZH -> [Step 2/5] Clean Noise -> [Step 3/5] Translate KH ->
-        [Step 4/5] Generate Voice -> [Step 5/5] Render & Export final .mp4 automatically.
+        Hands-free chained 5-stage pipeline + auto Export:
+        [Step 1/5 -> 4/5] Make Dubbing pre-export steps -> [Step 5/5] Render & Export final .mp4 automatically.
         """
         if self.worker and self.worker.isRunning():
             QMessageBox.information(self, "Ai Summarai", "កំពុងដំណើរការកិច្ចការមួយផ្សេងទៀត! សូមរង់ចាំ ឬចុច 'Stop' ជាមុនសិន។")
@@ -4878,320 +6056,40 @@ class MainWindow(QMainWindow):
             if not out_target_file.lower().endswith(".mp4"):
                 out_target_file += ".mp4"
 
-        # Release media player handles & sync live edits before background render
         self._release_preview_audio_lock()
         if hasattr(self, "video_editor") and hasattr(self.video_editor, "edits"):
             self.video_editor._sync_ui_to_edits()
             if self.project_id:
                 self._on_edits_changed(dict(self.video_editor.edits))
 
-        ext_idx = self.extract_mode.currentIndex()
-        extract_mode = "hybrid" if ext_idx == 2 else ("ocr" if ext_idx == 1 else "voice")
-        asr_mode = int(self.db.get_setting("asr_mode", "0"))
-        api_url = self.db.get_setting("api_url", "https://text.pollinations.ai/openai").strip()
-        api_key = self.db.get_setting("api_key", "").strip()
-        model = self.db.get_setting("model", "openai").strip()
-        if not api_key and ("googleapis.com" in api_url.lower() or "openai.com" in api_url.lower()):
-            api_url = "https://text.pollinations.ai/openai"
-            model = "openai"
-        dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "multi_pass"
-        crop_y = int(self.db.get_setting("ocr_y_pct", "72")) / 100.0
-        crop_h = int(self.db.get_setting("ocr_h_pct", "28")) / 100.0
-        voice_label = self.db.get_setting("kh_voice_label", "Female (Sreymom)")
-        default_voice = DEFAULT_VOICES.get(voice_label, "km-KH-SreymomNeural")
-        tts_speed_mult = float(getattr(self, "tts_speed_mult", 1.0))
-        bgm_slider_vol = round(self.bgm_slider.value() / 100.0, 2)
-        active_sp_id = int(getattr(self, "active_series_profile_id", 0) or 0)
+        cfg = self._collect_auto_pipeline_cfg()
+        extract_mode = cfg["extract_mode"]
         clip_markers = list(getattr(self, "_clip_markers", []) or [])
         result_holder = {"outputs": [], "last_proj_id": self.project_id, "last_video": self.video_path}
 
         def _process_single_project(emit, proj_id: int, vid_path: str, dest_mp4: str, ep_prefix: str = "", base_pct: int = 0, span_pct: int = 100):
+            pre_res = self._execute_full_pre_export_steps(
+                emit,
+                proj_id,
+                vid_path,
+                cfg=cfg,
+                force_rescan=False,
+                apply_series_edits=bool(batch_files),
+                ep_prefix=ep_prefix,
+                base_pct=base_pct,
+                span_pct=int(span_pct * 0.80),
+            )
+            if self._cancel_event.is_set():
+                raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 5/5។")
+
             def _sub_emit(local_pct: int, text: str):
                 g_pct = min(99, base_pct + int((max(0, min(100, local_pct)) / 100.0) * span_pct))
                 emit(g_pct, f"{ep_prefix}{text}")
 
-            work_dir = Path(f"data/workspace/proj_{proj_id}")
-            work_dir.mkdir(parents=True, exist_ok=True)
-            edits = self.db.get_project_edits(proj_id)
-
-            # Apply Series Profile glossary/edits/voice memory if active
-            prof = self.db.get_series_profile(active_sp_id) if active_sp_id > 0 else None
-            if prof:
-                g_list = prof.get("glossary") or []
-                if g_list:
-                    tuples = [
-                        (str(g.get("src_term") or "").strip(), str(g.get("kh_term") or "").strip(), str(g.get("category") or "series"))
-                        for g in g_list if g.get("src_term") and g.get("kh_term")
-                    ]
-                    if tuples:
-                        self.db.bulk_upsert_glossary(tuples)
-                ep_preset = dict(prof.get("edits_preset") or {})
-                if prof.get("intro_path") and Path(prof["intro_path"]).exists():
-                    ep_preset["intro_path"] = prof["intro_path"]
-                    ep_preset.setdefault("intro_enabled", 1)
-                if prof.get("outro_path") and Path(prof["outro_path"]).exists():
-                    ep_preset["outro_path"] = prof["outro_path"]
-                    ep_preset.setdefault("outro_enabled", 1)
-                if ep_preset and batch_files:
-                    self.db.update_project_edits(proj_id, edits_dict=ep_preset)
-                    edits = self.db.get_project_edits(proj_id)
-
-            # --- [Step 1/5] Scan Chinese Dialogue ---
-            if self._cancel_event.is_set():
-                raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 1/5។")
-            existing = self.db.get_segments(proj_id)
-            if not existing:
-                _sub_emit(5, "[Step 1/5] កំពុងស្រង់សំឡេង / អត្ថបទចិន + Actor VAD (Scan ZH)...")
-                if extract_mode == "hybrid":
-                    from core.ocr_scanner import SubtitleOCRScanner
-                    from core.transcriber import SpeechTranscriber
-                    items = LongVideoStreamEngine.stream_hybrid_long_video(
-                        video_path=vid_path,
-                        work_dir=str(work_dir),
-                        scanner=SubtitleOCRScanner(),
-                        transcriber=SpeechTranscriber(),
-                        mode="local" if asr_mode == 0 else "api",
-                        api_cfg={"api_key": api_key, "base_url": api_url, "whisper_model": "base"},
-                        fps=2,
-                        crop_ratio=crop_h,
-                        crop_y_offset=crop_y,
-                        progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.20), f"[Step 1/5] {m}"),
-                    )
-                elif extract_mode == "voice":
-                    from core.transcriber import SpeechTranscriber
-                    asr = SpeechTranscriber()
-                    items = LongVideoStreamEngine.stream_voice_long_video(
-                        video_path=vid_path,
-                        work_dir=str(work_dir),
-                        transcriber=asr,
-                        mode="local" if asr_mode == 0 else "api",
-                        api_cfg={"api_key": api_key, "base_url": api_url, "whisper_model": "base"},
-                        progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.20), f"[Step 1/5] {m}"),
-                    )
-                else:
-                    from core.ocr_scanner import SubtitleOCRScanner
-                    scanner = SubtitleOCRScanner()
-                    items = LongVideoStreamEngine.stream_ocr_long_video(
-                        video_path=vid_path,
-                        work_dir=str(work_dir),
-                        scanner=scanner,
-                        fps=2,
-                        crop_ratio=crop_h,
-                        crop_y_offset=crop_y,
-                        progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.20), f"[Step 1/5] {m}"),
-                    )
-                self.db.insert_segments(proj_id, items)
-            else:
-                _sub_emit(20, f"[Step 1/5] មានអត្ថបទចិនស្រាប់ ({len(existing)} ជួរ) — បន្តទៅជំហានបន្ទាប់...")
-
-            # --- [Step 2/5] Clean Noise & Fix Overlaps ---
-            if self._cancel_event.is_set():
-                raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 2/5។")
-            _sub_emit(26, "[Step 2/5] កំពុងសម្អាតជួរសំរាម & Watermark (Clean Noise)...")
-            removed = self.db.clean_noise_segments(proj_id)
-            self.db.fix_all_overlaps(proj_id)
-            if prof and prof.get("default_voice_map"):
-                self._apply_series_voice_memory_to_segments(proj_id, prof["default_voice_map"])
-            _sub_emit(30, f"[Step 2/5] សម្អាតរួចរាល់ (លុប {removed} ជួរសំរាម)...")
-
-            # --- [Step 3/5] Translate to Natural Khmer ---
-            if self._cancel_event.is_set():
-                raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 3/5។")
-            segs = self.db.get_segments(proj_id)
-            pending_tr = [s for s in segs if (s.get("zh_text") or "").strip() and not re.search(r"[\u1780-\u17ff]", s.get("kh_text") or "")]
-            if pending_tr:
-                _sub_emit(32, f"[Step 3/5] កំពុងបកប្រែ ចិន → ខ្មែរធម្មជាតិ ({len(pending_tr)} ជួរ)...")
-                from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
-                is_mp_oneclick = dub_style in ("multi_pass", "legacy_multi_pass")
-                translator = ZHtoKHTranslator(
-                    api_key=api_key, base_url=api_url, model=model,
-                    glossary=self.db.get_glossary(),
-                    dub_style="literal" if is_mp_oneclick else dub_style,
-                )
-
-                def _save_chunk(chunk_map: dict):
-                    for sid, kht in chunk_map.items():
-                        ck = strip_chinese_from_khmer(kht) if kht else ""
-                        if ck and re.search(r"[\u1780-\u17ff]", ck):
-                            self.db.update_segment(sid, kh_text=ck, status="Ready", tts_audio_path="")
-
-                if is_mp_oneclick:
-                    eng_ovr = "legacy" if dub_style == "legacy_multi_pass" else None
-                    enriched_tr = translator.translate_segments_multipass(
-                        pending_tr,
-                        progress_cb=lambda p, m="": _sub_emit(32 + int(p * 0.22), f"[Step 3/5] {m or f'Multi-Pass... {p}%'}"),
-                        batch_done_cb=_save_chunk,
-                        stop_event=self._cancel_event,
-                        checkpoint_dir=str(work_dir / "checkpoints"),
-                        engine_mode=eng_ovr,
-                        export_dir=str(work_dir / "reports"),
-                    )
-                    for row in enriched_tr:
-                        sid = int(row.get("id") or 0)
-                        ck = strip_chinese_from_khmer(row.get("kh_text") or "")
-                        if sid and ck and re.search(r"[\u1780-\u17ff]", ck):
-                            rev_st = "NEEDS REVIEW" if row.get("needs_review") else str(row.get("review_status") or "OK")
-                            notes = str(row.get("critic_notes") or "").strip()
-                            if not notes and (row.get("intent_en") or row.get("qa_flags")):
-                                parts = []
-                                if row.get("intent_en"):
-                                    parts.append(f"Intent: {row['intent_en']}")
-                                if row.get("qa_flags"):
-                                    parts.append(f"Flags: {', '.join(row['qa_flags'])}")
-                                notes = " | ".join(parts)
-                            self.db.update_segment(
-                                sid,
-                                kh_text=ck,
-                                literal_kh_text=str(row.get("literal_kh_text") or row.get("intent_en") or ""),
-                                critic_score=float(row.get("critic_score") or 8.0),
-                                critic_notes=notes,
-                                review_status=rev_st,
-                                status="Ready" if rev_st == "OK" else rev_st,
-                                tts_audio_path="",
-                            )
-                else:
-                    res_tr = translator.translate_segments(
-                        pending_tr,
-                        progress_cb=lambda p: _sub_emit(32 + int(p * 0.22), f"[Step 3/5] បកប្រែខ្មែរ... {p}%"),
-                        batch_done_cb=_save_chunk,
-                        stop_event=self._cancel_event,
-                    )
-                    _save_chunk(res_tr)
-                if not self._cancel_event.is_set():
-                    segs_chk = self.db.get_segments(proj_id)
-                    if not any(bool((s.get("kh_text") or "").strip()) and re.search(r"[\u1780-\u17ff]", s.get("kh_text") or "") for s in segs_chk):
-                        err_tr = getattr(translator, "last_error", "") or "API Key / Model ឬអ៊ីនធឺណិតមានបញ្ហា"
-                        raise RuntimeError(f"ការបកប្រែនៅ Step 3/5 មិនមានអក្សរខ្មែរទេ ({err_tr})")
-            else:
-                _sub_emit(54, "[Step 3/5] អត្ថបទខ្មែរត្រូវបានបកប្រែរួចរាល់!")
-
-            # --- [Step 4/5] Synthesize Complete Uncut Khmer Voices & Fit Actor Timing ---
-            if self._cancel_event.is_set():
-                raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 4/5។")
-            from core.tts_engine import KhmerTTSEngine
-            from core.khmer_text_prep import KhmerTextPreparator
-            from core.dubbing_fitter import DubbingFitter, STTVerifier
-            from core.translators.multi_pass_translator import MultiPassKhmerTranslator
-            from core.dubbing_reports import DubbingReporter
-            from core.translator import ZHtoKHTranslator
-            tts = KhmerTTSEngine()
-            fitter = DubbingFitter(
-                tts_engine=tts,
-                verifier=STTVerifier(backend="auto", api_key=api_key),
-                translator_helper=MultiPassKhmerTranslator(
-                    legacy_translator=ZHtoKHTranslator(api_key=api_key, base_url=api_url, model=model, glossary=self.db.get_glossary()),
-                    glossary=self.db.get_glossary(),
-                ),
-            )
-            clip_dir = work_dir / "tts"
-            clip_dir.mkdir(parents=True, exist_ok=True)
-            segs = self.db.get_segments(proj_id)
-            total_s = max(1, len(segs))
-            done_cnt = [0]
-            auto_tasks = []
-            for seg in segs:
-                if self._cancel_event.is_set():
-                    raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 4/5 — ទិន្នន័យត្រូវបានរក្សាទុក។")
-                clip_path = str(clip_dir / f"seg_{seg['id']}.wav")
-                dur_ms = max(250, int(seg["end_ms"]) - int(seg["start_ms"]))
-                kh_text = KhmerTextPreparator.clean_unicode(seg.get("kh_text") or "")
-                existing_wav = seg.get("tts_audio_path") or ""
-                needs_tts = (
-                    seg.get("status") != "Voiced"
-                    or not existing_wav
-                    or not Path(existing_wav).exists()
-                    or Path(existing_wav).stat().st_size <= 512
-                )
-                if needs_tts:
-                    if not kh_text:
-                        tts.generate_fallback_clip(dur_ms, clip_path)
-                        self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced")
-                        done_cnt[0] += 1
-                    else:
-                        chosen_v = seg.get("voice_override") or default_voice
-                        auto_tasks.append({
-                            "seg": seg,
-                            "voice_key": chosen_v,
-                            "out_wav": clip_path,
-                            "db": self.db,
-                            "speed_mult": tts_speed_mult,
-                            "dur_ms": dur_ms,
-                        })
-                else:
-                    done_cnt[0] += 1
-
-            if auto_tasks:
-                import threading as _th
-                auto_db_lock = _th.Lock()
-
-                def _on_auto_dub_done(task_info, fit_res, _d, _t):
-                    seg = task_info["seg"]
-                    clip_path = task_info["out_wav"]
-                    dur_ms = task_info["dur_ms"]
-                    if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
-                        tts.generate_fallback_clip(dur_ms, clip_path)
-                    rev_st = fit_res.get("status", "OK")
-                    row_st = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
-                    upd_kw = dict(
-                        tts_audio_path=clip_path,
-                        status=row_st,
-                        review_status=rev_st,
-                        stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
-                        fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
-                        stretch_ratio=float(fit_res.get("stretch_ratio", 1.0)),
-                        final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
-                        final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
-                    )
-                    if fit_res.get("rewritten_text"):
-                        upd_kw["kh_text"] = fit_res["rewritten_text"]
-                    with auto_db_lock:
-                        self.db.update_segment(seg["id"], **upd_kw)
-                        done_cnt[0] += 1
-                        cur_s = done_cnt[0]
-                    _sub_emit(55 + int((cur_s / total_s) * 23), f"[Step 4/5] ⚡ Parallel Dubbing {cur_s}/{total_s}...")
-
-                fitter.synthesize_and_fit_batch(
-                    auto_tasks,
-                    cancel_event=self._cancel_event,
-                    on_item_done=_on_auto_dub_done,
-                )
-
-            try:
-                DubbingReporter.write_reports(
-                    segments=self.db.get_segments(proj_id),
-                    out_dir=str(work_dir / "reports"),
-                    original_video=vid_path,
-                    dubbed_video=dest_mp4,
-                )
-            except Exception:
-                pass
-
-            # --- [Step 5/5] Render & Export Final .mp4 ---
-            if self._cancel_event.is_set():
-                raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 5/5។")
-            segs = self.db.get_segments(proj_id)
-            sfx_list = self.db.get_sfx_events(proj_id)
-            edits = self.db.get_project_edits(proj_id)
-            keep_bgm_only = bool(edits.get("keep_bgm_only", 0))
-            eff_bgm_vol = (max(0.20, bgm_slider_vol) if keep_bgm_only else 0.0)
-            if not keep_bgm_only:
-                edits["mute_original_audio"] = 1
-
-            # Sync dubbed Khmer audio into Preview file so Preview player stays ready after 1-Click Auto
-            if vid_path and Path(vid_path).exists():
-                try:
-                    _sub_emit(78, "[Step 4/5] កំពុងបន្ថែមសំឡេងខ្មែរចូល Preview...")
-                    MediaEngine.build_fast_preview_video(
-                        vid_path,
-                        segs,
-                        str(work_dir / "_tmp_preview.mp4"),
-                        bgm_volume=eff_bgm_vol,
-                        voice_gain=2.2,
-                        edits=edits,
-                        sfx_events=sfx_list,
-                    )
-                except Exception:
-                    pass
+            segs = pre_res["segs"]
+            sfx_list = pre_res["sfx_list"]
+            edits = pre_res["edits"]
+            eff_bgm_vol = pre_res["eff_bgm_vol"]
 
             _sub_emit(80, "[Step 5/5] កំពុង Render និង Export វីដេអូសម្រេច (.mp4)...")
             if is_split_mode and not batch_files and out_target_dir:
@@ -5887,6 +6785,8 @@ class MainWindow(QMainWindow):
         if self.project_id:
             self.db.update_project_edits(self.project_id, auto_blur_chinese=1 if is_active else 0)
             self.db.save_project_edits(self.project_id, self.video_editor.edits)
+        self._sync_db_to_inspector_and_controls()
+        self._sync_workflow_snapshot()
         state_txt = "បើក (ON)" if is_active else "បិទ (OFF)"
         self.status_lbl.setText(f"🌫 Auto Blur Chinese: {state_txt}")
 
@@ -5916,12 +6816,10 @@ class MainWindow(QMainWindow):
             if zh_pattern.search(raw_kh):
                 clean_kh = strip_chinese_from_khmer(raw_kh)
                 if clean_kh != raw_kh:
-                    self.db.update_segment(sid, kh_text=clean_kh)
+                    self.db.update_segment(sid, kh_text=clean_kh, tts_audio_path="")
                     cleaned_count += 1
 
-        self._refresh_table()
-        if hasattr(self, "video_editor"):
-            self.video_editor.set_segments(self.db.get_segments(self.project_id))
+        self._sync_all_views()
 
         if cleaned_count > 0:
             QMessageBox.information(
@@ -5968,10 +6866,6 @@ class MainWindow(QMainWindow):
                     hide = (v_key != "female")
                 elif f_val == "male":
                     hide = (v_key != "male")
-                elif f_val == "inner_thought":
-                    hide = (v_key != "inner_thought")
-                elif f_val == "phone_call":
-                    hide = (v_key != "phone_call")
 
                 self.table.setRowHidden(r, hide)
         finally:
@@ -6021,20 +6915,15 @@ class MainWindow(QMainWindow):
 
         for key, info in all_profiles.items():
             k_lower = key.lower()
-            dot = "🔵 " if ("male" in k_lower or "boy" in k_lower or "piseth" in k_lower) else (
-                "🌸 " if ("female" in k_lower or "girl" in k_lower or "sreymom" in k_lower) else (
-                    "🟣 " if ("thought" in k_lower or "whisper" in k_lower) else "🎙️ "
-                )
+            dot = "🌸 " if ("female" in k_lower or "girl" in k_lower or "sreymom" in k_lower) else (
+                "🔵 " if ("male" in k_lower or "boy" in k_lower or "piseth" in k_lower) else "🎙️ "
             )
             combo.addItem(f"{dot}{info.get(label_field, key)}", key)
 
-        # គាំទ្រទិន្នន័យចាស់ៗក្នុង Database
-        if selected_key in ("km-KH-SreymomNeural", "girl", "old_female"):
-            selected_key = "female"
-        elif selected_key in ("km-KH-PisethNeural", "boy", "old_male"):
-            selected_key = "male"
-        elif selected_key == "distant_call":
-            selected_key = "inner_thought"
+        # គាំទ្រទិន្នន័យចាស់ៗក្នុង Database ដោយប្តូរទៅ Female ឬ Male តែប៉ុណ្ណោះ (រក្សា '' ជា Default)
+        if selected_key:
+            from core.tts_engine import KhmerTTSEngine as _TTSNorm
+            selected_key = _TTSNorm.normalize_profile_key(selected_key)
 
         idx = combo.findData(selected_key)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
@@ -6348,16 +7237,7 @@ class MainWindow(QMainWindow):
 
         def after_replace():
             self._apply_tmp_preview_to_player()
-            self._update_button_states()
-            self._refresh_table()
-            segs_after = self.db.get_segments(self.project_id) if self.project_id else []
-            dur_a = MediaEngine.get_duration_ms(self.video_path) if (self.video_path and Path(self.video_path).exists()) else 60000
-            if segs_after:
-                dur_a = max(dur_a, int(segs_after[-1].get("end_ms") or 0) + 1000)
-            self.timeline_tracks.set_data(dur_a, segs_after, clip_markers=getattr(self, "_clip_markers", []))
-            if hasattr(self, "video_editor"):
-                self.video_editor.set_segments(segs_after)
-            self._sync_workflow_snapshot()
+            self._sync_all_views()
             if auto_play:
                 self._play_single_line(seg_id)
 
@@ -6384,30 +7264,11 @@ class MainWindow(QMainWindow):
         from core.tts_engine import KhmerTTSEngine
         all_profiles = KhmerTTSEngine.get_all_voice_profiles(self.db)
 
-        # Basic voices
-        for key in ("female", "male", "inner_thought", "phone_call"):
+        # Basic voices (Male / Female only)
+        for key in ("female", "male"):
             if key in all_profiles:
                 act = voice_menu.addAction(all_profiles[key][label_field])
                 act.triggered.connect(lambda _, k=key, rows=selected_rows: self._bulk_set_voice(rows, k))
-
-        # Human Presets Submenu
-        human_menu = voice_menu.addMenu("👤 សំឡេងមនុស្សពិត (10 Presets)" if kh else "👤 Human Presets")
-        for key, info in all_profiles.items():
-            if info.get("is_human"):
-                act = human_menu.addAction(info[label_field])
-                act.triggered.connect(lambda _, k=key, rows=selected_rows: self._bulk_set_voice(rows, k))
-
-        # Cloned Voices Submenu
-        clone_menu = voice_menu.addMenu("✨ សំឡេងក្លូនផ្ទាល់ខ្លួន (Cloned)" if kh else "✨ Cloned Voices")
-        has_cloned = False
-        for key, info in all_profiles.items():
-            if info.get("is_cloned"):
-                has_cloned = True
-                act = clone_menu.addAction(info[label_field])
-                act.triggered.connect(lambda _, k=key, rows=selected_rows: self._bulk_set_voice(rows, k))
-        if not has_cloned:
-            act_none = clone_menu.addAction("— មិនទាន់មាន (ចុច Voice Clone ដើម្បីបង្កើត) —" if kh else "— No Cloned Voices —")
-            act_none.setEnabled(False)
 
         menu.addSeparator()
 
@@ -6491,12 +7352,7 @@ class MainWindow(QMainWindow):
         if not self.project_id:
             return
         extra = self.db.auto_split_long_segments(self.project_id, max_chars=12, max_duration_ms=3800)
-        self._refresh_table()
-        segs = self.db.get_segments(self.project_id)
-        total_ms = self.video_editor.player.duration() or 60000
-        if segs:
-            total_ms = max(total_ms, segs[-1]["end_ms"] + 1000)
-        self.timeline_tracks.set_data(total_ms, segs)
+        self._sync_all_views()
         if extra > 0:
             msg = f"✂️ បានកាត់បំបែកប្រយោគវែងៗបង្កើតបានចំនួន {extra} ជួរខ្លីៗបន្ថែមរួចរាល់!" if self.lang == "kh" else f"✂️ Split long sentences into {extra} additional short lines!"
         else:
@@ -6513,7 +7369,7 @@ class MainWindow(QMainWindow):
                     "UPDATE segments SET voice_override=?, tts_audio_path='', status='Edited' WHERE id=?",
                     (voice_key, sid),
                 )
-        self._refresh_table()
+        self._sync_all_views()
         self.status_lbl.setText(
             f"បានប្តូរសំឡេងចំនួន {len(seg_ids)} ជួររួចរាល់! ចុច '៤. បង្កើតសំឡេងខ្មែរ' ដើម្បីផលិតសំឡេងថ្មី។"
         )
@@ -6532,7 +7388,7 @@ class MainWindow(QMainWindow):
         if not seg_ids:
             return
         self.db.delete_segments(seg_ids)
-        self._refresh_table()
+        self._sync_all_views()
 
     def _on_row_clicked(self, row: int, _col: int):
         if not self.project_id:
@@ -6560,16 +7416,18 @@ class MainWindow(QMainWindow):
                 new_start = int(float(parts[0].strip()) * 1000)
                 new_end = int(float(parts[1].strip()) * 1000)
                 if new_end > new_start >= 0:
-                    self.db.update_segment(seg_id, start_ms=new_start, end_ms=new_end, status="Edited")
+                    self.db.update_segment(seg_id, start_ms=new_start, end_ms=new_end, status="Edited", tts_audio_path="")
                     state_item = self.table.item(row, 6)
                     if state_item:
                         self.table.blockSignals(True)
                         self._style_state_item(state_item, "Edited")
                         self.table.blockSignals(False)
+                    self._sync_timeline_and_preview_only()
             except Exception:
                 pass
         elif item.column() == 2:
             self.db.update_segment(seg_id, zh_text=item.text())
+            self._sync_timeline_and_preview_only()
         elif item.column() == 3:
             raw_kh = item.text().strip()
             from core.translator import strip_chinese_from_khmer
@@ -6595,9 +7453,22 @@ class MainWindow(QMainWindow):
                 self.table.blockSignals(True)
                 self._style_state_item(state_item, "Edited")
                 self.table.blockSignals(False)
-            if hasattr(self, "video_editor"):
-                self.video_editor.set_segments(self.db.get_segments(self.project_id))
-            self._update_button_states()
+            self._sync_timeline_and_preview_only()
             btn_play = self.table.cellWidget(row, 5)
             if btn_play:
                 btn_play.setEnabled(bool(new_kh))
+
+    def _sync_timeline_and_preview_only(self) -> None:
+        """Refresh Timeline, VideoPreviewEditor subtitles, buttons & Workflow snapshot without rebuilding Table widgets mid-edit."""
+        if not self.project_id:
+            return
+        segs = self.db.get_segments(self.project_id)
+        total_ms = self.video_editor.player.duration() or 60000
+        if segs:
+            total_ms = max(total_ms, int(segs[-1].get("end_ms") or 0) + 1000)
+        if hasattr(self, "timeline_tracks"):
+            self.timeline_tracks.set_data(total_ms, segs, clip_markers=getattr(self, "_clip_markers", []))
+        if hasattr(self, "video_editor"):
+            self.video_editor.set_segments(segs)
+        self._update_button_states()
+        self._sync_workflow_snapshot()

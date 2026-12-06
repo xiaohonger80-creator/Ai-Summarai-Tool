@@ -35,97 +35,43 @@ class KhmerTTSEngine:
             "rate": "+0%",
             "fx": "",
         },
-        "inner_thought": {
-            "label_en": "Inner Thought",
-            "label_kh": "សំឡេងក្នុងចិត្ត",
-            "voice": "km-KH-SreymomNeural",
-            "pitch": "-4Hz",
-            "rate": "-2%",
-            "fx": "aecho=0.8:0.88:65:0.42,lowpass=f=4500",
-        },
-        "phone_call": {
-            "label_en": "Phone Call",
-            "label_kh": "សំឡេងទូរស័ព្ទ",
-            "voice": "km-KH-PisethNeural",
-            "pitch": "+2Hz",
-            "rate": "+4%",
-            "fx": "highpass=f=360,lowpass=f=3200,acompressor=threshold=-18dB:ratio=4:attack=10:release=100",
-        },
-        "somleng_female": {
-            "label_en": "Somleng Khmer Female (Telecom)",
-            "label_kh": "Somleng នារី (Khmer Telecom)",
-            "voice": "km-KH-SreymomNeural",
-            "pitch": "+1Hz",
-            "rate": "+2%",
-            "fx": "highpass=f=120,lowpass=f=7500,acompressor=threshold=-16dB:ratio=3.5:attack=15:release=120",
-            "is_somleng": True,
-        },
-        "somleng_male": {
-            "label_en": "Somleng Khmer Male (Telecom)",
-            "label_kh": "Somleng បុរស (Khmer Telecom)",
-            "voice": "km-KH-PisethNeural",
-            "pitch": "-1Hz",
-            "rate": "+1%",
-            "fx": "highpass=f=100,lowpass=f=7200,acompressor=threshold=-16dB:ratio=3.5:attack=15:release=120",
-            "is_somleng": True,
-        },
     }
 
     VOICES = {
         "Female (Sreymom)": "female",
         "Male (Piseth)": "male",
-        "Somleng Khmer Female (Telecom)": "somleng_female",
-        "Somleng Khmer Male (Telecom)": "somleng_male",
     }
+
+    @staticmethod
+    def normalize_profile_key(profile_key: str) -> str:
+        """Normalize legacy/alias voice keys strictly to 'female' or 'male'."""
+        k = (profile_key or "").strip().lower()
+        if not k:
+            return "female"
+        if (
+            k in ("female", "km-kh-sreymomneural", "girl", "old_female", "inner_thought", "somleng_female")
+            or "female" in k
+            or "sreymom" in k
+            or "girl" in k
+        ):
+            return "female"
+        if (
+            k in ("male", "km-kh-pisethneural", "boy", "old_male", "phone_call", "distant_call", "somleng_male")
+            or "male" in k
+            or "piseth" in k
+            or "boy" in k
+            or "andrew" in k
+            or "yunxi" in k
+        ):
+            return "male"
+        return "female"
 
     @classmethod
     def get_all_voice_profiles(cls, db=None) -> Dict[str, Dict[str, Any]]:
         """
-        ទាញយកបញ្ជីសំឡេងទាំងអស់រួមមាន៖
-        ១. សំឡេងគោល (Default Sreymom, Piseth, Inner Thought, Phone Call)
-        ២. សំឡេងមនុស្សពិត ១០ ប្រភេទ (Human Presets)
-        ៣. សំឡេងក្លូនផ្ទាល់ខ្លួនរបស់អ្នកប្រើប្រាស់ (User Cloned Voices ពី Database)
+        ទាញយកបញ្ជីសំឡេងបកប្រែ៖ រក្សាទុកតែសំឡេងមនុស្សស្រី (Female) និងមនុស្សប្រុស (Male) ប៉ុណ្ណោះ។
         """
-        profiles = dict(cls.VOICE_PROFILES)
-
-        # បន្ថែម 10 Human Presets
-        for p_key, p_val in VoiceCloneEngine.HUMAN_PRESETS.items():
-            profiles[p_key] = {
-                "label_en": p_val.get("name_en", p_key),
-                "label_kh": p_val.get("name", p_key),
-                "voice": p_val.get("base_voice", "km-KH-PisethNeural"),
-                "pitch": f"{p_val.get('pitch_shift', 0):+d}Hz",
-                "rate": "+0%",
-                "fx": p_val.get("fx", ""),
-                "is_human": True,
-            }
-
-        # បន្ថែម User Cloned Voices ពី Database
-        if db is not None:
-            try:
-                cloned = db.get_cloned_voices()
-                for cv in cloned:
-                    c_id = f"clone_{cv['id']}"
-                    fx = cv.get("fx") or VoiceCloneEngine.build_acoustic_filter(
-                        pitch_shift_hz=cv.get("pitch_shift", 0),
-                        formant_shift=cv.get("formant_shift", 1.0),
-                        warmth=cv.get("warmth", 1.2),
-                        brightness=cv.get("brightness", 1.1),
-                    )
-                    profiles[c_id] = {
-                        "label_en": f"👤 Clone: {cv['name']}",
-                        "label_kh": f"👤 សំឡេងក្លូន: {cv['name']}",
-                        "voice": cv.get("base_voice", "km-KH-PisethNeural"),
-                        "pitch": f"{cv.get('pitch_shift', 0):+d}Hz",
-                        "rate": "+0%",
-                        "fx": fx,
-                        "is_cloned": True,
-                        "api_voice_id": cv.get("api_voice_id", ""),
-                    }
-            except Exception as e:
-                print(f"[TTS Profiles Error] {e}")
-
-        return profiles
+        return {k: dict(v) for k, v in cls.VOICE_PROFILES.items()}
 
     @staticmethod
     def _clean_text(text: str) -> str:
@@ -192,20 +138,11 @@ class KhmerTTSEngine:
             self.generate_fallback_clip(target_ms, out_wav)
             return
 
-        # គាំទ្រសំឡេងចាស់ៗ
-        if profile_key in ("km-KH-PisethNeural", "boy", "old_male"):
-            profile_key = "male"
-        elif profile_key == "distant_call":
-            profile_key = "phone_call"
+        # បម្លែងកូនសោសំឡេងចាស់ៗទៅជា Male ឬ Female តែប៉ុណ្ណោះ
+        profile_key = self.normalize_profile_key(profile_key)
 
-        # ពិនិត្យមើលសំឡេងក្នុង Voice Profiles (Default, Human Presets, Cloned Voices)
         all_profiles = self.get_all_voice_profiles(db)
-        if profile_key in all_profiles:
-            cfg = all_profiles[profile_key]
-        elif profile_key in self.VOICE_PROFILES:
-            cfg = self.VOICE_PROFILES[profile_key]
-        else:
-            cfg = self.VOICE_PROFILES["female"]
+        cfg = all_profiles.get(profile_key) or self.VOICE_PROFILES.get(profile_key) or self.VOICE_PROFILES["female"]
 
         # ប្រសិនបើជាសំឡេងក្លូនតាម ElevenLabs API
         api_voice_id = cfg.get("api_voice_id", "")
@@ -395,10 +332,7 @@ class KhmerTTSEngine:
             ok = Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
             return {"ok": ok, "chunks_ok": len(valid_chunks) if ok else 0, "chunks_total": len(valid_chunks)}
 
-        if profile_key in ("km-KH-PisethNeural", "boy", "old_male"):
-            profile_key = "male"
-        elif profile_key == "distant_call":
-            profile_key = "phone_call"
+        profile_key = self.normalize_profile_key(profile_key)
 
         all_profiles = self.get_all_voice_profiles(db)
         cfg = all_profiles.get(profile_key) or self.VOICE_PROFILES.get(profile_key) or self.VOICE_PROFILES["female"]
