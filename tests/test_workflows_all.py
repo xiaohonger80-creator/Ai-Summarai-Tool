@@ -11,6 +11,7 @@ Regression & integration tests covering every end-to-end workflow fix:
 
 import ast
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -233,6 +234,11 @@ class WorkflowAllTests(unittest.TestCase):
             "core/translators/dub_fit.py",
             "core/translators/v2_pipeline.py",
             "core/translators/translation_v2_adapter.py",
+            "core/export_v2/audio_graph.py",
+            "core/export_v2/render_spec.py",
+            "core/export_v2/exporter_v2.py",
+            "core/media_engine.py",
+            "ui/video_editor.py",
             "ui/workflow_view.py",
             "ui/main_window.py",
         ):
@@ -329,6 +335,113 @@ class WorkflowAllTests(unittest.TestCase):
             self.assertEqual([s["kh_text"] for s in out_segs], ["ខ្មែរ 101", "ខ្មែរ 102", "ខ្មែរ 103"])
             self.assertEqual(len(adapter_saved), 3)
             self.assertTrue(strat.last_error and "API_KEY_INVALID" in strat.last_error)
+
+    def test_07_dub_voice_to_preview_and_export_600_clips(self):
+        import subprocess
+        import wave
+        import numpy as np
+        from core.media_engine import MediaEngine
+        from core.export_v2.render_spec import build_render_spec_from_project
+
+        c_flags = 0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+
+        def _measure_mp4_peak(mp4_path: Path, wav_out: Path) -> float:
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", str(mp4_path), "-vn", "-c:a", "pcm_s16le", "-ar", "16000", "-ac", "1", str(wav_out)],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=c_flags,
+            )
+            with wave.open(str(wav_out), "rb") as wf:
+                raw = wf.readframes(wf.getnframes())
+            pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            return float(np.max(np.abs(pcm))) if len(pcm) else 0.0
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            src_vid = td_p / "silent_src.mp4"
+            dub_wav = td_p / "seg_dub_sample_0001.wav"
+            # Silent source video (3s) + loud 660Hz dubbed WAV (0.5s)
+            subprocess.run(
+                ["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x240:d=3", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "3", "-c:v", "libx264", "-c:a", "aac", str(src_vid)],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=c_flags,
+            )
+            subprocess.run(
+                ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=f=660:d=0.5", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "1", str(dub_wav)],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=c_flags,
+            )
+
+            # 1. Verify RenderSpec prioritizes final_start_ms & auto-probes WAV duration
+            spec = build_render_spec_from_project(
+                video_path=str(src_vid),
+                segments=[{
+                    "id": 1,
+                    "start_ms": 100,
+                    "target_start_ms": 200,
+                    "final_start_ms": 450,
+                    "end_ms": 1400,
+                    "kh_text": "សួស្តី!",
+                    "tts_audio_path": str(dub_wav),
+                }],
+                edits={"dub_volume": "", "mute_original_audio": 1, "burn_subs": 0},
+                bgm_volume=0.0,
+            )
+            self.assertEqual(len(spec.dub_clips), 1)
+            self.assertEqual(spec.dub_clips[0].start_ms, 450)
+            self.assertGreater(spec.dub_clips[0].duration_ms, 300)
+
+            # 2. Verify 450 clips (exceeds 32KB Windows cmd limit without chunked pre-mix) succeed in Preview AND Export v2!
+            segs_many = [
+                {
+                    "id": i + 1,
+                    "start_ms": (i % 10) * 200,
+                    "final_start_ms": (i % 10) * 200,
+                    "end_ms": (i % 10) * 200 + 450,
+                    "kh_text": "សួស្តី",
+                    "tts_audio_path": str(dub_wav),
+                }
+                for i in range(450)
+            ]
+            prev_mp4 = td_p / "_tmp_preview.mp4"
+            built_prev = MediaEngine.build_fast_preview_video(
+                str(src_vid), segs_many, str(prev_mp4), bgm_volume=0.0, edits={"mute_original_audio": 1},
+            )
+            self.assertTrue(built_prev and Path(built_prev).exists() and Path(built_prev).stat().st_size > 1024)
+            prev_peak = _measure_mp4_peak(Path(built_prev), td_p / "prev_check.wav")
+            self.assertGreater(prev_peak, 0.05, f"Preview MP4 has silent audio! peak={prev_peak}")
+
+            exp_mp4 = td_p / "exported_dub.mp4"
+            MediaEngine.render_final_video(
+                video_path=str(src_vid),
+                segments=segs_many,
+                output_mp4=str(exp_mp4),
+                bgm_volume=0.0,
+                edits={"mute_original_audio": 1, "burn_subs": 0},
+                engine_mode="v2",
+                profile="fast_lowend",
+            )
+            self.assertTrue(exp_mp4.exists() and exp_mp4.stat().st_size > 1024)
+            exp_peak = _measure_mp4_peak(exp_mp4, td_p / "exp_check.wav")
+            self.assertGreater(exp_peak, 0.05, f"Exported MP4 has silent audio! peak={exp_peak}")
+
+            # 3. Verify MainWindow._apply_tmp_preview_to_player attaches dubbed preview onto VideoPreviewEditor
+            win = self._new_main_window(td_p)
+            try:
+                pid = win.db.create_project("DubPrevTest", str(src_vid), "voice")
+                win.project_id = pid
+                win.video_path = str(src_vid)
+                win.video_editor.load_video(str(src_vid), win.db.get_project_edits(pid), segs_many[:2], pre_wh=(320, 240), pre_dur_ms=3000)
+                wdir = Path(f"data/workspace/proj_{pid}")
+                wdir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(built_prev, wdir / "_tmp_preview.mp4")
+                win._apply_tmp_preview_to_player()
+                self.assertTrue(win.video_editor.has_dub_track)
+                self.assertTrue(win.video_editor.dubbed_preview_path)
+            finally:
+                try:
+                    win.video_editor.unload_video()
+                except Exception:
+                    pass
+                self._cleanup_window(win)
+                shutil.rmtree(f"data/workspace/proj_{pid}", ignore_errors=True)
 
 
 if __name__ == "__main__":

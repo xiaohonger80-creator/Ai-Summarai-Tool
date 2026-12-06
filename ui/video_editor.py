@@ -2181,7 +2181,7 @@ class VideoPreviewEditor(QWidget):
             self.audio_out.setMuted(vol <= 0.001)
             self.audio_out.setVolume(vol)
 
-    def set_dubbed_video_preview(self, preview_mp4_path: str):
+    def set_dubbed_video_preview(self, preview_mp4_path: str, force_reload: bool = False):
         """ប្តូរទៅចាក់វីដេអូដែលបានបញ្ចូលសំឡេងខ្មែររួច (Single-Stream Smooth Playback)"""
         pos = self.player.position()
         was_playing = self.player.playbackState() == QMediaPlayer.PlayingState
@@ -2198,12 +2198,18 @@ class VideoPreviewEditor(QWidget):
         target = preview_mp4_path if valid_prev else (
             self.original_video_path if (self.original_video_path and Path(self.original_video_path).exists()) else ""
         )
+        was_dub_track = bool(getattr(self, "has_dub_track", False))
         self.has_dub_track = is_dub
 
         if target and Path(target).exists():
             target_resolved = str(Path(target).resolve())
             current_src = self.player.source().toLocalFile()
-            if current_src and Path(current_src).resolve() == Path(target_resolved):
+            if (
+                not force_reload
+                and is_dub == was_dub_track
+                and current_src
+                and Path(current_src).resolve() == Path(target_resolved)
+            ):
                 # Already playing this source
                 return
 

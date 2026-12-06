@@ -29,8 +29,8 @@ import sys
 import tempfile
 import threading
 import time
-import wave
 import zipfile
+
 from pathlib import Path
 from unittest.mock import patch
 
@@ -556,7 +556,7 @@ class DeepTestRunner:
     # PHASE 4C: IN-APP GITHUB UPDATER, URL PARSING & SAFE EXTRACTION
     # ------------------------------------------------------------------
     def test_updater_safe_extraction(self):
-        from core.updater import InAppPackageUpdater, GITHUB_REPO_URL, GITHUB_MANIFEST_URL, get_updater_config
+        from core.updater import InAppPackageUpdater, GITHUB_REPO_URL, GITHUB_MANIFEST_URL, get_updater_config, get_effective_app_version
 
         # 1. Verify GitHub URL parsing, raw URL normalization & 0..9 decimal version rollover
         assert InAppPackageUpdater.bump_version("1.6.0") == "1.6.1"
@@ -580,16 +580,17 @@ class DeepTestRunner:
         assert cfg["update_provider"] == "github" and "github.com" in cfg["github_repo_url"]
         assert "drive.google.com" not in cfg["manifest_url"]
 
-        # 3. Verify GitHub manifest update detection (mocked v9.9.9 > current)
+        # 3. Verify GitHub manifest update detection (mocked next_ver > current effective version)
+        next_ver = InAppPackageUpdater.bump_version(get_effective_app_version())
         fake_manifest = json.dumps({
-            "version": "9.9.9",
+            "version": next_ver,
             "release_date": "2026-11-27",
             "download_url": raw_conv,
             "changelog": "• GitHub update test",
         }).encode("utf-8")
         with patch.object(InAppPackageUpdater, "_http_get_bytes", return_value=fake_manifest):
             upd = InAppPackageUpdater.check_for_updates(GITHUB_REPO_URL)
-        assert upd and upd["has_update"] is True and upd["remote_version"] == "9.9.9"
+        assert upd and upd["has_update"] is True and upd["remote_version"] == next_ver
 
         # 4. Verify safe .zip extraction (GitHub archive unwrap + data/ protection + admin_keygen block + Zip Slip)
         pkg_zip = self.tmp_dir / "mock_github_update.zip"

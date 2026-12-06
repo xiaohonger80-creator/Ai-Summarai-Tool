@@ -3459,7 +3459,15 @@ class MainWindow(QMainWindow):
             )
             dlg.exec()
             self._refresh_table()
+            segs_rev = self.db.get_segments(self.project_id) if self.project_id else []
+            dur_rev = MediaEngine.get_duration_ms(self.video_path) if (self.video_path and Path(self.video_path).exists()) else 60000
+            if segs_rev:
+                dur_rev = max(dur_rev, int(segs_rev[-1].get("end_ms") or 0) + 1000)
+            self.timeline_tracks.set_data(dur_rev, segs_rev, clip_markers=getattr(self, "_clip_markers", []))
+            if hasattr(self, "video_editor"):
+                self.video_editor.set_segments(segs_rev)
             self._update_button_states()
+            self._sync_workflow_snapshot()
         except Exception as e:
             QMessageBox.critical(self, "Review QA Error", f"មិនអាចបើកផ្ទាំង Review QA បានទេ: {e}")
 
@@ -3520,6 +3528,7 @@ class MainWindow(QMainWindow):
         tmp_mp4 = work_dir / "_tmp_preview.mp4"
         if tmp_mp4.exists() and tmp_mp4.stat().st_size > 1024:
             new_preview_path = work_dir / f"preview_stream_{int(time.time() * 1000)}.mp4"
+            used_fallback_same = False
             try:
                 shutil.move(str(tmp_mp4), str(new_preview_path))
             except Exception:
@@ -3527,10 +3536,12 @@ class MainWindow(QMainWindow):
                     shutil.copy2(str(tmp_mp4), str(new_preview_path))
                     tmp_mp4.unlink(missing_ok=True)
                 except Exception:
+                    self._release_preview_audio_lock()
                     new_preview_path = tmp_mp4
+                    used_fallback_same = True
 
             if new_preview_path.exists() and new_preview_path.stat().st_size > 1024:
-                self.video_editor.set_dubbed_video_preview(str(new_preview_path))
+                self.video_editor.set_dubbed_video_preview(str(new_preview_path), force_reload=used_fallback_same)
                 for old in work_dir.glob("preview_stream_*.mp4"):
                     if str(old.resolve()) != str(new_preview_path.resolve()):
                         try:
@@ -4025,45 +4036,65 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
 
+            preview_err_msg = [""]
+            edits_now = self.db.get_project_edits(self.project_id)
+            keep_bgm_only_flag = bool(edits_now.get("keep_bgm_only", 0))
+            eff_prev_bgm = max(0.35, round(self.bgm_slider.value() / 100.0, 2)) if keep_bgm_only_flag else 0.0
             if self.video_path and Path(self.video_path).exists():
                 emit(94, "កំពុងអាប់ដេតសំឡេងខ្មែរក្នុង Video Preview (-c:v copy)...")
                 try:
                     tmp_mp4 = str(Path(f"data/workspace/proj_{self.project_id}") / "_tmp_preview.mp4")
-                    MediaEngine.build_fast_preview_video(
+                    built_prev = MediaEngine.build_fast_preview_video(
                         self.video_path,
                         self.db.get_segments(self.project_id),
                         tmp_mp4,
-                        bgm_volume=0.0,
+                        bgm_volume=eff_prev_bgm,
                         voice_gain=2.2,
-                        edits=self.db.get_project_edits(self.project_id),
+                        edits=edits_now,
                         sfx_events=self.db.get_sfx_events(self.project_id),
                     )
+                    if not built_prev or not Path(built_prev).exists():
+                        preview_err_msg[0] = "Preview mux returned empty file"
                 except Exception as prev_err:
+                    preview_err_msg[0] = str(prev_err)
                     print(f"[Preview Warning] Failed to update preview: {prev_err}")
 
-            return tr(self.lang, "status_dub_done", count=generated_count[0])
+            base_msg = tr(self.lang, "status_dub_done", count=generated_count[0])
+            if preview_err_msg[0]:
+                return f"{base_msg} (⚠️ Preview Audio Sync Notice: {preview_err_msg[0][:120]})"
+            return base_msg
 
         def after_dub():
-            # បិទសំឡេងដើម (0%) ស្វ័យប្រវត្តិតាមការស្នើសុំ ធានាឮតែសំឡេងខ្មែរ 100% គ្មានសំឡេងចិនដើមលេចឮឡើយ
-            self.bgm_slider.blockSignals(True)
-            self.bgm_slider.setValue(0)
-            self.bgm_slider.blockSignals(False)
-            self.lbl_bgm_val.setText("0%")
-            self.db.set_setting("bgm_volume_pct", "0")
-            if hasattr(self, "video_editor") and hasattr(self.video_editor, "edits"):
-                self.video_editor.edits["orig_volume"] = 0.0
-                self.video_editor.edits["mute_original_audio"] = 1
-                self.video_editor.edits["dubbed_no_orig_audio"] = 1
-                self.video_editor.set_original_volume(0)
-            if self.project_id:
-                self.db.update_project_edits(self.project_id, orig_volume=0.0, mute_original_audio=1)
+            edits_after = self.db.get_project_edits(self.project_id) if self.project_id else {}
+            if not bool(edits_after.get("keep_bgm_only", 0)):
+                # បិទសំឡេងដើម (0%) ស្វ័យប្រវត្តិ ធានាឮតែសំឡេងខ្មែរ 100% គ្មានសំឡេងចិនដើមលេចឮឡើយ
+                self.bgm_slider.blockSignals(True)
+                self.bgm_slider.setValue(0)
+                self.bgm_slider.blockSignals(False)
+                self.lbl_bgm_val.setText("0%")
+                self.db.set_setting("bgm_volume_pct", "0")
+                if hasattr(self, "video_editor") and hasattr(self.video_editor, "edits"):
+                    self.video_editor.edits["orig_volume"] = 0.0
+                    self.video_editor.edits["mute_original_audio"] = 1
+                    self.video_editor.edits["dubbed_no_orig_audio"] = 1
+                    self.video_editor.set_original_volume(0)
+                if self.project_id:
+                    self.db.update_project_edits(self.project_id, orig_volume=0.0, mute_original_audio=1)
             self._apply_tmp_preview_to_player()
             self.table.blockSignals(True)
             self.table.clearContents()
             self.table.setRowCount(0)
             self.table.blockSignals(False)
             self._refresh_table()
+            fresh_segs = self.db.get_segments(self.project_id) if self.project_id else []
+            dur_d = MediaEngine.get_duration_ms(self.video_path) if (self.video_path and Path(self.video_path).exists()) else 60000
+            if fresh_segs:
+                dur_d = max(dur_d, int(fresh_segs[-1].get("end_ms") or 0) + 1000)
+            self.timeline_tracks.set_data(dur_d, fresh_segs, clip_markers=getattr(self, "_clip_markers", []))
+            if hasattr(self, "video_editor"):
+                self.video_editor.set_segments(fresh_segs)
             self._update_button_states()
+            self._sync_workflow_snapshot()
             if self.video_path and Path(self.video_path).exists():
                 self.btn_export.setEnabled(True)
 
@@ -5146,6 +5177,22 @@ class MainWindow(QMainWindow):
             if not keep_bgm_only:
                 edits["mute_original_audio"] = 1
 
+            # Sync dubbed Khmer audio into Preview file so Preview player stays ready after 1-Click Auto
+            if vid_path and Path(vid_path).exists():
+                try:
+                    _sub_emit(78, "[Step 4/5] កំពុងបន្ថែមសំឡេងខ្មែរចូល Preview...")
+                    MediaEngine.build_fast_preview_video(
+                        vid_path,
+                        segs,
+                        str(work_dir / "_tmp_preview.mp4"),
+                        bgm_volume=eff_bgm_vol,
+                        voice_gain=2.2,
+                        edits=edits,
+                        sfx_events=sfx_list,
+                    )
+                except Exception:
+                    pass
+
             _sub_emit(80, "[Step 5/5] កំពុង Render និង Export វីដេអូសម្រេច (.mp4)...")
             if is_split_mode and not batch_files and out_target_dir:
                 exported = MediaEngine.export_split_episodes(
@@ -5203,6 +5250,7 @@ class MainWindow(QMainWindow):
                 self.video_path = result_holder["last_video"]
                 self._set_short_filename(Path(self.video_path).name)
                 self.stack.setCurrentIndex(1)
+            self._apply_tmp_preview_to_player()
             self._refresh_table()
             segs = self.db.get_segments(self.project_id) if self.project_id else []
             dur = MediaEngine.get_duration_ms(self.video_path) if (self.video_path and Path(self.video_path).exists()) else 60000
@@ -5212,6 +5260,7 @@ class MainWindow(QMainWindow):
             if hasattr(self, "video_editor"):
                 self.video_editor.set_segments(segs)
             self._update_button_states()
+            self._sync_workflow_snapshot()
 
             outs = result_holder["outputs"]
             if outs:
@@ -5419,26 +5468,23 @@ class MainWindow(QMainWindow):
             live_edits = dict(self.video_editor.edits)
             self._on_edits_changed(live_edits)
 
-        # 3. រកមើលឯកសារ preview video ដែលមានសំឡេងខ្មែរស្រាប់
+        # 3. រកមើលឯកសារ preview video ដែលមានសំឡេងខ្មែរស្រាប់ (Prefer dubbed stream if already built)
         preview_path = ""
-        if hasattr(self, "video_editor") and hasattr(self.video_editor, "player"):
+        work_dir = Path(f"data/workspace/proj_{self.project_id}")
+        if (work_dir / "_tmp_preview.mp4").exists() and (work_dir / "_tmp_preview.mp4").stat().st_size > 1000:
+            preview_path = str(work_dir / "_tmp_preview.mp4")
+        else:
+            stream_files = sorted(work_dir.glob("preview_stream_*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True)
+            if stream_files and stream_files[0].exists() and stream_files[0].stat().st_size > 1000:
+                preview_path = str(stream_files[0])
+        if not preview_path and hasattr(self, "video_editor") and hasattr(self.video_editor, "player"):
             src_url = self.video_editor.player.source()
             if src_url.isValid() and src_url.isLocalFile():
                 candidate = src_url.toLocalFile()
                 if Path(candidate).exists() and Path(candidate).stat().st_size > 1000:
                     preview_path = candidate
-
         if not preview_path or not Path(preview_path).exists():
-            work_dir = Path(f"data/workspace/proj_{self.project_id}")
-            tmp_p = work_dir / "_tmp_preview.mp4"
-            if tmp_p.exists() and tmp_p.stat().st_size > 1000:
-                preview_path = str(tmp_p)
-            else:
-                stream_files = sorted(work_dir.glob("preview_stream_*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True)
-                if stream_files and stream_files[0].exists() and stream_files[0].stat().st_size > 1000:
-                    preview_path = str(stream_files[0])
-                else:
-                    preview_path = self.video_path
+            preview_path = self.video_path
 
         dlg = ExportVideoDialog(
             parent=self,
@@ -6280,11 +6326,38 @@ class MainWindow(QMainWindow):
                 fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
                 stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
             )
+            if self.video_path and Path(self.video_path).exists():
+                try:
+                    emit(88, "កំពុងអាប់ដេតសំឡេងខ្មែរថ្មីចូល Video Preview...")
+                    ed_now = self.db.get_project_edits(self.project_id)
+                    bgm_v = round(self.bgm_slider.value() / 100.0, 2) if hasattr(self, "bgm_slider") else 0.0
+                    if bool(ed_now.get("keep_bgm_only", 0)) and bgm_v <= 0.01:
+                        bgm_v = 0.35
+                    MediaEngine.build_fast_preview_video(
+                        self.video_path,
+                        self.db.get_segments(self.project_id),
+                        str(Path(f"data/workspace/proj_{self.project_id}") / "_tmp_preview.mp4"),
+                        bgm_volume=bgm_v,
+                        voice_gain=2.2,
+                        edits=ed_now,
+                        sfx_events=self.db.get_sfx_events(self.project_id),
+                    )
+                except Exception as prev_e:
+                    print(f"[Single Re-Dub Preview Warning] {prev_e}")
             return f"បានបង្កើតសំឡេងជួរ #{seg['seq_index']} រួចរាល់ ({rev_st})!"
 
         def after_replace():
+            self._apply_tmp_preview_to_player()
             self._update_button_states()
             self._refresh_table()
+            segs_after = self.db.get_segments(self.project_id) if self.project_id else []
+            dur_a = MediaEngine.get_duration_ms(self.video_path) if (self.video_path and Path(self.video_path).exists()) else 60000
+            if segs_after:
+                dur_a = max(dur_a, int(segs_after[-1].get("end_ms") or 0) + 1000)
+            self.timeline_tracks.set_data(dur_a, segs_after, clip_markers=getattr(self, "_clip_markers", []))
+            if hasattr(self, "video_editor"):
+                self.video_editor.set_segments(segs_after)
+            self._sync_workflow_snapshot()
             if auto_play:
                 self._play_single_line(seg_id)
 

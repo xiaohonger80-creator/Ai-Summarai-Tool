@@ -1874,16 +1874,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         mixed_wav = str(out_p.parent / "_preview_mixed_track.wav")
 
         from core.export_v2.capabilities import resolve_export_engine
+        v2_built = False
         if resolve_export_engine() == "v2" and not valid_sfx and not keep_bgm_only:
-            cls.build_preview_audio_v2(
-                video_path=video_path,
-                segments=valid,
-                edits=edits,
-                out_wav=mixed_wav,
-                bgm_volume=bgm_volume,
-                voice_gain=voice_gain if abs(voice_gain - 2.2) > 0.01 else 1.9,
-            )
-        else:
+            try:
+                cls.build_preview_audio_v2(
+                    video_path=video_path,
+                    segments=valid,
+                    edits=edits,
+                    out_wav=mixed_wav,
+                    bgm_volume=bgm_volume,
+                    voice_gain=voice_gain if abs(voice_gain - 2.2) > 0.01 else 1.9,
+                )
+                v2_built = Path(mixed_wav).exists() and Path(mixed_wav).stat().st_size > 1024
+            except Exception as v2_prev_err:
+                print(f"[Preview v2 Audio Fallback] {v2_prev_err}")
+                v2_built = False
+        if not v2_built:
             cls._mix_audio_in_chunks(
                 video_path=video_path,
                 valid_segments=valid,

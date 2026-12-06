@@ -146,7 +146,8 @@ def build_export_command(
         if ass_path is not None:
             artifacts["ass"] = ass_path
 
-    # 3. Audio graph (offset & clipped to chunk window)
+    # 3. Audio graph (offset & clipped to chunk window, hierarchically pre-mixed if >35 clips)
+    premix_temps: List[Path] = []
     extra_audio_inputs, audio_filters, a_lbl = build_audio_filter_graph(
         spec,
         source_input_idx=0,
@@ -154,7 +155,12 @@ def build_export_command(
         window_start_ms=window_start_ms,
         window_end_ms=window_end_ms,
         output_label="aout",
+        premix_work_dir=work_dir / "_premix",
+        temp_files_out=premix_temps,
+        ffmpeg_bin=ff,
     )
+    for t_idx, t_path in enumerate(premix_temps):
+        artifacts[f"premix_{t_idx}"] = t_path
 
     if use_video_copy:
         fc_script = work_dir / f"fc_{uuid.uuid4().hex[:8]}.ffscript"

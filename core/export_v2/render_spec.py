@@ -9,6 +9,7 @@ stored RELATIVE (% of target video width/height) and resolved deterministically 
 from __future__ import annotations
 
 import json
+import wave
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
@@ -290,11 +291,17 @@ def build_render_spec_from_project(
         max_chars_per_line=34,
     )
 
+    raw_dub_vol = ed.get("dub_volume")
+    try:
+        eff_clip_gain = float(raw_dub_vol) * 1.9 if raw_dub_vol not in (None, "") else float(voice_gain)
+    except Exception:
+        eff_clip_gain = float(voice_gain)
+
     sub_events: List[SubtitleEventSpec] = []
     dub_clips: List[DubClipSpec] = []
     for idx, seg in enumerate(segments or [], start=1):
         sid = int(seg.get("id") or idx)
-        s_ms = max(0, int(seg.get("target_start_ms") or seg.get("final_start_ms") or seg.get("start_ms") or 0))
+        s_ms = max(0, int(seg.get("final_start_ms") or seg.get("target_start_ms") or seg.get("start_ms") or 0))
         e_ms = max(s_ms + 250, int(seg.get("final_end_ms") or seg.get("end_ms") or (s_ms + 1500)))
         txt = str(seg.get("kh_text") or seg.get("zh_text") or seg.get("text") or "").strip()
         if txt:
@@ -302,13 +309,22 @@ def build_render_spec_from_project(
         tts_p = str(seg.get("tts_audio_path") or "").strip()
         if tts_p and Path(tts_p).exists() and Path(tts_p).stat().st_size > 128:
             dur_ms = int(seg.get("tts_duration_ms") or 0)
+            if dur_ms <= 0 and tts_p.lower().endswith(".wav"):
+                try:
+                    with wave.open(tts_p, "rb") as _wf:
+                        fr = _wf.getframerate()
+                        nf = _wf.getnframes()
+                        if fr > 0 and nf > 0:
+                            dur_ms = int(round((nf / float(fr)) * 1000.0))
+                except Exception:
+                    dur_ms = 0
             dub_clips.append(
                 DubClipSpec(
                     id=sid,
                     file_path=tts_p,
                     start_ms=s_ms,
                     duration_ms=dur_ms,
-                    gain=float(ed.get("dub_volume") * 1.9 if ed.get("dub_volume") is not None else voice_gain),
+                    gain=max(0.0, eff_clip_gain),
                     speed=float(seg.get("dub_speed") or 1.0),
                 )
             )
