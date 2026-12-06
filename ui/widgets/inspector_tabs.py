@@ -102,18 +102,31 @@ class InspectorTabs(QTabWidget):
 
         self.combo_provider = QComboBox()
         self.combo_provider.addItems([
+            "Built-In Free Smart AI (0-Key Auto)",
             "100% Local Offline (Ollama)",
-            "Cloud API (Gemini / OpenAI)",
+            "Built-In Pollinations Free LLM (0-Key)",
+            "Built-In 7-Mirror Free Translator (0-Key)",
         ])
-        self._select_combo_text(self.combo_provider, self._settings.get("ai_provider", ""))
+        self._select_combo_text(self.combo_provider, self._settings.get("ai_provider", "Built-In Free Smart AI (0-Key Auto)"))
         self.combo_provider.currentIndexChanged.connect(self._emit_changed)
-        f_tr.addRow("AI Provider:", self.combo_provider)
+        f_tr.addRow("Built-In AI:", self.combo_provider)
 
         model_row = QHBoxLayout()
         self.combo_model = QComboBox()
         self.combo_model.setEditable(True)
-        self.combo_model.addItems(["qwen2.5:7b", "qwen2.5:14b", "gemma2:9b", "llama3.2:3b", "gemini-2.5-flash", "google-free", "gpt-4o-mini"])
-        self.combo_model.setCurrentText(self._settings.get("model_name", "qwen2.5:7b"))
+        self.combo_model.addItems([
+            "built-in-smart",
+            "qwen2.5:7b",
+            "qwen2.5:3b",
+            "qwen2.5:14b",
+            "gemma2:9b",
+            "llama3.2:3b",
+            "openai",
+            "qwen-coder",
+            "mistral",
+            "google-free",
+        ])
+        self.combo_model.setCurrentText(self._settings.get("model_name", "built-in-smart"))
         self.combo_model.currentTextChanged.connect(self._emit_changed)
         model_row.addWidget(self.combo_model, 1)
 
@@ -135,6 +148,22 @@ class InspectorTabs(QTabWidget):
         f_tr.addRow("Target Lang:", self.combo_target_lang)
 
         layout.addWidget(grp_tr)
+
+        grp_experts = QGroupBox("🧠 Built-In Story Analyst + 5 ZH→KH Translation Experts")
+        exp_lay = QVBoxLayout(grp_experts)
+        exp_lay.setSpacing(3)
+        lbl_exp = QLabel(
+            "• អ្នកវិភាគសាច់រឿង (Story Analyst) — ផ្គុំសាច់រឿងពីដើមដល់ចប់មុនបកប្រែ\n"
+            "• 1. ភាសាចិន និងសំណួនវោហារ (Subtext & Idioms)\n"
+            "• 2. Glossary & ប្រធានបទរឿង (DB Glossary + Topic Lock)\n"
+            "• 3. ភាសាខ្មែរនិយាយធម្មជាតិ (Spoken Khmer Director)\n"
+            "• 4. តម្រូវចង្វាក់ & ពេលវេលា Dubbing (Pacing Fitter)\n"
+            "• 5. ត្រួតពិនិត្យគុណភាព & សាច់រឿង (QA Continuity)"
+        )
+        lbl_exp.setWordWrap(True)
+        lbl_exp.setStyleSheet("color: #94A3B8; font-size: 10.5px;")
+        exp_lay.addWidget(lbl_exp)
+        layout.addWidget(grp_experts)
         layout.addStretch()
         return tab
 

@@ -86,6 +86,7 @@ class KhmerDubbingPipelineV2:
         )
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         self.story_bible: Optional[StoryBible] = None
+        self.story_analysis: Dict[str, Any] = {}
         self.clean_segments: List[Any] = []
 
     def run(
@@ -146,9 +147,35 @@ class KhmerDubbingPipelineV2:
         if cancel_event is not None and cancel_event.is_set():
             return []
 
+        # Built-In Story Analyst: Assemble Whole-Story Plot + Scene Continuity before translating
+        self.story_analysis = {}
+        if getattr(self.runner, "mock_caller", None) is None:
+            try:
+                from core.translators.five_experts import StoryAnalystEngine
+                glossary_rows = [
+                    {"src_term": k, "kh_term": v}
+                    for k, v in (user_glossary or {}).items()
+                    if k and v
+                ]
+                self.story_analysis = StoryAnalystEngine.analyze_full_story(
+                    segments,
+                    db_glossary=glossary_rows,
+                    bible_path=bible_file,
+                    analysis_path=self.checkpoint_dir / "story_analysis_v2.json",
+                    api_url=getattr(self.runner, "base_url", ""),
+                    api_key=getattr(self.runner, "api_key", ""),
+                    model=str(self.config.get("translation", {}).get("model_bible", "built-in-smart")),
+                    force_rebuild=force_rebuild_bible,
+                )
+                reloaded_b = load_story_bible(bible_file)
+                if reloaded_b is not None:
+                    self.story_bible = reloaded_b
+            except Exception:
+                self.story_analysis = {}
+
         speaker_map = resolve_line_speaker_addressee(clean_segs, self.story_bible)
 
-        # Stage 2: Plain English Intent extraction
+        # Stage 2: Plain English Intent extraction (with Whole-Story Plot & Scene Context)
         understood = understand_segments_intent(
             segments=clean_segs,
             bible=self.story_bible,
@@ -156,13 +183,14 @@ class KhmerDubbingPipelineV2:
             runner=self.runner,
             tm=self.tm,
             config=self.config,
+            story_analysis=self.story_analysis,
             progress_cb=progress_cb,
             cancel_event=cancel_event,
         )
         if cancel_event is not None and cancel_event.is_set():
             return []
 
-        # Stage 3: Spoken Khmer Rewrite
+        # Stage 3: Spoken Khmer Rewrite (Guided by Story Analyst + 5 Built-In Translation Experts)
         def _on_rewrite_batch(batch_map: Dict[int, str]) -> None:
             if not batch_done_cb or not batch_map:
                 return
@@ -183,6 +211,7 @@ class KhmerDubbingPipelineV2:
             runner=self.runner,
             tm=self.tm,
             config=self.config,
+            story_analysis=self.story_analysis,
             progress_cb=progress_cb,
             cancel_event=cancel_event,
             batch_done_cb=_on_rewrite_batch if batch_done_cb else None,

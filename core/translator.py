@@ -124,12 +124,13 @@ class ZHtoKHTranslator:
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     )
 
-    def __init__(self, api_key: str = "", base_url: str = "", model: str = "", glossary: List[Dict] = None, dub_style: str = "literal"):
+    def __init__(self, api_key: str = "", base_url: str = "", model: str = "", glossary: List[Dict] = None, dub_style: str = "literal", story_analysis: Optional[Dict] = None):
         self.key_pool = APIKeyPoolManager(api_key)
         self.api_key = self.key_pool.get_active_key() or (api_key or "").strip()
         self.base_url = (base_url or "").strip()
         self.model = (model or "").strip()
         self.dub_style = str(dub_style or "literal").lower().strip()
+        self.story_analysis = dict(story_analysis) if isinstance(story_analysis, dict) else {}
         # តម្រៀបពាក្យវែងមុនពាក្យខ្លី ដើម្បីកុំឲ្យជំនួសច្រឡំផ្នែកខ្លះនៃពាក្យ
         self.glossary = sorted(
             glossary or [],
@@ -138,7 +139,9 @@ class ZHtoKHTranslator:
         )
         is_google_free = self.base_url.lower() == "google-free" or self.model.lower() == "google-free"
         is_free_llm = (
-            "pollinations" in self.base_url.lower()
+            "built-in" in self.base_url.lower()
+            or "built-in" in self.model.lower()
+            or "pollinations" in self.base_url.lower()
             or "pollinations" in self.model.lower()
             or self.model.lower() == "free-ai"
         )
@@ -156,14 +159,16 @@ class ZHtoKHTranslator:
             )
         )
         if not self.model or self.model in ("", "default"):
-            if is_free_llm:
+            if "built-in" in self.base_url.lower():
+                self.model = "built-in-smart"
+            elif is_free_llm:
                 self.model = "openai"
             elif not self.api_key or self.base_url.lower() == "google-free":
                 self.model = "google-free"
             else:
                 self.model = "gemini-2.5-flash"
         if is_free_llm and not self.base_url:
-            self.base_url = "https://text.pollinations.ai/openai"
+            self.base_url = "built-in-smart" if "built-in" in self.model.lower() else "https://text.pollinations.ai/openai"
         self.gemini_models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-3.1-flash-lite"]
         self._gemini_disabled = False
         self.last_error = ""
@@ -173,15 +178,26 @@ class ZHtoKHTranslator:
 
         if not self.is_gemini:
             from openai import OpenAI
+            clean_oai_base = (
+                self.base_url
+                if (self.base_url and self.base_url.lower() not in ("google-free", "built-in-smart", "built-in-free"))
+                else None
+            )
             self.openai_client = OpenAI(
                 api_key=self.api_key or ("pollinations-free" if is_free_llm else "local-no-key-needed"),
-                base_url=self.base_url if (self.base_url and self.base_url.lower() != "google-free") else None,
+                base_url=clean_oai_base,
             )
 
     def _is_free_llm_ai(self) -> bool:
         b = (self.base_url or "").lower()
         m = (self.model or "").lower()
-        return "pollinations" in b or "pollinations" in m or m == "free-ai"
+        return (
+            "built-in" in b
+            or "built-in" in m
+            or "pollinations" in b
+            or "pollinations" in m
+            or m == "free-ai"
+        )
 
     def _rotate_next_key(self, failed_key: str = "", error_msg: str = "") -> Optional[str]:
         """
@@ -481,6 +497,20 @@ class ZHtoKHTranslator:
         except Exception:
             pass
 
+        # Mirrors 5-7: Lingva Translate Open-Source Public Mirrors (100% Free, Zero Key)
+        lingva_sl = "zh" if sl_code == "zh-CN" else ("en" if sl_code == "en" else "auto")
+        for lv_host in ("lingva.ml", "lingva.garudalinux.org", "translate.plausibility.cloud"):
+            try:
+                lv_url = f"https://{lv_host}/api/v1/{lingva_sl}/km/{encoded}"
+                req = urllib.request.Request(lv_url, headers={"User-Agent": cls._USER_AGENT})
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    lv_data = json.loads(resp.read().decode("utf-8"))
+                    tr_val = str(lv_data.get("translation") or "").strip()
+                    if cls._is_khmer(tr_val):
+                        return tr_val
+            except Exception:
+                continue
+
         return ""
 
     @classmethod
@@ -652,13 +682,24 @@ class ZHtoKHTranslator:
         stop_event=None,
     ) -> Dict[int, str]:
         """
-        ២. ប្រើ Free Google Translate ដោយបំបែកជាកញ្ចប់តូចៗ (16 ជួរម្តង) ការពារ URL វែងពេកនាំឲ្យ Error 500
-        និងរក្សាទុកចូល SQLite រៀងរាល់កញ្ចប់ (Auto-Resume + Stop Event)។
+        ២. ប្រើ 7-Mirror Free Translate + អ្នកជំនាញទាំង ៥ រួមជាមួយ Story Analysis និង DB Glossary
+        ដោយការពារពាក្យ Glossary មុនពេលបកប្រែ (Token Shielding) ដើម្បីកុំឲ្យខូចវេយ្យាករណ៍ចិន និងកុំឲ្យចាកប្រធាន។
         """
+        from core.translators.five_experts import FiveExpertCouncil, StoryAnalystEngine, _clean_glossary_items
+
         results: Dict[int, str] = {}
         total = max(1, len(segments))
-        batch_size = 16
+        batch_size = 12
         cb_done = batch_done_cb or on_chunk_done
+        glossary_map = _clean_glossary_items(self.glossary)
+        if not self.story_analysis and len(segments) >= 2:
+            self.story_analysis = StoryAnalystEngine.analyze_full_story(
+                segments, db_glossary=self.glossary, api_url="google-free", model="google-free"
+            )
+        elif isinstance(self.story_analysis.get("glossary"), dict):
+            for k, v in self.story_analysis["glossary"].items():
+                if k and v:
+                    glossary_map.setdefault(str(k), str(v))
 
         for start in range(0, len(segments), batch_size):
             if stop_event and stop_event.is_set():
@@ -667,40 +708,95 @@ class ZHtoKHTranslator:
             chunk = segments[start : start + batch_size]
             chunk_map: Dict[int, str] = {}
 
-            cleaned_lines = [
-                self._apply_glossary_replacements(
-                    (s.get("zh_text") or "").replace("\n", " ").strip()
+            # If Built-In Free Smart AI or Pollinations Free LLM is enabled, try 5-Expert Council LLM batch FIRST!
+            if self._is_free_llm_ai():
+                story_brief = StoryAnalystEngine.build_scene_context_brief(
+                    self.story_analysis, [self._safe_seg_id(s, idx + 1) for idx, s in enumerate(chunk)]
                 )
-                for s in chunk
-            ]
-            joined_zh = "\n".join(cleaned_lines)
-
-            batch_ok = False
-            if len(joined_zh) <= 950 and len(chunk) > 1:
-                translated_block = self._free_google_translate_single(joined_zh, retries=2)
-                lines = [ln.strip() for ln in translated_block.split("\n") if ln.strip()]
-                if len(lines) == len(chunk):
-                    for idx, (s, kh) in enumerate(zip(chunk, lines)):
+                payload = self._build_timed_payload(chunk)
+                council_hdr = FiveExpertCouncil.get_council_prompt_directive(story_brief, glossary_map)
+                prompt = (
+                    f"{self._get_system_prompt()}\n\n{council_hdr}\n"
+                    f"Return ONLY valid JSON mapping string segment ID -> pure spoken Khmer line.\n"
+                    f"Input:\n{json.dumps(payload, ensure_ascii=False)}"
+                )
+                parsed_llm = self._call_llm_json(prompt, temperature=0.25, max_tokens=1800)
+                if isinstance(parsed_llm, list):
+                    parsed_llm = {
+                        str(it.get("id") or it.get("ID")): (it.get("kh") or it.get("khmer") or it.get("translation") or "")
+                        for it in parsed_llm if isinstance(it, dict)
+                    }
+                if isinstance(parsed_llm, dict):
+                    for idx, s in enumerate(chunk):
                         sid = self._safe_seg_id(s, idx + 1)
-                        chunk_map[sid] = self._apply_glossary_replacements(self._polish_conversational_khmer(kh))
-                    batch_ok = True
+                        raw_k = str(parsed_llm.get(str(sid)) or parsed_llm.get(sid) or "").strip()
+                        if self._is_khmer(raw_k):
+                            zh_src = (s.get("zh_text") or "").strip()
+                            dur_s = max(0.5, (int(s.get("end_ms") or 1500) - int(s.get("start_ms") or 0)) / 1000.0)
+                            k3 = self._polish_conversational_khmer(raw_k)
+                            k2 = FiveExpertCouncil.expert2_restore_and_enforce_glossary(k3, {}, glossary_map)
+                            k4 = FiveExpertCouncil.expert4_fit_spoken_duration(k2, dur_s)
+                            k5, _, _ = FiveExpertCouncil.expert5_audit_line(zh_src, k4, glossary_map, dur_s)
+                            if self._is_khmer(k5):
+                                chunk_map[sid] = k5
 
-            # បើបកប្រែជាកញ្ចប់ខុសចំនួនជួរ ឬវែងពេក -> បកប្រែម្តងមួយជួរៗដោយសុវត្ថិភាព
-            if not batch_ok:
-                for idx, (s, src_zh) in enumerate(zip(chunk, cleaned_lines)):
-                    if stop_event and stop_event.is_set():
-                        break
-                    sid = self._safe_seg_id(s, idx + 1)
-                    kh = self._free_google_translate_single(src_zh, retries=2)
-                    if self._is_khmer(kh):
-                        chunk_map[sid] = self._apply_glossary_replacements(self._polish_conversational_khmer(kh))
-                    time.sleep(0.08)
+            remaining_chunk = [
+                s for idx, s in enumerate(chunk)
+                if self._safe_seg_id(s, idx + 1) not in chunk_map
+            ]
+            if remaining_chunk:
+                protected_pairs = [
+                    FiveExpertCouncil.expert2_protect_glossary_tokens(
+                        FiveExpertCouncil.expert1_unpack_subtext(
+                            (s.get("zh_text") or "").replace("\n", " ").strip()
+                        )["clean_zh"]
+                        or (s.get("zh_text") or "").replace("\n", " ").strip(),
+                        glossary_map,
+                    )
+                    for s in remaining_chunk
+                ]
+                shielded_lines = [p[0] for p in protected_pairs]
+                token_maps = [p[1] for p in protected_pairs]
+                joined_zh = "\n".join(shielded_lines)
+
+                batch_ok = False
+                if len(joined_zh) <= 900 and len(remaining_chunk) > 1:
+                    translated_block = self._free_google_translate_single(joined_zh, retries=2)
+                    lines = [ln.strip() for ln in translated_block.split("\n") if ln.strip()]
+                    if len(lines) == len(remaining_chunk):
+                        for idx, (s, kh, tok_map) in enumerate(zip(remaining_chunk, lines, token_maps)):
+                            sid = self._safe_seg_id(s, idx + 1)
+                            dur_s = max(0.5, (int(s.get("end_ms") or 1500) - int(s.get("start_ms") or 0)) / 1000.0)
+                            restored = FiveExpertCouncil.expert2_restore_and_enforce_glossary(kh, tok_map, glossary_map)
+                            polished = self._polish_conversational_khmer(restored)
+                            fitted = FiveExpertCouncil.expert4_fit_spoken_duration(polished, dur_s)
+                            audited, _, _ = FiveExpertCouncil.expert5_audit_line(s.get("zh_text", ""), fitted, glossary_map, dur_s)
+                            if self._is_khmer(audited):
+                                chunk_map[sid] = audited
+                        batch_ok = True
+
+                # បើបកប្រែជាកញ្ចប់ខុសចំនួនជួរ ឬវែងពេក -> បកប្រែម្តងមួយជួរៗដោយសុវត្ថិភាព
+                if not batch_ok:
+                    for idx, (s, src_zh, tok_map) in enumerate(zip(remaining_chunk, shielded_lines, token_maps)):
+                        if stop_event and stop_event.is_set():
+                            break
+                        sid = self._safe_seg_id(s, idx + 1)
+                        dur_s = max(0.5, (int(s.get("end_ms") or 1500) - int(s.get("start_ms") or 0)) / 1000.0)
+                        kh = self._free_google_translate_single(src_zh, retries=2)
+                        if self._is_khmer(kh):
+                            restored = FiveExpertCouncil.expert2_restore_and_enforce_glossary(kh, tok_map, glossary_map)
+                            polished = self._polish_conversational_khmer(restored)
+                            fitted = FiveExpertCouncil.expert4_fit_spoken_duration(polished, dur_s)
+                            audited, _, _ = FiveExpertCouncil.expert5_audit_line(s.get("zh_text", ""), fitted, glossary_map, dur_s)
+                            if self._is_khmer(audited):
+                                chunk_map[sid] = audited
+                        time.sleep(0.06)
 
             results.update(chunk_map)
             if cb_done and chunk_map:
                 cb_done(chunk_map)
 
-            time.sleep(0.12)
+            time.sleep(0.08)
             if progress_cb:
                 pct = min(99, int(((start + len(chunk)) / total) * 100))
                 progress_cb(pct)
@@ -886,12 +982,17 @@ class ZHtoKHTranslator:
         if self.model.lower() == "google-free" or self.base_url.lower() == "google-free":
             return None
         if self._is_free_llm_ai():
-            txt, _ = FreeAIRouter.call_pollinations_free(
-                [{"role": "user", "content": prompt}],
+            txt, _ = FreeAIRouter.chat_completion(
+                prompt=prompt,
+                system_prompt="",
+                base_url=self.base_url or "built-in-smart",
+                api_key="",
                 model=self.model if "pollinations" not in self.model.lower() else "openai",
                 json_mode=True,
                 temperature=temperature,
-                timeout=22,
+                max_tokens=max_tokens,
+                timeout=24,
+                allow_zero_key_free=True,
             )
             parsed = FreeAIRouter.extract_json_from_text(txt)
             return parsed if parsed else None
@@ -1146,12 +1247,13 @@ class ZHtoKHTranslator:
         stop_event=None,
     ) -> Dict[int, str]:
         cb_done = batch_done_cb or on_chunk_done
-        # ១. បើជ្រើសរើស Free Google Translate ឬមិនទាន់ដាក់ API Key (ក្រៅពី Local Ollama)
+        # ១. បើជ្រើសរើស Free Built-In Smart AI / 7-Mirror Translate ឬមិនទាន់ដាក់ API Key (ក្រៅពី Local Ollama)
         is_local = "localhost" in self.base_url.lower() or "127.0.0.1" in self.base_url.lower()
         is_free_llm = self._is_free_llm_ai()
         if (
             self.model.lower() == "google-free"
             or self.base_url.lower() == "google-free"
+            or is_free_llm
             or (not self.api_key and not is_local and not is_free_llm)
         ):
             return self._translate_batch_free(

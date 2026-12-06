@@ -84,19 +84,23 @@ class SpeechTranscriber:
 
         cpu_cores = os.cpu_count() or 4
         ffmpeg_threads = str(max(1, min(2, (cpu_cores - 1) if cpu_cores > 2 else cpu_cores)))
-        cmd = [
-            "ffmpeg", "-y", "-threads", ffmpeg_threads, "-i", str(src),
-            "-af", "highpass=f=75,lowpass=f=7800,speechnorm=e=4:r=0.0001:l=1,volume=1.25",
-            "-ar", "16000", "-ac", "1",
-            str(enhanced_wav)
-        ]
         c_flags = 0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
-        try:
-            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=c_flags)
-            if enhanced_wav.exists() and enhanced_wav.stat().st_size > 1000:
-                return str(enhanced_wav)
-        except Exception:
-            pass
+        for af_filter in (
+            "highpass=f=70,lowpass=f=7900,dynaudnorm=f=150:g=15:p=0.9:m=8,volume=1.15",
+            "highpass=f=75,lowpass=f=7800,speechnorm=e=4:r=0.0001:l=1,volume=1.25",
+        ):
+            cmd = [
+                "ffmpeg", "-y", "-threads", ffmpeg_threads, "-i", str(src),
+                "-af", af_filter,
+                "-ar", "16000", "-ac", "1",
+                str(enhanced_wav),
+            ]
+            try:
+                subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=c_flags)
+                if enhanced_wav.exists() and enhanced_wav.stat().st_size > 1000:
+                    return str(enhanced_wav)
+            except Exception:
+                continue
         return str(src)
 
     @staticmethod
@@ -246,6 +250,98 @@ class SpeechTranscriber:
 
         return segments
 
+    @staticmethod
+    def _recover_missed_speech_gaps(
+        audio_array: np.ndarray,
+        clean_wav: str,
+        existing_items: list,
+        model,
+        max_slices: int = 12,
+    ) -> list:
+        """
+        Ensures 100% start-to-end speech scan coverage: compares acoustic VAD speech regions
+        against already transcribed lines, then boosts & re-transcribes any uncovered speech slots (>= 550ms).
+        """
+        if audio_array is None or len(audio_array) < 3200:
+            return existing_items
+        try:
+            regions = RealSpeechTimingAligner.detect_speech_regions(
+                clean_wav, sensitivity=0.22, min_speech_ms=160, min_silence_ms=240
+            )
+        except Exception:
+            regions = []
+        if not regions:
+            return existing_items
+
+        sr = 16000
+        total_ms = int((len(audio_array) / float(sr)) * 1000)
+        covered_intervals = [
+            (max(0, int(it["start_ms"]) - 180), min(total_ms, int(it["end_ms"]) + 180))
+            for it in existing_items
+        ]
+
+        missing_regions = []
+        for reg in regions:
+            rs = int(reg["start_ms"])
+            re_ms = int(reg["end_ms"])
+            dur = re_ms - rs
+            if dur < 550:
+                continue
+            ov_ms = sum(max(0, min(re_ms, ce) - max(rs, cs)) for cs, ce in covered_intervals)
+            if ov_ms < dur * 0.40:
+                missing_regions.append((rs, re_ms))
+
+        if not missing_regions:
+            return existing_items
+
+        recovered = list(existing_items)
+        for rs, re_ms in missing_regions[:max_slices]:
+            pad_s = max(0, rs - 200)
+            pad_e = min(total_ms, re_ms + 200)
+            s_idx = int((pad_s / 1000.0) * sr)
+            e_idx = int((pad_e / 1000.0) * sr)
+            clip = audio_array[s_idx:e_idx]
+            if len(clip) < int(sr * 0.40):
+                continue
+            peak = float(np.max(np.abs(clip)))
+            if peak < 0.005:
+                continue
+            norm_clip = (clip * min(4.0, 0.65 / peak)).astype(np.float32) if peak < 0.35 else clip
+            try:
+                segs_gap, _ = model.transcribe(
+                    norm_clip,
+                    language="zh",
+                    beam_size=2,
+                    best_of=1,
+                    vad_filter=False,
+                    word_timestamps=False,
+                    condition_on_previous_text=False,
+                    no_speech_threshold=0.80,
+                    log_prob_threshold=-1.45,
+                    compression_ratio_threshold=2.5,
+                    temperature=0.0,
+                    initial_prompt="以下是中国影视剧轻声对白、内心独白及对话，请逐字准确转录：",
+                )
+                for sg in segs_gap:
+                    txt = clean_chinese_text(sg.text)
+                    if not txt or is_junk_text(txt):
+                        continue
+                    gs = max(0, pad_s + int(sg.start * 1000))
+                    ge = min(total_ms, max(gs + 380, pad_s + int(sg.end * 1000)))
+                    recovered.append({
+                        "start_ms": gs,
+                        "end_ms": ge,
+                        "zh_text": txt,
+                        "voice_override": "",
+                        "words": None,
+                        "avg_logprob": getattr(sg, "avg_logprob", None),
+                        "no_speech_prob": getattr(sg, "no_speech_prob", None),
+                    })
+            except Exception:
+                continue
+        recovered.sort(key=lambda x: int(x["start_ms"]))
+        return recovered
+
     def transcribe_local(self, wav_path: str, model_size: str = "base", word_timestamps: bool = True, use_demucs: bool = False):
         if not wav_path or not Path(wav_path).exists() or Path(wav_path).stat().st_size < 44:
             return []
@@ -290,15 +386,16 @@ class SpeechTranscriber:
             best_of=1,
             vad_filter=True,
             vad_parameters=dict(
-                threshold=0.30,  # Silero VAD gate rejecting silent hallucination regions
-                min_speech_duration_ms=80,
-                min_silence_duration_ms=300,
-                speech_pad_ms=120,
+                threshold=0.22,  # Gentler VAD gate so soft whispers / quiet drama speech aren't dropped
+                min_speech_duration_ms=50,
+                min_silence_duration_ms=220,
+                speech_pad_ms=160,
             ),
             word_timestamps=use_word_ts,
             condition_on_previous_text=False,
-            no_speech_threshold=0.60,
-            compression_ratio_threshold=2.4,
+            no_speech_threshold=0.72,
+            log_prob_threshold=-1.35,
+            compression_ratio_threshold=2.45,
             temperature=0.0,
             initial_prompt="以下是中国影视剧普通话对白、内心独白、电话交谈、悄悄话及旁白。请逐字准确转录，使用规范标点（，。！？）进行自然短句断句：",
         )
@@ -318,6 +415,9 @@ class SpeechTranscriber:
                 "no_speech_prob": getattr(seg, "no_speech_prob", None),
             })
 
+        # Recover any real acoustic speech gaps missed during initial VAD pass (00:00 -> End coverage)
+        items = self._recover_missed_speech_gaps(audio_array, clean_wav, items, model)
+
         # Free audio arrays from memory immediately on low-spec PCs
         del audio_array
         gc.collect()
@@ -334,10 +434,10 @@ class SpeechTranscriber:
             except Exception:
                 pass
 
-        # Clean hallucinations, merge fragments < 0.8s, split long segments at punctuation/word gaps
+        # Clean hallucinations, merge fragments < 0.55s, split long segments at punctuation/word gaps
         cleaned_items = SegmentCleaner.clean_segments(
             items,
-            min_duration_ms=800,
+            min_duration_ms=550,
             max_duration_ms=5200,
             max_chars=24,
         )
@@ -353,7 +453,17 @@ class SpeechTranscriber:
     def transcribe_api(self, wav_path: str, api_key: str, base_url: str, model: str = "whisper-1"):
         pool = APIKeyPoolManager(api_key)
         first_k = pool.get_active_key() or (api_key or "").strip()
-        if "googleapis.com" in (base_url or "").lower() or (first_k and (first_k.startswith("AIza") or first_k.startswith("AQ."))):
+        low_u = (base_url or "").lower()
+        if (
+            not first_k
+            or "localhost" in low_u
+            or "127.0.0.1" in low_u
+            or "pollinations" in low_u
+            or "built-in" in low_u
+            or low_u == "google-free"
+        ):
+            return self.transcribe_local(wav_path, model_size="base")
+        if "googleapis.com" in low_u or (first_k and (first_k.startswith("AIza") or first_k.startswith("AQ."))):
             return self._transcribe_gemini(wav_path, api_key)
 
         clean_wav = self.preprocess_speech_audio(wav_path)

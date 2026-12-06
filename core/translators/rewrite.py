@@ -129,6 +129,7 @@ def rewrite_to_spoken_khmer(
     *,
     tm: Any = None,
     config: Optional[Dict[str, Any]] = None,
+    story_analysis: Optional[Dict[str, Any]] = None,
     critic_feedback: Optional[Dict[int, Dict[str, Any]]] = None,
     progress_cb: Optional[Callable[[int, str], None]] = None,
     cancel_event: Any = None,
@@ -196,8 +197,18 @@ def rewrite_to_spoken_khmer(
             payload_items.append(entry)
 
         def _build_prompt(sub_items: List[Dict[str, Any]], _matched=matched_block) -> str:
+            extra_ctx = ""
+            if story_analysis:
+                try:
+                    from core.translators.five_experts import FiveExpertCouncil, StoryAnalystEngine
+                    sub_ids = [int(it["id"]) for it in sub_items]
+                    brief = StoryAnalystEngine.build_scene_context_brief(story_analysis, sub_ids)
+                    extra_ctx = FiveExpertCouncil.get_council_prompt_directive(brief, glossary_dict)
+                except Exception:
+                    extra_ctx = ""
+            rules_full = f"{extra_ctx}\n{pronoun_rules_block}".strip() if extra_ctx else pronoun_rules_block
             return p_tmpl.format(
-                pronoun_and_style_rules=pronoun_rules_block,
+                pronoun_and_style_rules=rules_full,
                 matched_slang_and_tm=_matched,
                 fewshot_examples=fewshot_block,
                 rewrite_payload=json.dumps(sub_items, ensure_ascii=False, indent=2),
@@ -222,6 +233,12 @@ def rewrite_to_spoken_khmer(
         batch_kh_map: Dict[int, str] = {}
         for r in rows:
             cleaned_kh = sanitize_khmer_unicode(r.kh_spoken)
+            if glossary_dict and getattr(runner, "mock_caller", None) is None:
+                try:
+                    from core.translators.five_experts import FiveExpertCouncil
+                    cleaned_kh = FiveExpertCouncil.expert2_restore_and_enforce_glossary(cleaned_kh, {}, glossary_dict)
+                except Exception:
+                    pass
             r.kh_spoken = cleaned_kh
             rid = int(r.id)
             rewritten[rid] = r

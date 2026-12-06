@@ -133,7 +133,7 @@ class LongVideoStreamEngine:
                     prev["bbox_json"] = item["bbox_json"]
                 matched = True
                 break
-            elif time_overlap_ratio > 0.85:
+            elif time_overlap_ratio > 0.88 and (is_text_sim or (abs(item_s - prev_s) <= 220 and abs(item_e - prev_e) <= 220)):
                 if len(item_zh) > len(prev_zh):
                     prev["zh_text"] = item_zh
                 if not prev.get("bbox_json") and item.get("bbox_json"):
@@ -231,7 +231,7 @@ class LongVideoStreamEngine:
         from core.vad_timing import RealSpeechTimingAligner
 
         cleaned = SegmentCleaner.clean_segments(
-            all_segments, min_duration_ms=800, max_duration_ms=5500, max_chars=28
+            all_segments, min_duration_ms=550, max_duration_ms=5500, max_chars=28
         )
         # Align OCR subtitle timings onto real actor speech intervals if video has audio!
         if cls.has_audio_stream(video_path):
@@ -303,8 +303,15 @@ class LongVideoStreamEngine:
                     raise RuntimeError(f"FFmpeg មិនអាចទាញសំឡេងពីវីដេអូនេះបានទេ៖\n{err_msg}")
                 break
 
-            if mode == "local":
-                items = transcriber.transcribe_local(tmp_wav, model_size=api_cfg.get("whisper_model", "base"))
+            use_local_asr = (
+                mode == "local"
+                or not (api_cfg or {}).get("api_key", "").strip()
+                or "built-in" in str((api_cfg or {}).get("base_url", "")).lower()
+                or "pollinations" in str((api_cfg or {}).get("base_url", "")).lower()
+                or str((api_cfg or {}).get("base_url", "")).lower() == "google-free"
+            )
+            if use_local_asr:
+                items = transcriber.transcribe_local(tmp_wav, model_size=(api_cfg or {}).get("whisper_model", "base"))
             else:
                 items = transcriber.transcribe_api(
                     tmp_wav, api_cfg["api_key"], api_cfg["base_url"], api_cfg.get("asr_model", "whisper-1")
@@ -332,7 +339,7 @@ class LongVideoStreamEngine:
         from core.vad_timing import RealSpeechTimingAligner
 
         cleaned = SegmentCleaner.clean_segments(
-            all_segments, min_duration_ms=800, max_duration_ms=5500, max_chars=28
+            all_segments, min_duration_ms=550, max_duration_ms=5500, max_chars=28
         )
         try:
             aligned = RealSpeechTimingAligner.align_segments_to_speech_timing(

@@ -323,10 +323,9 @@ class VoiceCloneDialog(QDialog):
         row_formant.addWidget(self.lbl_formant_val)
         form.addRow("ទំហំបំពង់ក (Formant):" if kh else "Formant Shift:", row_formant)
 
-        # Optional Cloud Voice ID (ElevenLabs)
+        # Local Built-In Voice Cloning only (hide external paid ElevenLabs ID field)
         self.txt_api_id = QLineEdit()
-        self.txt_api_id.setPlaceholderText("ស្រេចចិត្ត (Optional: ElevenLabs Voice ID)" if kh else "Optional: Cloud Voice ID")
-        form.addRow("Cloud Voice ID:" if kh else "Cloud Voice ID:", self.txt_api_id)
+        self.txt_api_id.setVisible(False)
 
         left_layout.addWidget(grp_params)
 

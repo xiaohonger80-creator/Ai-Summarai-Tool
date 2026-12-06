@@ -68,7 +68,7 @@ class SegmentCleaner:
         avg_lp = seg.get("avg_logprob")
         if avg_lp is not None:
             try:
-                if float(avg_lp) < -1.0:
+                if float(avg_lp) < -1.45:
                     return True
             except (TypeError, ValueError):
                 pass
@@ -76,7 +76,7 @@ class SegmentCleaner:
         no_sp = seg.get("no_speech_prob")
         if no_sp is not None:
             try:
-                if float(no_sp) > 0.60:
+                if float(no_sp) > 0.78:
                     return True
             except (TypeError, ValueError):
                 pass

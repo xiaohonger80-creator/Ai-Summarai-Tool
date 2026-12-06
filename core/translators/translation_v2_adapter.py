@@ -162,18 +162,27 @@ class V2TranslationStrategy(BaseTranslator):
                 missing_rows.append(row)
             out_segments.append(row)
 
-        # Fast batch fallback for any untranslated/LLM-failed lines (never one-by-one sequential loop after 100%)
+        # Fast batch fallback for any untranslated/LLM-failed lines (5-Expert Council + 7 Mirrors, never 1-by-1 hang)
         if (
             missing_rows
             and self.legacy_translator is not None
             and not (cancel_event is not None and cancel_event.is_set())
         ):
+            if getattr(pipeline, "story_analysis", None):
+                self.legacy_translator.story_analysis = dict(pipeline.story_analysis)
+            elif self.story_bible is not None:
+                self.legacy_translator.story_analysis = {
+                    "genre": self.story_bible.genre,
+                    "era": self.story_bible.era,
+                    "setting": self.story_bible.setting,
+                    "glossary": self.story_bible.glossary_dict(),
+                }
             if self.last_error and getattr(self.legacy_translator, "is_gemini", False):
                 self.legacy_translator._gemini_disabled = True
             if progress_cb:
                 progress_cb(
                     92,
-                    f"Translating {len(missing_rows)} remaining line(s) via fast batch fallback...",
+                    f"5-Expert Council translating {len(missing_rows)} line(s) with Story Context & Glossary...",
                 )
 
             def _fb_progress(p: int) -> None:

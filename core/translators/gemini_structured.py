@@ -225,7 +225,7 @@ class StructuredLLMRunner:
             return False
         key = self.key_pool.get_active_key() or self.api_key
         b = self.base_url.lower()
-        if b and ("localhost" in b or "127.0.0.1" in b or "pollinations" in b or b == "google-free"):
+        if b and ("localhost" in b or "127.0.0.1" in b or "pollinations" in b or "built-in" in b or b == "google-free"):
             return False
         if b and "googleapis.com" in b and key:
             return True
@@ -331,23 +331,29 @@ class StructuredLLMRunner:
             if isinstance(data, dict) and data:
                 return data
 
-        # Path B: OpenAI SDK against Ollama / OpenAI / Groq / OpenRouter / Pollinations
+        # Path B: OpenAI SDK against Built-In Smart Free AI / Ollama / OpenAI / Pollinations
         b_url = self.base_url
-        if not b_url or b_url.lower() == "google-free":
-            txt, _ = FreeAIRouter.call_pollinations_free(
-                [
-                    {"role": "system", "content": system_instruction or "Return strict JSON only."},
-                    {"role": "user", "content": full_prompt},
-                ],
-                model="openai",
+        if (
+            not b_url
+            or b_url.lower() in ("google-free", "built-in-smart", "built-in-free")
+            or "pollinations" in b_url.lower()
+        ):
+            txt, _ = FreeAIRouter.chat_completion(
+                prompt=full_prompt,
+                system_prompt=system_instruction or "Return strict JSON only.",
+                base_url=b_url or "built-in-smart",
+                api_key=self.api_key,
+                model=model_name or "built-in-smart",
                 json_mode=True,
                 temperature=float(temperature),
+                max_tokens=2400,
                 timeout=min(30, self.timeout_sec),
+                allow_zero_key_free=True,
             )
             parsed = FreeAIRouter.extract_json_from_text(txt)
             if isinstance(parsed, dict) and parsed:
                 return parsed
-            raise ValueError("Free LLM endpoint returned empty or unparseable JSON.")
+            raise ValueError("Built-In Free LLM endpoint returned empty or unparseable JSON.")
 
         from openai import OpenAI
 

@@ -45,6 +45,7 @@ def understand_segments_intent(
     *,
     tm: Any = None,
     config: Optional[Dict[str, Any]] = None,
+    story_analysis: Optional[Dict[str, Any]] = None,
     progress_cb: Optional[Callable[[int, str], None]] = None,
     cancel_event: Any = None,
 ) -> Dict[int, UnderstoodLine]:
@@ -96,8 +97,16 @@ def understand_segments_intent(
 
         def _build_prompt(sub_items: List[Dict[str, Any]], _prev=prev_slice, _next=next_slice, _tm=tm_block) -> str:
             sub_ids = [it["id"] for it in sub_items]
+            scene_brief = ""
+            if story_analysis:
+                try:
+                    from core.translators.five_experts import StoryAnalystEngine
+                    scene_brief = StoryAnalystEngine.build_scene_context_brief(story_analysis, sub_ids)
+                except Exception:
+                    scene_brief = ""
+            full_bible_ctx = f"{bible_summary}\n\n{scene_brief}".strip() if scene_brief else bible_summary
             return p_tmpl.format(
-                story_bible_summary=bible_summary,
+                story_bible_summary=full_bible_ctx,
                 tm_hints=_tm,
                 prev_lines=_format_window_lines(_prev, speaker_map),
                 next_lines=_format_window_lines(_next, speaker_map),

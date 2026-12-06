@@ -70,7 +70,7 @@ class PipelineWorker(QThread):
 
 
 class SettingsDialog(QDialog):
-    """Bilingual popup for Cloud API or Local Ollama/Whisper settings."""
+    """Built-In Free AI & Local Whisper / Studio Settings (Zero External Paid Keys)."""
     def __init__(self, db: Database, lang: str = "en", parent=None):
         super().__init__(parent)
         self.db = db
@@ -81,45 +81,47 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setSpacing(14)
 
+        banner = QLabel(
+            "🧠 Built-In Free AI Studio Active ($0 Free • 0 Paid External APIs)\n"
+            "• 🕵️ Story Analyst: វិភាគ និងផ្គុំសាច់រឿងចូលគ្នា ០០:០០ → ចប់ + ទាញ Glossary ចូលមុនពេលបកប្រែ\n"
+            "• 👥 5 ZH→KH Translation Experts: អត្ថន័យបង្កប់, ចាក់សោ Glossary, ភាសានិយាយខ្មែរ, ត្រូវចង្វាក់មាត់, ត្រួតពិនិត្យតួអង្គ"
+        )
+        banner.setWordWrap(True)
+        banner.setStyleSheet(
+            "background: rgba(59, 130, 246, 0.12); border: 1px solid #3B82F6; "
+            "border-radius: 6px; padding: 8px 10px; color: #E2E8F0; font-size: 11px;"
+        )
+        layout.addWidget(banner)
+
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         form.setSpacing(10)
 
         self.preset_combo = QComboBox()
         self.preset_combo.addItems([
-            "Custom / Saved",
-            "Free Google Translate (No API Key Needed)",
-            "Local Ollama (Free, Offline)",
-            "OpenAI API",
-            "Google Gemini API (OpenAI-Compatible)",
-            "🌸 Pollinations Free AI (0-Key Needed — All Functions)",
-            "🚀 Groq Cloud (Free Fast API Key)",
-            "🌐 OpenRouter (:free Models API Key)",
+            "🧠 Built-In Free Smart AI (0-Key Auto: Story Analyst + 5 Experts)",
+            "🦙 100% Local Offline (Ollama Built-In Engine)",
+            "🌸 Built-In Pollinations Free LLM (0-Key, Story Context)",
+            "🌐 Built-In 7-Mirror Free Translator (0-Key, Offline Fallback)",
         ])
         self.preset_combo.currentIndexChanged.connect(self._apply_preset)
 
-        saved_api_url = self.db.get_setting("api_url", "google-free")
+        saved_api_url = (self.db.get_setting("api_url", "built-in-smart") or "built-in-smart").strip()
+        if any(ext in saved_api_url.lower() for ext in ("googleapis.com", "openai.com", "groq.com", "openrouter.ai")):
+            saved_api_url = "built-in-smart"
         self.api_url = QLineEdit(saved_api_url)
+        self.api_url.setReadOnly(True)
+        self.api_url.setVisible(False)
 
         api_key_widget = QWidget()
         api_key_container = QVBoxLayout(api_key_widget)
         api_key_container.setContentsMargins(0, 0, 0, 0)
         api_key_container.setSpacing(6)
         self.api_key = QPlainTextEdit()
-        self.api_key.setMinimumWidth(0)
-        self.api_key.setFixedHeight(78)
-        self.api_key.setPlaceholderText(
-            "Paste 1 or more Gemini / OpenAI API Keys (1 key per line for Round-Robin & 429 Auto-Failover)\n"
-            "Leave empty for Free Google Translate or Local Ollama"
-        )
-        self.api_key.setStyleSheet(
-            "background: #141820; border: 1px solid #343B4C; border-radius: 6px; "
-            "padding: 5px 8px; color: #F4F6FB; font-family: 'Consolas', monospace; font-size: 11.5px;"
-        )
+        self.api_key.setVisible(False)
         saved_keys_list = self.db.get_api_keys()
         if saved_keys_list:
             self.api_key.setPlainText("\n".join(saved_keys_list))
-        self.api_key.textChanged.connect(self._update_key_pool_badge)
 
         pool_bar = QHBoxLayout()
         pool_bar.setContentsMargins(0, 0, 0, 0)
@@ -129,38 +131,29 @@ class SettingsDialog(QDialog):
         self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #3B82F6; font-weight: 600;")
 
         self.btn_pool = QPushButton("🔑 Test / Pool")
-        self.btn_pool.setToolTip("សាកល្បង និងគ្រប់គ្រង Multi-API Key Pool (Round-Robin & 429 Auto-Failover)")
+        self.btn_pool.setVisible(False)
         self.btn_pool.clicked.connect(self._open_api_pool)
         pool_bar.addWidget(self.lbl_pool_count, 1)
-        pool_bar.addWidget(self.btn_pool)
 
         api_key_container.addWidget(self.api_key)
         api_key_container.addLayout(pool_bar)
         self._update_key_pool_badge()
 
-        saved_model = self.db.get_setting("model", "google-free")
-        if not saved_model or saved_model.strip() == "":
-            saved_model = "google-free" if (saved_api_url.lower() == "google-free" or not saved_keys_list) else "gemini-2.5-flash"
+        saved_model = (self.db.get_setting("model", "built-in-smart") or "built-in-smart").strip()
+        if any(ext in saved_model.lower() for ext in ("gemini-", "gpt-", "llama-3.3-70b-versatile", ":free")) or not saved_model:
+            saved_model = "built-in-smart" if "localhost" not in saved_api_url.lower() else "qwen2.5:7b"
 
-        # AI Models Dropdown: Latest & Recommended Models (Gemini, Local Ollama, OpenAI, Groq)
+        # Built-In Free AI & Local Ollama Models ONLY (Zero Paid External APIs)
         RECOMMENDED_MODELS = [
-            ("🌸 openai (Pollinations 0-Key Free AI — Works for ALL Functions)", "openai"),
-            ("🌐 google-free (Free Google Translate - No API Key Needed / មិនគិតថ្លៃ)", "google-free"),
-            ("⚡ gemini-2.5-flash (Google Flagship Ultra-Fast / ឆ្លាតវៃ & លឿន)", "gemini-2.5-flash"),
-            ("✨ gemini-2.0-flash (Google Standard Flash / ស្ថិរភាពខ្ពស់)", "gemini-2.0-flash"),
-            ("🚀 gemini-1.5-flash (Google Long Context / សន្សំ Quota)", "gemini-1.5-flash"),
-            ("✨ gemini-3.1-flash-lite (Experimental / ម៉ូដែលសាកល្បង)", "gemini-3.1-flash-lite"),
-            ("🚀 llama-3.3-70b-versatile (Groq Cloud Free Key — Ultra Fast)", "llama-3.3-70b-versatile"),
-            ("🌐 meta-llama/llama-3.3-70b-instruct:free (OpenRouter :free Tier)", "meta-llama/llama-3.3-70b-instruct:free"),
-            ("🌐 qwen/qwen3-235b-a22b:free (OpenRouter Qwen3 :free)", "qwen/qwen3-235b-a22b:free"),
-            ("🦙 qwen2.5:7b (⭐ Recommended Local Ollama for Chinese / ម៉ូដែលចិន-ខ្មែរល្អដាច់គេ)", "qwen2.5:7b"),
-            ("🦙 qwen2.5:3b (Fast & Lightweight Local / ស្រាលសម្រាប់ PC ខ្សោយ)", "qwen2.5:3b"),
-            ("🦙 qwen2.5:14b (Studio High Accuracy / ភាពសុក្រិតខ្ពស់)", "qwen2.5:14b"),
-            ("💎 gemma2:9b (Google Local Ollama / ម៉ូដែល Google ក្នុងស្រុក)", "gemma2:9b"),
-            ("🦙 llama3.2:3b (Ultra Low-RAM Local / ស្រាលបំផុត)", "llama3.2:3b"),
-            ("🚀 gpt-4o-mini (OpenAI Fast & Cost-Effective)", "gpt-4o-mini"),
-            ("👑 gpt-4o (OpenAI Flagship Studio Quality)", "gpt-4o"),
-            ("⚡ llama-3.3-70b-versatile (Groq Ultra Fast)", "llama-3.3-70b-versatile"),
+            ("🧠 built-in-smart (Built-In Auto Ensemble: Story Analyst + 5 Experts)", "built-in-smart"),
+            ("🌸 openai (Built-In Pollinations 0-Key Free LLM)", "openai"),
+            ("🌸 qwen-coder (Built-In Pollinations Qwen Free — Chinese Specialist)", "qwen-coder"),
+            ("🌐 google-free (Built-In 7-Mirror Free Translator + Token Glossary Lock)", "google-free"),
+            ("🦙 qwen2.5:7b (Local Ollama — Best Offline Chinese-to-Khmer)", "qwen2.5:7b"),
+            ("🦙 qwen2.5:3b (Local Ollama — Lightweight Low-RAM PC)", "qwen2.5:3b"),
+            ("🦙 qwen2.5:14b (Local Ollama — Studio High Accuracy)", "qwen2.5:14b"),
+            ("💎 gemma2:9b (Local Ollama — Google Open Weights)", "gemma2:9b"),
+            ("🦙 llama3.2:3b (Local Ollama — Ultra Low-RAM Local)", "llama3.2:3b"),
         ]
 
         self.model_name = QComboBox()
@@ -220,38 +213,31 @@ class SettingsDialog(QDialog):
             self.model_name.insertItem(0, f"⚙️ {saved_model} (Custom / Saved)", saved_model)
             self.model_name.setCurrentIndex(0)
 
-        # Auto-detect preset index
+        # Auto-detect built-in preset index
         self.preset_combo.blockSignals(True)
-        if saved_api_url.lower() == "google-free" or saved_model.lower() == "google-free":
+        url_l = saved_api_url.lower()
+        mod_l = saved_model.lower()
+        if "localhost" in url_l or "127.0.0.1" in url_l:
             self.preset_combo.setCurrentIndex(1)
-            if saved_api_url.lower() == "google-free" and not saved_keys_list:
-                saved_model = "google-free"
-        elif "localhost" in saved_api_url or "127.0.0.1" in saved_api_url:
+        elif "pollinations" in url_l:
             self.preset_combo.setCurrentIndex(2)
-        elif "api.openai.com" in saved_api_url:
+        elif url_l == "google-free" or mod_l == "google-free":
             self.preset_combo.setCurrentIndex(3)
-        elif "googleapis.com" in saved_api_url:
-            self.preset_combo.setCurrentIndex(4)
-        elif "pollinations" in saved_api_url.lower():
-            self.preset_combo.setCurrentIndex(5)
-        elif "groq.com" in saved_api_url.lower():
-            self.preset_combo.setCurrentIndex(6)
-        elif "openrouter.ai" in saved_api_url.lower():
-            self.preset_combo.setCurrentIndex(7)
         else:
             self.preset_combo.setCurrentIndex(0)
         self.preset_combo.blockSignals(False)
-
-        # Ensure model dropdown matches if google-free
-        if saved_api_url.lower() == "google-free" and not saved_keys_list:
-            self._set_model_by_id("google-free")
 
         self.api_url.textChanged.connect(self._on_api_url_changed)
         self.model_name.currentIndexChanged.connect(self._on_model_changed)
 
         self.asr_combo = QComboBox()
-        self.asr_combo.addItems(["Local Whisper (int8 CPU - Low RAM)", "Cloud Whisper API"])
-        self.asr_combo.setCurrentIndex(int(self.db.get_setting("asr_mode", "0")))
+        self.asr_combo.addItems([
+            "Local Whisper Base (int8 CPU — Balanced Complete Scan)",
+            "Local Whisper Small (int8 CPU — High Accuracy Chinese)",
+            "Local Whisper Tiny (int8 CPU — Fastest Low-RAM)",
+        ])
+        saved_asr_idx = max(0, min(2, int(self.db.get_setting("asr_mode", "0"))))
+        self.asr_combo.setCurrentIndex(saved_asr_idx)
 
         self.voice_combo = QComboBox()
         self.voice_combo.addItems(list(DEFAULT_VOICES.keys()))
@@ -270,20 +256,15 @@ class SettingsDialog(QDialog):
         self.ocr_h_spin.setValue(int(self.db.get_setting("ocr_h_pct", "28")))
 
         form.addRow(tr(lang, "lbl_preset"), self.preset_combo)
-        form.addRow(tr(lang, "lbl_url"), self.api_url)
-        form.addRow(tr(lang, "lbl_key"), api_key_widget)
         form.addRow(tr(lang, "lbl_model"), self.model_name)
+        form.addRow("Built-In Engine:", api_key_widget)
         lbl_free_links = QLabel(
-            "🔗 Free AI Links: "
-            "<a style='color:#38BDF8;' href='https://aistudio.google.com/apikey'>Gemini Key</a> • "
-            "<a style='color:#38BDF8;' href='https://console.groq.com/keys'>Groq Key</a> • "
-            "<a style='color:#38BDF8;' href='https://openrouter.ai/keys'>OpenRouter :free</a> • "
-            "<a style='color:#38BDF8;' href='https://pollinations.ai/'>Pollinations (0-Key)</a> • "
-            "<a style='color:#38BDF8;' href='https://ollama.com/download'>Ollama</a>"
+            "🦙 100% Offline AI Option: "
+            "<a style='color:#38BDF8;' href='https://ollama.com/download'>Install Local Ollama (Optional 100% Offline)</a>"
         )
         lbl_free_links.setOpenExternalLinks(True)
         lbl_free_links.setStyleSheet("font-size: 10.5px; color: #94A3B8;")
-        form.addRow("Free AI Links:", lbl_free_links)
+        form.addRow("Offline Pack:", lbl_free_links)
         form.addRow(tr(lang, "lbl_asr"), self.asr_combo)
         form.addRow(tr(lang, "lbl_voice"), self.voice_combo)
         form.addRow(tr(lang, "lbl_ocr_y"), self.ocr_y_spin)
@@ -302,40 +283,16 @@ class SettingsDialog(QDialog):
         layout.addLayout(btns)
 
     def _update_key_pool_badge(self):
-        raw = self.api_key.toPlainText().strip()
-        keys = [k.strip() for k in re.split(r"[\r\n,;]+", raw) if k.strip()]
-        n = len(dict.fromkeys(keys))
-        if n == 0:
-            self.lbl_pool_count.setText("⚪ 0 Keys (Free Google Translate / Local Ollama)")
-            self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #94A3B8;")
-        elif n == 1:
-            self.lbl_pool_count.setText("🔑 1 Key Active (បន្ថែម ១ បន្ទាត់ទៀតដើម្បីបើក Round-Robin & 429 Failover)")
-            self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #3B82F6; font-weight: 600;")
-        else:
-            self.lbl_pool_count.setText(f"🔄 {n} Keys Active — Auto Round-Robin & Instant 429 Failover Ready!")
-            self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #3B82F6; font-weight: 700;")
+        self.lbl_pool_count.setText(
+            "✅ Built-In Free AI Active (Story Analyst + 5 ZH→KH Experts • 0 Paid Keys)"
+        )
+        self.lbl_pool_count.setStyleSheet("font-size: 10.5px; color: #3B82F6; font-weight: 600;")
 
     def _open_api_pool(self):
-        from ui.api_pool_dialog import APIKeyPoolDialog
-        self.db.set_api_keys(self.api_key.toPlainText())
-        dlg = APIKeyPoolDialog(self.db, parent=self, lang=self.lang)
-        dlg.keys_saved.connect(self._on_pool_keys_saved)
-        dlg.exec()
+        pass
 
     def _on_pool_keys_saved(self, keys_str: str):
-        self.api_key.setPlainText(keys_str)
-        saved_url = self.db.get_setting("api_url", "").strip()
-        saved_model = self.db.get_setting("model", "").strip()
-        if saved_url:
-            self.api_url.blockSignals(True)
-            self.api_url.setText(saved_url)
-            self.api_url.blockSignals(False)
-            self._on_api_url_changed(saved_url)
-        if saved_model:
-            self.model_name.blockSignals(True)
-            self._set_model_by_id(saved_model)
-            self.model_name.blockSignals(False)
-        self._update_key_pool_badge()
+        pass
 
     def _get_current_model(self) -> str:
         idx = self.model_name.currentIndex()
@@ -348,7 +305,14 @@ class SettingsDialog(QDialog):
             token = re.split(r"[\s\(\[\{]+", raw)[0].strip()
             token = re.sub(r"^[^\w\-:\.]+", "", token)
             return token or raw
-        return "google-free" if self.api_url.text().strip().lower() == "google-free" else "gemini-2.5-flash"
+        url_l = self.api_url.text().strip().lower()
+        if url_l == "google-free":
+            return "google-free"
+        if "localhost" in url_l or "127.0.0.1" in url_l:
+            return "qwen2.5:7b"
+        if "pollinations" in url_l:
+            return "openai"
+        return "built-in-smart"
 
     def _set_model_by_id(self, model_id: str):
         for i in range(self.model_name.count()):
@@ -358,90 +322,56 @@ class SettingsDialog(QDialog):
         self.model_name.setEditText(model_id)
 
     def _apply_preset(self, idx: int):
-        if idx == 1:
-            self.api_url.setText("google-free")
-            self.api_key.clear()
-            self._set_model_by_id("google-free")
-        elif idx == 2:
+        if idx == 0:
+            self.api_url.setText("built-in-smart")
+            self._set_model_by_id("built-in-smart")
+        elif idx == 1:
             self.api_url.setText("http://localhost:11434/v1")
-            self.api_key.clear()
             self._set_model_by_id("qwen2.5:7b")
-        elif idx == 3:
-            self.api_url.setText("https://api.openai.com/v1")
-            self._set_model_by_id("gpt-4o-mini")
-        elif idx == 4:
-            self.api_url.setText("https://generativelanguage.googleapis.com/v1beta/openai/")
-            self._set_model_by_id("gemini-2.5-flash")
-        elif idx == 5:
+        elif idx == 2:
             self.api_url.setText("https://text.pollinations.ai/openai")
-            self.api_key.clear()
             self._set_model_by_id("openai")
-        elif idx == 6:
-            self.api_url.setText("https://api.groq.com/openai/v1")
-            self._set_model_by_id("llama-3.3-70b-versatile")
-        elif idx == 7:
-            self.api_url.setText("https://openrouter.ai/api/v1")
-            self._set_model_by_id("meta-llama/llama-3.3-70b-instruct:free")
+        elif idx == 3:
+            self.api_url.setText("google-free")
+            self._set_model_by_id("google-free")
 
     def _on_api_url_changed(self, text: str):
         url = text.strip().lower()
-        if url == "google-free":
-            self.preset_combo.blockSignals(True)
+        self.preset_combo.blockSignals(True)
+        if "localhost" in url or "127.0.0.1" in url:
             self.preset_combo.setCurrentIndex(1)
-            self.preset_combo.blockSignals(False)
-            self._set_model_by_id("google-free")
-        elif "localhost" in url or "127.0.0.1" in url:
-            self.preset_combo.blockSignals(True)
+        elif "pollinations" in url:
             self.preset_combo.setCurrentIndex(2)
-            self.preset_combo.blockSignals(False)
-        elif "googleapis.com" in url:
-            self.preset_combo.blockSignals(True)
-            self.preset_combo.setCurrentIndex(4)
-            self.preset_combo.blockSignals(False)
-        elif "openai.com" in url:
-            self.preset_combo.blockSignals(True)
+        elif url == "google-free":
             self.preset_combo.setCurrentIndex(3)
-            self.preset_combo.blockSignals(False)
+            self._set_model_by_id("google-free")
+        else:
+            self.preset_combo.setCurrentIndex(0)
+        self.preset_combo.blockSignals(False)
 
     def _on_model_changed(self, idx: int):
         mid = self.model_name.itemData(idx)
         if not mid:
             return
         mid_str = str(mid).lower()
-        cur_url = self.api_url.text().strip().lower()
         if mid_str == "google-free":
-            if cur_url != "google-free":
-                self.api_url.setText("google-free")
-                self.preset_combo.blockSignals(True)
-                self.preset_combo.setCurrentIndex(1)
-                self.preset_combo.blockSignals(False)
-        elif mid_str.startswith("gemini"):
-            if cur_url == "google-free" or cur_url == "":
-                self.api_url.setText("https://generativelanguage.googleapis.com/v1beta/openai/")
-                self.preset_combo.blockSignals(True)
-                self.preset_combo.setCurrentIndex(4)
-                self.preset_combo.blockSignals(False)
-        elif mid_str.startswith("qwen") or mid_str.startswith("llama") or mid_str.startswith("gemma"):
-            if cur_url == "google-free" or cur_url == "":
-                self.api_url.setText("http://localhost:11434/v1")
-                self.preset_combo.blockSignals(True)
-                self.preset_combo.setCurrentIndex(2)
-                self.preset_combo.blockSignals(False)
-        elif mid_str.startswith("gpt-"):
-            if cur_url == "google-free" or cur_url == "":
-                self.api_url.setText("https://api.openai.com/v1")
-                self.preset_combo.blockSignals(True)
-                self.preset_combo.setCurrentIndex(3)
-                self.preset_combo.blockSignals(False)
+            self.api_url.setText("google-free")
+        elif mid_str in ("openai", "qwen-coder"):
+            self.api_url.setText("https://text.pollinations.ai/openai")
+        elif mid_str == "built-in-smart":
+            self.api_url.setText("built-in-smart")
+        elif ":" in mid_str or mid_str.startswith(("qwen", "llama", "gemma")):
+            self.api_url.setText("http://localhost:11434/v1")
 
     def _save(self):
         try:
-            final_url = self.api_url.text().strip()
+            final_url = self.api_url.text().strip() or "built-in-smart"
             final_model = self._get_current_model()
             if final_url.lower() == "google-free":
                 final_model = "google-free"
+            elif final_url.lower() == "built-in-smart":
+                final_model = final_model or "built-in-smart"
             self.db.set_setting("api_url", final_url)
-            self.db.set_api_keys(self.api_key.toPlainText())
             self.db.set_setting("model", final_model)
             self.db.set_setting("asr_mode", str(self.asr_combo.currentIndex()))
             self.db.set_setting("kh_voice_label", self.voice_combo.currentText())
@@ -979,10 +909,10 @@ class MainWindow(QMainWindow):
 
         top_layout.addStretch()
 
-        # 1C. Right Group: API Keys + Update + Theme + License + Language + Emerald Export CTA
+        # 1C. Right Group: Update + Theme + License + Language + Emerald Export CTA (Built-In AI Only)
         self.btn_api_pool = QPushButton("🔑 API Keys" if self.lang != "kh" else "🔑 កូនសោ API")
         self.btn_api_pool.setObjectName("BtnGlass")
-        self.btn_api_pool.setToolTip("គ្រប់គ្រង API Keys ច្រើន (Multi-API Auto-Failover ពេលអស់ Quota)")
+        self.btn_api_pool.setVisible(False)
         self.btn_api_pool.clicked.connect(self._open_api_pool)
 
         self.btn_update_pkg = QPushButton("🔄 អាប់ដេត" if self.lang == "kh" else "🔄 Update")
@@ -2996,8 +2926,13 @@ class MainWindow(QMainWindow):
         mode_idx = self.extract_mode.currentIndex()
         mode = "hybrid" if mode_idx == 2 else ("ocr" if mode_idx == 1 else "voice")
         asr_mode = int(self.db.get_setting("asr_mode", "0"))
-        api_url = self.db.get_setting("api_url", "http://localhost:11434/v1")
-        api_key = self.db.get_setting("api_key", "")
+        whisper_model = "small" if asr_mode == 1 else ("tiny" if asr_mode == 2 else "base")
+        api_url = (self.db.get_setting("api_url", "built-in-smart") or "built-in-smart").strip()
+        model_id = (self.db.get_setting("model", "built-in-smart") or "built-in-smart").strip()
+        if any(ext in api_url.lower() for ext in ("googleapis.com", "openai.com", "groq.com", "openrouter.ai")):
+            api_url = "built-in-smart"
+            model_id = "built-in-smart"
+        api_key = ""
 
         def task(emit):
             work_dir = Path(f"data/workspace/proj_{self.project_id}")
@@ -3032,25 +2967,25 @@ class MainWindow(QMainWindow):
                     work_dir=str(work_dir),
                     scanner=SubtitleOCRScanner(),
                     transcriber=SpeechTranscriber(),
-                    mode="local" if asr_mode == 0 else "api",
-                    api_cfg={"api_key": api_key, "base_url": api_url, "whisper_model": "base"},
+                    mode="local",
+                    api_cfg={"api_key": "", "base_url": api_url, "whisper_model": whisper_model},
                     fps=2,
                     crop_ratio=crop_h,
                     crop_y_offset=crop_y,
-                    progress_cb=lambda p, msg: emit(12 + int(p * 0.82), msg),
+                    progress_cb=lambda p, msg: emit(12 + int(p * 0.78), msg),
                     stop_event=self._cancel_event,
                 )
             elif mode == "voice":
-                emit(15, "Streaming audio in 10-minute windows...")
+                emit(15, "Streaming complete speech 00:00→End (VAD + Gap Recovery)...")
                 from core.transcriber import SpeechTranscriber
                 asr = SpeechTranscriber()
                 items = LongVideoStreamEngine.stream_voice_long_video(
                     video_path=self.video_path,
                     work_dir=str(work_dir),
                     transcriber=asr,
-                    mode="local" if asr_mode == 0 else "api",
-                    api_cfg={"api_key": api_key, "base_url": api_url, "whisper_model": "base"},
-                    progress_cb=lambda p, msg: emit(15 + int(p * 0.80), msg),
+                    mode="local",
+                    api_cfg={"api_key": "", "base_url": api_url, "whisper_model": whisper_model},
+                    progress_cb=lambda p, msg: emit(15 + int(p * 0.76), msg),
                     stop_event=self._cancel_event,
                 )
             else:
@@ -3066,18 +3001,40 @@ class MainWindow(QMainWindow):
                     fps=2,
                     crop_ratio=crop_h,
                     crop_y_offset=crop_y,
-                    progress_cb=lambda p, msg: emit(15 + int(p * 0.80), msg),
+                    progress_cb=lambda p, msg: emit(15 + int(p * 0.76), msg),
                     stop_event=self._cancel_event,
                 )
             self.db.insert_segments(self.project_id, items)
             self.db.fix_all_overlaps(self.project_id)
-            return f"Done — {len(items)} short, accurate lines extracted."
+
+            emit(94, "🧠 កំពុងវិភាគ & ផ្គុំសាច់រឿងចូលគ្នា (Story Analyst + Glossary Lock)...")
+            scene_cnt = 0
+            try:
+                from core.translators.five_experts import StoryAnalystEngine
+                ckpt_dir = work_dir / "checkpoints"
+                ckpt_dir.mkdir(parents=True, exist_ok=True)
+                all_scanned = self.db.get_segments(self.project_id)
+                analysis = StoryAnalystEngine.analyze_full_story(
+                    all_scanned,
+                    db_glossary=self.db.get_glossary(),
+                    bible_path=ckpt_dir / "story_bible_v2.json",
+                    analysis_path=ckpt_dir / "story_analysis_v2.json",
+                    api_url=api_url,
+                    api_key="",
+                    model=model_id,
+                    force_rebuild=True,
+                )
+                scene_cnt = len(analysis.get("scene_arcs") or [])
+            except Exception as _ana_err:
+                print(f"[StoryAnalyst Post-Scan Info] {_ana_err}")
+            return f"Done — {len(items)} lines scanned (00:00→End) & {scene_cnt} story scenes assembled."
 
         def on_extract_done():
             if getattr(self, "active_series_profile_id", 0) > 0:
                 prof = self.db.get_series_profile(self.active_series_profile_id)
                 if prof and prof.get("default_voice_map"):
                     self._apply_series_voice_memory_to_segments(self.project_id, prof["default_voice_map"])
+            self._sync_story_bible_to_project_and_speakers(self.project_id, overwrite_segments=False)
             self.btn_translate.setEnabled(True)
             self.table.blockSignals(True)
             self.table.clearContents()
@@ -3680,7 +3637,16 @@ class MainWindow(QMainWindow):
             if sp_id > 0:
                 self._seed_project_bible_from_series(self.project_id, sp_id)
             bible_path = Path(f"data/workspace/proj_{self.project_id}/checkpoints/story_bible_v2.json")
-            dlg = StoryBibleDialog(bible_path=bible_path, parent=self)
+            api_url = (self.db.get_setting("api_url", "built-in-smart") or "built-in-smart").strip()
+            model = (self.db.get_setting("model", "built-in-smart") or "built-in-smart").strip()
+            dlg = StoryBibleDialog(
+                bible_path=bible_path,
+                parent=self,
+                segments=self.db.get_segments(self.project_id),
+                db_glossary=self.db.get_glossary(),
+                api_url=api_url,
+                model=model,
+            )
             if dlg.exec():
                 self._sync_story_bible_to_project_and_speakers(self.project_id, overwrite_segments=True)
                 self._sync_all_views(rebuild_subs=False)
@@ -3850,12 +3816,12 @@ class MainWindow(QMainWindow):
         segments = self.db.get_segments(self.project_id)
         if not segments:
             return
-        api_url = self.db.get_setting("api_url", "https://text.pollinations.ai/openai").strip()
-        api_key = self.db.get_setting("api_key", "").strip()
-        model = self.db.get_setting("model", "openai").strip()
-        if not api_key and ("googleapis.com" in api_url.lower() or "openai.com" in api_url.lower()):
-            api_url = "https://text.pollinations.ai/openai"
-            model = "openai"
+        api_url = (self.db.get_setting("api_url", "built-in-smart") or "built-in-smart").strip()
+        api_key = ""
+        model = (self.db.get_setting("model", "built-in-smart") or "built-in-smart").strip()
+        if any(ext in api_url.lower() for ext in ("googleapis.com", "openai.com", "groq.com", "openrouter.ai")):
+            api_url = "built-in-smart"
+            model = "built-in-smart"
 
         # ពិនិត្យរកមើលប្រយោគដែលមានអក្សរខ្មែរពិតប្រាកដ (Unicode \u1780-\u17FF)
         def is_valid_khmer(t: str) -> bool:
@@ -3888,9 +3854,45 @@ class MainWindow(QMainWindow):
         translate_diag = {"ok_count": 0, "total": len(target_segs), "error": "", "empty_fail": False}
 
         def task(emit):
-            # ជំហានទី ៣៖ បកប្រែ ចិន -> ខ្មែរ រក្សាទុកចូល SQLite (Multi-Pass Story Bible + Pass 1 + Pass 2 + Critic >= 8)
+            # ជំហានទី ៣៖ វិភាគសាច់រឿង + អ្នកជំនាញ ៥ រូប បកប្រែ ចិន -> ខ្មែរ រក្សាទុកចូល SQLite
             from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
+            from core.translators.five_experts import StoryAnalystEngine
+            work_dir = Path(f"data/workspace/proj_{self.project_id}")
+            ckpt_dir = work_dir / "checkpoints"
+            ckpt_dir.mkdir(parents=True, exist_ok=True)
+            if force_all:
+                for p in work_dir.glob("preview_stream_*.mp4"):
+                    try: p.unlink(missing_ok=True)
+                    except Exception: pass
+                (work_dir / "_tmp_preview.mp4").unlink(missing_ok=True)
+                (work_dir / "preview_muxed.mp4").unlink(missing_ok=True)
+                ckpt_file = ckpt_dir / "translation_checkpoint.json"
+                if ckpt_file.exists():
+                    ckpt_file.unlink(missing_ok=True)
+
+            if getattr(self, "active_series_profile_id", 0) > 0:
+                self._seed_project_bible_from_series(self.project_id, self.active_series_profile_id)
+
+            emit(3, "🧠 កំពុងវិភាគ & ផ្គុំសាច់រឿង (Story Analyst + Glossary Lock)...")
             glossary = self.db.get_glossary()
+            all_ctx_segs = self.db.get_segments(self.project_id)
+            story_analysis = {}
+            try:
+                story_analysis = StoryAnalystEngine.analyze_full_story(
+                    all_ctx_segs,
+                    db_glossary=glossary,
+                    bible_path=ckpt_dir / "story_bible_v2.json",
+                    analysis_path=ckpt_dir / "story_analysis_v2.json",
+                    api_url=api_url,
+                    api_key=api_key,
+                    model=model,
+                    force_rebuild=bool(force_all),
+                )
+                self._sync_story_bible_to_project_and_speakers(self.project_id, overwrite_segments=False)
+                glossary = self.db.get_glossary()
+            except Exception as _ana_err:
+                print(f"[StoryAnalyst Pre-Translate Info] {_ana_err}")
+
             dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "multi_pass"
             is_multipass_mode = dub_style in ("multi_pass", "legacy_multi_pass")
             translator = ZHtoKHTranslator(
@@ -3899,6 +3901,7 @@ class MainWindow(QMainWindow):
                 model=model,
                 glossary=glossary,
                 dub_style="literal" if is_multipass_mode else dub_style,
+                story_analysis=story_analysis,
             )
 
             def _save_chunk_to_db(chunk_map: dict):
@@ -3906,20 +3909,6 @@ class MainWindow(QMainWindow):
                     clean_kh = strip_chinese_from_khmer(kh_text) if kh_text else ""
                     if is_valid_khmer(clean_kh):
                         self.db.update_segment(seg_id, kh_text=clean_kh, status="Ready", tts_audio_path="")
-
-            if force_all:
-                work_dir = Path(f"data/workspace/proj_{self.project_id}")
-                for p in work_dir.glob("preview_stream_*.mp4"):
-                    try: p.unlink(missing_ok=True)
-                    except Exception: pass
-                (work_dir / "_tmp_preview.mp4").unlink(missing_ok=True)
-                (work_dir / "preview_muxed.mp4").unlink(missing_ok=True)
-                ckpt_file = work_dir / "checkpoints" / "translation_checkpoint.json"
-                if ckpt_file.exists():
-                    ckpt_file.unlink(missing_ok=True)
-
-            if getattr(self, "active_series_profile_id", 0) > 0:
-                self._seed_project_bible_from_series(self.project_id, self.active_series_profile_id)
 
             if is_multipass_mode:
                 engine_override = "legacy" if dub_style == "legacy_multi_pass" else None
@@ -4444,12 +4433,12 @@ class MainWindow(QMainWindow):
 
         work_dir = Path(f"data/workspace/proj_{self.project_id}")
         work_dir.mkdir(parents=True, exist_ok=True)
-        api_url = self.db.get_setting("api_url", "https://text.pollinations.ai/openai").strip()
-        api_key = self.db.get_setting("api_key", "").strip()
-        model = self.db.get_setting("model", "openai").strip()
-        if not api_key and ("googleapis.com" in api_url.lower() or "openai.com" in api_url.lower()):
-            api_url = "https://text.pollinations.ai/openai"
-            model = "openai"
+        api_url = (self.db.get_setting("api_url", "built-in-smart") or "built-in-smart").strip()
+        api_key = ""
+        model = (self.db.get_setting("model", "built-in-smart") or "built-in-smart").strip()
+        if any(ext in api_url.lower() for ext in ("googleapis.com", "openai.com", "groq.com", "openrouter.ai")):
+            api_url = "built-in-smart"
+            model = "built-in-smart"
         voice_label = self.db.get_setting("kh_voice_label", "Female (Sreymom)")
         default_voice = DEFAULT_VOICES.get(voice_label, "km-KH-SreymomNeural")
 
@@ -5250,22 +5239,40 @@ class MainWindow(QMainWindow):
             from core.tts_engine import KhmerTTSEngine
 
             cur_cfg = SubtitleSettings.load()
-            api_url = self.db.get_setting("api_url", "google-free").strip()
-            model = self.db.get_setting("model", "google-free").strip()
-            keys = self.db.get_api_keys()
-            first_key = keys[0] if keys else ""
+            api_url = (self.db.get_setting("api_url", "built-in-smart") or "built-in-smart").strip()
+            model = (self.db.get_setting("model", "built-in-smart") or "built-in-smart").strip()
+            url_l = api_url.lower()
+            mod_l = model.lower()
+            if any(ext in url_l for ext in ("googleapis.com", "openai.com", "groq.com", "openrouter.ai")):
+                api_url = "built-in-smart"
+                model = "built-in-smart"
+                url_l = "built-in-smart"
+                mod_l = "built-in-smart"
 
-            is_ollama = ("localhost" in api_url.lower()) or ("127.0.0.1" in api_url.lower())
-            ai_provider = "100% Local Offline (Ollama)" if is_ollama else "Cloud API (Gemini / OpenAI)"
+            is_ollama = ("localhost" in url_l) or ("127.0.0.1" in url_l)
+            is_mirrors = (url_l == "google-free") or (mod_l == "google-free")
+            is_pollinations = ("pollinations" in url_l) or (url_l == "pollinations-free")
+            if is_ollama:
+                ai_provider = "100% Local Offline (Ollama)"
+                default_mdl = "qwen2.5:7b"
+            elif is_mirrors:
+                ai_provider = "Built-In 7-Mirror Free Translator (0-Key)"
+                default_mdl = "google-free"
+            elif is_pollinations:
+                ai_provider = "Built-In Pollinations Free LLM (0-Key)"
+                default_mdl = "openai"
+            else:
+                ai_provider = "Built-In Free Smart AI (0-Key Auto)"
+                default_mdl = "built-in-smart"
+
             patch: dict = {
                 "ai_provider": ai_provider,
-                "model_name": model or ("qwen2.5:7b" if is_ollama else "google-free"),
+                "model_name": model or default_mdl,
             }
             if is_ollama:
                 patch["ollama_url"] = re.sub(r"/v1/?$", "", api_url) or "http://localhost:11434"
             else:
                 patch["cloud_api_url"] = api_url
-                patch["cloud_api_key"] = first_key
 
             ext_idx = self.extract_mode.currentIndex() if hasattr(self, "extract_mode") else 0
             cur_ext = str(cur_cfg.get("extraction_engine") or "")
@@ -5386,22 +5393,16 @@ class MainWindow(QMainWindow):
                     if not oll.endswith("/v1"):
                         oll = f"{oll}/v1"
                     self.db.set_setting("api_url", oll)
-                    if mdl:
-                        self.db.set_setting("model", mdl)
+                    self.db.set_setting("model", mdl or "qwen2.5:7b")
+                elif "7-mirror" in prov_l or "google-free" in prov_l or mdl.lower() == "google-free":
+                    self.db.set_setting("api_url", "google-free")
+                    self.db.set_setting("model", "google-free")
+                elif "pollinations" in prov_l:
+                    self.db.set_setting("api_url", "https://text.pollinations.ai/openai")
+                    self.db.set_setting("model", mdl or "openai")
                 else:
-                    if mdl == "google-free":
-                        self.db.set_setting("api_url", "google-free")
-                        self.db.set_setting("model", "google-free")
-                    else:
-                        if ai_tuple[2]:
-                            self.db.set_setting("api_url", ai_tuple[2])
-                        if mdl:
-                            self.db.set_setting("model", mdl)
-                    if ai_tuple[4]:
-                        cur_keys = self.db.get_api_keys()
-                        if ai_tuple[4] not in cur_keys:
-                            merged_keys = "\n".join([ai_tuple[4]] + cur_keys)
-                            self.db.set_api_keys(merged_keys)
+                    self.db.set_setting("api_url", "built-in-smart")
+                    self.db.set_setting("model", mdl or "built-in-smart")
 
             # 4. Vocal removal engine -> Keep BGM Only button + project edits
             if "vocal_removal_engine" in cfg:
@@ -5610,7 +5611,8 @@ class MainWindow(QMainWindow):
             raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 1/5។")
         existing = self.db.get_segments(proj_id)
         if not existing:
-            _sub_emit(5, "[Step 1/5] កំពុងស្រង់សំឡេង / អត្ថបទចិន + Actor VAD (Scan ZH)...")
+            _sub_emit(5, "[Step 1/5] កំពុងស្រង់សំឡេងពេញរឿង 00:00→ចប់ + Actor VAD (Scan ZH)...")
+            whisper_model = str(cfg.get("whisper_model") or ("small" if asr_mode == 1 else ("tiny" if asr_mode == 2 else "base")))
             if extract_mode == "hybrid":
                 from core.ocr_scanner import SubtitleOCRScanner
                 from core.transcriber import SpeechTranscriber
@@ -5619,8 +5621,8 @@ class MainWindow(QMainWindow):
                     work_dir=str(work_dir),
                     scanner=SubtitleOCRScanner(),
                     transcriber=SpeechTranscriber(),
-                    mode="local" if asr_mode == 0 else "api",
-                    api_cfg={"api_key": api_key, "base_url": api_url, "whisper_model": "base"},
+                    mode="local",
+                    api_cfg={"api_key": "", "base_url": api_url, "whisper_model": whisper_model},
                     fps=2,
                     crop_ratio=crop_h,
                     crop_y_offset=crop_y,
@@ -5634,8 +5636,8 @@ class MainWindow(QMainWindow):
                     video_path=vid_path,
                     work_dir=str(work_dir),
                     transcriber=asr,
-                    mode="local" if asr_mode == 0 else "api",
-                    api_cfg={"api_key": api_key, "base_url": api_url, "whisper_model": "base"},
+                    mode="local",
+                    api_cfg={"api_key": "", "base_url": api_url, "whisper_model": whisper_model},
                     progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.22), f"[Step 1/5] {m}"),
                     stop_event=self._cancel_event,
                 )
@@ -5656,7 +5658,7 @@ class MainWindow(QMainWindow):
         else:
             _sub_emit(24, f"[Step 1/5] មានអត្ថបទចិនស្រាប់ ({len(existing)} ជួរ) — បន្តទៅជំហានបន្ទាប់...")
 
-        # --- [Step 2/5] Clean Noise & Fix Overlaps ---
+        # --- [Step 2/5] Clean Noise, Fix Overlaps & Whole-Story Analysis ---
         if self._cancel_event.is_set():
             raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 2/5។")
         _sub_emit(28, "[Step 2/5] កំពុងសម្អាតជួរសំរាម & Watermark (Clean Noise)...")
@@ -5664,16 +5666,38 @@ class MainWindow(QMainWindow):
         self.db.fix_all_overlaps(proj_id)
         if prof and prof.get("default_voice_map"):
             self._apply_series_voice_memory_to_segments(proj_id, prof["default_voice_map"])
-        _sub_emit(32, f"[Step 2/5] សម្អាតរួចរាល់ (លុប {removed} ជួរសំរាម)...")
 
-        # --- [Step 3/5] Translate to Natural Khmer ---
+        story_analysis = {}
+        try:
+            _sub_emit(31, "[Step 2/5] 🧠 កំពុងវិភាគ & ផ្គុំសាច់រឿងចូលគ្នា + ចាក់សោ Glossary...")
+            from core.translators.five_experts import StoryAnalystEngine
+            ckpt_dir = work_dir / "checkpoints"
+            ckpt_dir.mkdir(parents=True, exist_ok=True)
+            if active_sp_id > 0:
+                self._seed_project_bible_from_series(proj_id, active_sp_id)
+            story_analysis = StoryAnalystEngine.analyze_full_story(
+                self.db.get_segments(proj_id),
+                db_glossary=self.db.get_glossary(),
+                bible_path=ckpt_dir / "story_bible_v2.json",
+                analysis_path=ckpt_dir / "story_analysis_v2.json",
+                api_url=api_url,
+                api_key=api_key,
+                model=model,
+            )
+            self._sync_story_bible_to_project_and_speakers(proj_id, overwrite_segments=False)
+        except Exception as _ana_err:
+            print(f"[StoryAnalyst AutoPipeline Info] {_ana_err}")
+
+        _sub_emit(33, f"[Step 2/5] សម្អាតរួច (លុប {removed} ជួរសំរាម) & ផ្គុំសាច់រឿង {len(story_analysis.get('scene_arcs') or [])} ឈុតរួចរាល់!")
+
+        # --- [Step 3/5] 5-Expert Built-In AI Translation to Natural Khmer ---
         if self._cancel_event.is_set():
             raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 3/5។")
         segs = self.db.get_segments(proj_id)
         pending_tr = [s for s in segs if (s.get("zh_text") or "").strip() and not re.search(r"[\u1780-\u17ff]", s.get("kh_text") or "")]
         from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
         if pending_tr:
-            _sub_emit(34, f"[Step 3/5] កំពុងបកប្រែ ចិន → ខ្មែរធម្មជាតិ ({len(pending_tr)} ជួរ)...")
+            _sub_emit(34, f"[Step 3/5] 👥 អ្នកជំនាញ ៥ រូបកំពុងបកប្រែ ចិន → ខ្មែរតាមសាច់រឿង ({len(pending_tr)} ជួរ)...")
             is_mp_oneclick = dub_style in ("multi_pass", "legacy_multi_pass")
             if active_sp_id > 0:
                 self._seed_project_bible_from_series(proj_id, active_sp_id)
@@ -5681,6 +5705,7 @@ class MainWindow(QMainWindow):
                 api_key=api_key, base_url=api_url, model=model,
                 glossary=self.db.get_glossary(),
                 dub_style="literal" if is_mp_oneclick else dub_style,
+                story_analysis=story_analysis,
             )
 
             def _save_chunk(chunk_map: dict):
@@ -5891,12 +5916,13 @@ class MainWindow(QMainWindow):
         ext_idx = self.extract_mode.currentIndex()
         extract_mode = "hybrid" if ext_idx == 2 else ("ocr" if ext_idx == 1 else "voice")
         asr_mode = int(self.db.get_setting("asr_mode", "0"))
-        api_url = self.db.get_setting("api_url", "https://text.pollinations.ai/openai").strip()
-        api_key = self.db.get_setting("api_key", "").strip()
-        model = self.db.get_setting("model", "openai").strip()
-        if not api_key and ("googleapis.com" in api_url.lower() or "openai.com" in api_url.lower()):
-            api_url = "https://text.pollinations.ai/openai"
-            model = "openai"
+        whisper_model = "small" if asr_mode == 1 else ("tiny" if asr_mode == 2 else "base")
+        api_url = (self.db.get_setting("api_url", "built-in-smart") or "built-in-smart").strip()
+        api_key = ""
+        model = (self.db.get_setting("model", "built-in-smart") or "built-in-smart").strip()
+        if any(ext in api_url.lower() for ext in ("googleapis.com", "openai.com", "groq.com", "openrouter.ai")):
+            api_url = "built-in-smart"
+            model = "built-in-smart"
         dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "multi_pass"
         crop_y = int(self.db.get_setting("ocr_y_pct", "72")) / 100.0
         crop_h = int(self.db.get_setting("ocr_h_pct", "28")) / 100.0
@@ -5906,6 +5932,7 @@ class MainWindow(QMainWindow):
         return {
             "extract_mode": extract_mode,
             "asr_mode": asr_mode,
+            "whisper_model": whisper_model,
             "api_url": api_url,
             "api_key": api_key,
             "model": model,

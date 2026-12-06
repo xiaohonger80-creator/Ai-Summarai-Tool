@@ -15,38 +15,37 @@ class SettingsDialog(QDialog):
     def __init__(self, db: Database, parent=None):
         super().__init__(parent)
         self.db = db
-        self.setWindowTitle("Studio Configuration & Free AI APIs")
-        self.resize(580, 360)
+        self.setWindowTitle("Studio Configuration — 100% Free Built-In AI")
+        self.resize(560, 320)
 
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
-        saved_api_url = self.db.get_setting("api_url", "https://text.pollinations.ai/openai")
-        saved_key = self.db.get_setting("api_key", "")
-        saved_model = self.db.get_setting("model", "openai")
+        saved_api_url = self.db.get_setting("api_url", "built-in-smart")
+        saved_key = ""
+        saved_model = self.db.get_setting("model", "built-in-smart")
         if not saved_model or not saved_model.strip():
-            saved_model = "google-free" if saved_api_url.lower() == "google-free" else "openai"
+            saved_model = "google-free" if saved_api_url.lower() == "google-free" else "built-in-smart"
 
+        built_in_only = [p for p in FREE_AI_PROVIDERS if not p.get("requires_key", True)]
         self.provider_combo = QComboBox()
-        for p in FREE_AI_PROVIDERS:
+        for p in built_in_only:
             self.provider_combo.addItem(p["name"], p["id"])
-        det = detect_provider_for_key(saved_key, saved_api_url, saved_model)
+        det = detect_provider_for_key("", saved_api_url, saved_model)
         p_idx = self.provider_combo.findData(det.get("id"))
-        if p_idx >= 0:
-            self.provider_combo.setCurrentIndex(p_idx)
+        self.provider_combo.setCurrentIndex(p_idx if p_idx >= 0 else 0)
         self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
 
-        self.btn_get_key = QPushButton("🔗 Get Free Key / Link")
-        self.btn_get_key.clicked.connect(self._open_signup_link)
+        self.btn_get_key = QPushButton("🔗 Docs")
+        self.btn_get_key.setVisible(False)
         prov_row = QHBoxLayout()
         prov_row.addWidget(self.provider_combo, 1)
-        prov_row.addWidget(self.btn_get_key)
-        form.addRow("Free AI Provider:", prov_row)
+        form.addRow("Built-In Free AI:", prov_row)
 
         self.api_url_input = QLineEdit(saved_api_url)
+        self.api_url_input.setVisible(False)
         self.api_key_input = QLineEdit(saved_key)
-        self.api_key_input.setEchoMode(QLineEdit.Password)
-        self.api_key_input.setPlaceholderText("Optional for Pollinations / Google-Free / Ollama; paste key for Gemini/Groq/OpenRouter")
+        self.api_key_input.setVisible(False)
 
         self.model_input = QComboBox()
         self.model_input.setEditable(True)
@@ -74,18 +73,13 @@ class SettingsDialog(QDialog):
         """)
 
         models = [
-            ("🌸 openai (Pollinations 0-Key Free AI — Works for ALL Functions)", "openai"),
-            ("🌐 google-free (Free Google Translate + 4 Mirrors — No Key Needed)", "google-free"),
-            ("⚡ gemini-2.5-flash (Google AI Studio Free Key — Best ZH->KH)", "gemini-2.5-flash"),
-            ("✨ gemini-2.0-flash (Google Standard Flash)", "gemini-2.0-flash"),
-            ("🚀 llama-3.3-70b-versatile (Groq Cloud Free Key — Ultra Fast)", "llama-3.3-70b-versatile"),
-            ("🌐 meta-llama/llama-3.3-70b-instruct:free (OpenRouter :free Key)", "meta-llama/llama-3.3-70b-instruct:free"),
-            ("🌐 qwen/qwen3-235b-a22b:free (OpenRouter Qwen3 :free)", "qwen/qwen3-235b-a22b:free"),
-            ("🦙 qwen2.5:7b (Local Ollama Offline ZH->KH)", "qwen2.5:7b"),
+            ("✨ built-in-smart (Built-In Smart AI — Auto Ollama + Pollinations + 7 Mirrors + 5 Experts)", "built-in-smart"),
+            ("🌸 openai (Built-In Pollinations 0-Key Free AI — Works for ALL Functions)", "openai"),
+            ("🌐 google-free (Built-In 7-Mirror Free Translator — No Key Needed)", "google-free"),
+            ("🦙 qwen2.5:7b (Built-In Local Ollama Offline ZH->KH)", "qwen2.5:7b"),
             ("🦙 qwen2.5:3b (Lightweight Local Ollama)", "qwen2.5:3b"),
             ("🦙 qwen2.5:14b (High Accuracy Local Ollama)", "qwen2.5:14b"),
             ("💎 gemma2:9b (Google Local Ollama)", "gemma2:9b"),
-            ("🚀 gpt-4o-mini (OpenAI Fast)", "gpt-4o-mini"),
         ]
         for label, mid in models:
             self.model_input.addItem(label, mid)
@@ -123,10 +117,8 @@ class SettingsDialog(QDialog):
         self.lbl_free_link_hint.setStyleSheet("font-size: 11px; color: #38BDF8;")
         self._refresh_link_hint()
 
-        form.addRow("Base URL:", self.api_url_input)
-        form.addRow("API Key:", self.api_key_input)
-        form.addRow("LLM Model:", self.model_input)
-        form.addRow("Provider Link:", self.lbl_free_link_hint)
+        form.addRow("Built-In Model:", self.model_input)
+        form.addRow("Engine Info:", self.lbl_free_link_hint)
         form.addRow("Default Khmer Voice:", self.voice_combo)
         form.addRow("OCR Bottom Crop Ratio:", self.crop_spin)
         form.addRow("Original BGM Duck Volume:", self.bgm_spin)

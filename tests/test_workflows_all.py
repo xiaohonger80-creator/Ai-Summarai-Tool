@@ -647,11 +647,10 @@ class WorkflowAllTests(unittest.TestCase):
             )
             settings_patcher.start()
             try:
-                # 1. Seed DB before MainWindow launches -> verifies startup DB -> Step Bar -> InspectorTabs sync
+                # 1. Seed DB before MainWindow launches -> verifies Built-In Free AI DB -> Step Bar -> InspectorTabs sync
                 seed_db = Database(str(td_p / "test.db"))
-                seed_db.set_setting("api_url", "https://api.groq.com/openai/v1")
-                seed_db.set_setting("model", "llama-3.3-70b-versatile")
-                seed_db.set_setting("api_key", "gsk_test_key_sync")
+                seed_db.set_setting("api_url", "https://text.pollinations.ai/openai")
+                seed_db.set_setting("model", "openai")
                 seed_db.set_setting("kh_voice_label", "Male (Piseth)")
                 seed_db.set_setting("extract_mode_idx", "2")
                 seed_db.set_setting("dub_style", "recap")
@@ -663,10 +662,11 @@ class WorkflowAllTests(unittest.TestCase):
                     tabs = win.integrated_inspector.inspector_tabs
                     self.assertEqual(win.extract_mode.currentIndex(), 2)
                     self.assertEqual(win.combo_trans_style.currentData(), "recap")
-                    self.assertEqual(tabs.combo_model.currentText(), "llama-3.3-70b-versatile")
+                    self.assertEqual(tabs.combo_model.currentText(), "openai")
                     self.assertIn("hybrid", tabs.combo_extractor.currentText().lower())
                     self.assertIn("recap", tabs.combo_strategy.currentText().lower())
-                    self.assertIn("cloud", tabs.combo_provider.currentText().lower())
+                    self.assertIn("pollinations", tabs.combo_provider.currentText().lower())
+                    self.assertFalse(win.btn_api_pool.isVisible())
 
                     # 2. Step Bar -> DB + InspectorTabs bidirectional sync
                     win.extract_mode.setCurrentIndex(1)
@@ -788,6 +788,165 @@ class WorkflowAllTests(unittest.TestCase):
                     shutil.rmtree(f"data/workspace/proj_{cpid}", ignore_errors=True)
                 if series_id:
                     Path(f"data/series_bibles/series_{series_id}_bible.json").unlink(missing_ok=True)
+
+    def test_11_scan_gap_recovery_story_analyst_and_five_experts(self):
+        """Verify complete speech scan gap recovery, Story Analyst pre-translation, 5-Expert council & Built-In-only UI."""
+        import numpy as np
+        import wave
+        from core.transcriber import SpeechTranscriber
+        from core.long_video_engine import LongVideoStreamEngine
+        from core.translator import ZHtoKHTranslator
+        from core.free_ai_providers import FREE_AI_PROVIDERS
+        from core.translators.five_experts import (
+            StoryAnalystEngine,
+            FiveExpertCouncil,
+            FIVE_ZH_KH_EXPERTS,
+            BUILT_IN_STORY_ANALYST,
+        )
+        from core.vad_timing import RealSpeechTimingAligner
+        from core.database import Database
+        from ui.main_window import SettingsDialog
+        from ui.voice_clone_dialog import VoiceCloneDialog
+        from ui.widgets.inspector_tabs import InspectorTabs
+
+        self.assertGreaterEqual(len(FIVE_ZH_KH_EXPERTS), 5)
+        self.assertEqual(BUILT_IN_STORY_ANALYST["id"], "story_analyst")
+        self.assertEqual(FREE_AI_PROVIDERS[0]["id"], "built-in-smart")
+
+        # 1. Complete Speech Scan Gap Recovery (00:00 -> End) & overlap merge guard
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            wav_p = td_p / "sample_speech.wav"
+            sr = 16000
+            audio_f32 = (np.sin(2 * np.pi * 440 * np.linspace(0, 7.0, sr * 7)) * 0.25).astype(np.float32)
+            pcm = (audio_f32 * 16000).astype(np.int16)
+            with wave.open(str(wav_p), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(pcm.tobytes())
+
+            tr = SpeechTranscriber()
+            initial = [{"start_ms": 500, "end_ms": 2100, "zh_text": "第一句台词", "voice_override": "female"}]
+
+            class FakeSeg:
+                def __init__(self, text, start, end):
+                    self.text = text
+                    self.start = start
+                    self.end = end
+                    self.avg_logprob = -0.3
+                    self.no_speech_prob = 0.05
+
+            class FakeModel:
+                def transcribe(self, path, **kwargs):
+                    return [FakeSeg("第二句台词，别走！", 0.2, 1.8)], None
+
+            with patch.object(
+                RealSpeechTimingAligner,
+                "detect_speech_regions",
+                return_value=[{"start_ms": 500, "end_ms": 2100}, {"start_ms": 4500, "end_ms": 6400}],
+            ):
+                merged = tr._recover_missed_speech_gaps(
+                    audio_f32,
+                    str(wav_p),
+                    initial,
+                    FakeModel(),
+                )
+            self.assertEqual(len(merged), 2)
+            self.assertGreaterEqual(merged[1]["start_ms"], 4300)
+            self.assertIn("第二句台词", merged[1]["zh_text"])
+
+            # Verify LongVideoStreamEngine doesn't drop distinct adjacent dialogue
+            acc = [{"start_ms": 1000, "end_ms": 2400, "zh_text": "你好吗", "voice": "female"}]
+            LongVideoStreamEngine._merge_or_append_segment(
+                acc, {"start_ms": 2300, "end_ms": 3600, "zh_text": "我很好谢谢", "voice": "male"}
+            )
+            self.assertEqual(len(acc), 2)
+
+            # 2. Story Analyst & Glossary Lock BEFORE Translation
+            segs_story = [
+                {"id": 1, "start_ms": 0, "end_ms": 2000, "zh_text": "林总：顾氏集团的合同在哪？", "voice_override": "female"},
+                {"id": 2, "start_ms": 2100, "end_ms": 4200, "zh_text": "顾寒：别说了，我会负责。", "voice_override": "male"},
+                {"id": 3, "start_ms": 95000, "end_ms": 97500, "zh_text": "林总：今晚见面谈。", "voice_override": "female"},
+            ]
+            db_gl = [
+                {"src_term": "林总", "kh_term": "អ្នកនាង លីន"},
+                {"src_term": "顾氏集团", "kh_term": "ក្រុមហ៊ុន ហ្គូ"},
+            ]
+            bible_p = td_p / "story_bible_v2.json"
+            ana_p = td_p / "story_analysis_v2.json"
+            analysis = StoryAnalystEngine.analyze_full_story(
+                segs_story,
+                db_glossary=db_gl,
+                bible_path=bible_p,
+                analysis_path=ana_p,
+                api_url="google-free",
+            )
+            self.assertTrue(bible_p.exists())
+            self.assertTrue(ana_p.exists())
+            self.assertGreaterEqual(len(analysis.get("scene_arcs") or []), 2)
+            self.assertEqual(analysis.get("glossary", {}).get("林总"), "អ្នកនាង លីន")
+            brief = StoryAnalystEngine.build_scene_context_brief(analysis, seg_ids=[1])
+            self.assertIn("អ្នកនាង លីន", brief)
+
+            # 3. 5-Expert Token-Shielded Glossary Translation (offline deterministic mirror mock)
+            shielded, tok_map = FiveExpertCouncil.expert2_protect_glossary_tokens(
+                "林总离开顾氏集团了", analysis["glossary"]
+            )
+            self.assertTrue(bool(tok_map))
+            restored = FiveExpertCouncil.expert2_restore_and_enforce_glossary(
+                shielded + " បានចាកចេញ", tok_map, analysis["glossary"]
+            )
+            self.assertIn("អ្នកនាង លីន", restored)
+            self.assertIn("ក្រុមហ៊ុន ហ្គូ", restored)
+
+            tr_free = ZHtoKHTranslator(
+                api_key="",
+                base_url="google-free",
+                model="google-free",
+                glossary=db_gl,
+                dub_style="literal",
+                story_analysis=analysis,
+            )
+            seg_gloss = {
+                "id": 1,
+                "start_ms": 0,
+                "end_ms": 3000,
+                "zh_text": "请问林总，顾氏集团的合同在哪？",
+                "voice_override": "female",
+            }
+            with patch.object(
+                ZHtoKHTranslator,
+                "_query_free_mirrors",
+                side_effect=lambda q, retries=3: f"{q} តើនៅឯណា",
+            ):
+                kh_out = tr_free.translate_batch([seg_gloss])
+            self.assertIn(1, kh_out)
+            self.assertIn("អ្នកនាង លីន", kh_out[1])
+            self.assertIn("ក្រុមហ៊ុន ហ្គូ", kh_out[1])
+
+            # 4. Built-In Only Studio UI Check (no external paid key forms or ElevenLabs key)
+            db = Database(str(td_p / "ui_test.db"))
+            try:
+                dlg = SettingsDialog(db, lang="en")
+                self.assertFalse(dlg.api_key.isVisible())
+                self.assertFalse(dlg.btn_pool.isVisible())
+                preset_items = [dlg.preset_combo.itemText(i).lower() for i in range(dlg.preset_combo.count())]
+                self.assertFalse(any("openai api" in p or "groq" in p or "openrouter" in p for p in preset_items))
+                asr_items = [dlg.asr_combo.itemText(i).lower() for i in range(dlg.asr_combo.count())]
+                self.assertFalse(any("cloud whisper" in a for a in asr_items))
+                dlg.close()
+
+                tabs = InspectorTabs()
+                prov_items = [tabs.combo_provider.itemText(i).lower() for i in range(tabs.combo_provider.count())]
+                self.assertTrue(all("built-in" in p or "local" in p for p in prov_items))
+                tabs.close()
+
+                vc = VoiceCloneDialog(db, lang="en")
+                self.assertFalse(vc.txt_api_id.isVisible())
+                vc.close()
+            finally:
+                db.close()
 
 
 if __name__ == "__main__":

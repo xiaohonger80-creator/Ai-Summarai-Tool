@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QComboBox,
+    QPlainTextEdit,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.translators.five_experts import BUILT_IN_STORY_ANALYST, FIVE_ZH_KH_EXPERTS, StoryAnalystEngine
 from core.translators.story_bible import load_story_bible, save_story_bible
 from core.translators.v2_schemas import (
     BibleCharacter,
@@ -43,12 +45,27 @@ from core.translators.v2_schemas import (
 class StoryBibleDialog(QDialog):
     """Interactive Story Bible editor for characters, directional registers, honorifics, and glossary."""
 
-    def __init__(self, bible_path: str | Path, parent=None):
+    def __init__(
+        self,
+        bible_path: str | Path,
+        parent=None,
+        *,
+        segments=None,
+        db_glossary=None,
+        api_url: str = "",
+        model: str = "",
+    ):
         super().__init__(parent)
         self.bible_path = Path(bible_path)
+        self.analysis_path = self.bible_path.parent / "story_analysis_v2.json"
+        self._segments = list(segments or [])
+        self._db_glossary = list(db_glossary or [])
+        self._api_url = api_url or "built-in-smart"
+        self._model = model or "built-in-smart"
         self.bible: StoryBible = load_story_bible(self.bible_path) or StoryBible()
-        self.setWindowTitle("📖 Story Bible — Characters, Registers & Glossary")
-        self.resize(980, 620)
+        self.story_analysis = self._load_analysis_safe()
+        self.setWindowTitle("📖 Story Analyst, Plot Arc & Bible — អ្នកវិភាគសាច់រឿង និងអ្នកជំនាញទាំង ៥")
+        self.resize(1020, 660)
         # Clean 3-color Studio aesthetic (#0F1117 base, #161922 surface, #2563EB accent)
         self.setStyleSheet(
             "QDialog { background:#0F1117; color:#F1F5F9; }"
@@ -83,6 +100,45 @@ class StoryBibleDialog(QDialog):
         lay.addLayout(meta)
 
         self.tabs = QTabWidget()
+
+        # Tab 0: Story Analyst & Plot Arc + 5 Built-In ZH->KH Experts
+        w_arc = QWidget()
+        v_arc = QVBoxLayout(w_arc)
+        v_arc.setSpacing(8)
+        arc_top = QHBoxLayout()
+        lbl_analyst = QLabel(f"{BUILT_IN_STORY_ANALYST['role_kh']} — សាច់រឿងរួមពីដើមដល់ចប់ (Plot Arc):")
+        lbl_analyst.setStyleSheet("font-weight:700; color:#93C5FD;")
+        arc_top.addWidget(lbl_analyst, 1)
+        self.btn_reanalyze_story = QPushButton("🧠 វិភាគ & ផ្គុំសាច់រឿងឡើងវិញ (Analyze Story)")
+        self.btn_reanalyze_story.setStyleSheet("background:#2563EB; color:#FFFFFF; border:none; border-radius:6px; padding:5px 12px; font-weight:700;")
+        self.btn_reanalyze_story.clicked.connect(self._on_reanalyze_story)
+        self.btn_reanalyze_story.setEnabled(bool(self._segments))
+        arc_top.addWidget(self.btn_reanalyze_story)
+        v_arc.addLayout(arc_top)
+
+        self.ed_story_arc_kh = QPlainTextEdit()
+        self.ed_story_arc_kh.setMaximumHeight(92)
+        self.ed_story_arc_kh.setFont(self._kh_font)
+        self.ed_story_arc_kh.setStyleSheet("background:#0F1117; color:#F1F5F9; border:1px solid #2A3142; border-radius:6px; padding:6px;")
+        self.ed_story_arc_kh.setPlaceholderText("សាច់រឿងសង្ខេបរួម (ដើម្បីកុំឲ្យការបកប្រែចាកប្រធាន)...")
+        v_arc.addWidget(self.ed_story_arc_kh)
+
+        self.tbl_scenes = QTableWidget(0, 4)
+        self.tbl_scenes.setHorizontalHeaderLabels(["ឈុត (Scene)", "ម៉ោង (Time)", "ប្រធានបទ (Topic)", "ការផ្គុំសាច់រឿង (Continuity Summary)"])
+        self.tbl_scenes.setColumnWidth(0, 82)
+        self.tbl_scenes.setColumnWidth(1, 115)
+        self.tbl_scenes.setColumnWidth(2, 200)
+        self.tbl_scenes.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        v_arc.addWidget(self.tbl_scenes, 1)
+
+        experts_lbl = QLabel(
+            "អ្នកជំនាញបកប្រែចិន-ខ្មែរទាំង ៥ នៅក្នុង Tool៖ "
+            + " • ".join(e["role_kh"] for e in FIVE_ZH_KH_EXPERTS)
+        )
+        experts_lbl.setWordWrap(True)
+        experts_lbl.setStyleSheet("color:#94A3B8; font-size:10.5px; padding:4px; background:#0F1117; border-radius:5px;")
+        v_arc.addWidget(experts_lbl)
+        self.tabs.addTab(w_arc, "🧠 Story Analyst & Plot Arc")
 
         # Tab 1: Characters
         self.tbl_chars = QTableWidget(0, 5)
@@ -180,6 +236,46 @@ class StoryBibleDialog(QDialog):
         for g in self.bible.glossary:
             self._append_glossary_row(g.source, g.target)
 
+        arc_txt = str(self.story_analysis.get("story_arc_kh") or self.bible.setting or "").strip()
+        self.ed_story_arc_kh.setPlainText(arc_txt)
+        scenes = self.story_analysis.get("scene_arcs") or []
+        self.tbl_scenes.setRowCount(len(scenes))
+        for r, sc in enumerate(scenes):
+            self.tbl_scenes.setItem(r, 0, QTableWidgetItem(f"Scene {sc.get('scene_id', r + 1)}"))
+            self.tbl_scenes.setItem(r, 1, QTableWidgetItem(str(sc.get("time_range") or "")))
+            it_tp = QTableWidgetItem(str(sc.get("topic") or ""))
+            it_tp.setFont(self._kh_font)
+            it_sm = QTableWidgetItem(str(sc.get("plot_summary_kh") or ""))
+            it_sm.setFont(self._kh_font)
+            self.tbl_scenes.setItem(r, 2, it_tp)
+            self.tbl_scenes.setItem(r, 3, it_sm)
+
+    def _load_analysis_safe(self) -> dict:
+        if self.analysis_path.exists():
+            try:
+                data = json.loads(self.analysis_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {}
+
+    def _on_reanalyze_story(self) -> None:
+        if not self._segments:
+            return
+        self.story_analysis = StoryAnalystEngine.analyze_full_story(
+            self._segments,
+            db_glossary=self._db_glossary,
+            bible_path=self.bible_path,
+            analysis_path=self.analysis_path,
+            api_url=self._api_url,
+            model=self._model,
+            force_rebuild=True,
+        )
+        self.bible = load_story_bible(self.bible_path) or self.bible
+        self._populate()
+        QMessageBox.information(self, "Story Analyst", "🧠 បានវិភាគ និងផ្គុំសាច់រឿងពីដើមដល់ចប់រួចរាល់!")
+
     def _on_save(self) -> None:
         self.bible.genre = self.ed_genre.text().strip() or "drama"
         self.bible.era = self.cb_era.currentText()  # type: ignore[assignment]
@@ -237,5 +333,13 @@ class StoryBibleDialog(QDialog):
         self.bible.glossary = gloss
 
         save_story_bible(self.bible, self.bible_path)
-        QMessageBox.information(self, "Story Bible Saved", "បានរក្សាទុក Story Bible & Glossary រួចរាល់!")
+        try:
+            arc_edited = self.ed_story_arc_kh.toPlainText().strip()
+            if arc_edited:
+                self.story_analysis["story_arc_kh"] = arc_edited
+            self.analysis_path.parent.mkdir(parents=True, exist_ok=True)
+            self.analysis_path.write_text(json.dumps(self.story_analysis, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+        QMessageBox.information(self, "Story Bible Saved", "បានរក្សាទុក Story Analyst, Plot Arc, Bible & Glossary រួចរាល់!")
         self.accept()
