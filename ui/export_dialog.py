@@ -1071,9 +1071,8 @@ class ExportVideoDialog(QDialog):
         if self.db and self.project_id:
             self.db.update_project_edits(self.project_id, edits)
         export_social = bool(hasattr(self, "chk_export_social_pack") and self.chk_export_social_pack.isChecked())
-        api_url = self.db.get_setting("api_url", "https://generativelanguage.googleapis.com/v1beta/openai/") if self.db else "google-free"
-        api_key = self.db.get_setting("api_key", "") if self.db else ""
-        model = self.db.get_setting("model", "gemini-3.1-flash-lite") if self.db else "google-free"
+        api_url = (self.db.get_setting("api_url", "built-in-smart") if self.db else "built-in-smart") or "built-in-smart"
+        model = (self.db.get_setting("model", "built-in-smart") if self.db else "built-in-smart") or "built-in-smart"
         glossary = self.db.get_glossary() if self.db else []
         cancel_ev = self._cancel_event
         sel_engine = self.cb_export_engine.currentData() if hasattr(self, "cb_export_engine") else "v2"
@@ -1100,10 +1099,19 @@ class ExportVideoDialog(QDialog):
             )
             if export_social and segments:
                 try:
-                    emit(97, "📲 កំពុងបង្កើត Social Pack (.txt & .json) ជាមួយវីដេអូ...")
+                    emit(97, "📲 [Team 5 + Team 2 Story] កំពុងបង្កើត Social Pack (.txt & .json) ជាមួយវីដេអូ...")
+                    from core.ai_relay_orchestrator import PreviewExportCouncil
                     from core.translator import ZHtoKHTranslator
-                    tr_s = ZHtoKHTranslator(api_key=api_key, base_url=api_url, model=model, glossary=glossary)
-                    pack = tr_s.generate_social_pack(segments, video_name=Path(out_path).stem)
+                    proj_wdir = f"data/workspace/proj_{self.project_id}" if self.project_id else None
+                    pack = PreviewExportCouncil.generate_story_aware_social_pack(
+                        segments,
+                        video_name=Path(out_path).stem,
+                        work_dir=proj_wdir,
+                        db_glossary=glossary,
+                        api_url=api_url,
+                        model=model,
+                    )
+                    tr_s = ZHtoKHTranslator(api_key="", base_url="built-in-smart", model="built-in-smart", glossary=glossary)
                     tr_s.save_social_pack_files(pack, out_path)
                 except Exception as sp_err:
                     print(f"[Social Pack Export Warning] {sp_err}")

@@ -53,10 +53,7 @@ class BatchDubbingWorker(QThread):
         crop_y = int(db.get_setting("ocr_y_pct", "72")) / 100.0
         crop_h = int(db.get_setting("ocr_h_pct", "28")) / 100.0
 
-        translator = ZHtoKHTranslator(api_key=api_key, base_url=api_url, model=model)
         tts = KhmerTTSEngine()
-        asr = SpeechTranscriber() if self.extract_mode == "voice" else None
-        ocr = SubtitleOCRScanner() if self.extract_mode == "ocr" else None
 
         total = len(self.video_paths)
         ok_count = 0
@@ -70,76 +67,135 @@ class BatchDubbingWorker(QThread):
             base_pct = int((idx / max(1, total)) * 100)
 
             try:
-                # 1. Create Project in SQLite
-                self.row_status.emit(idx, "1/4 Scanning ZH...")
-                self.overall_progress.emit(base_pct + 5, f"[{idx+1}/{total}] Scanning: {vfile.name}")
+                # Full 5-Team Connected Built-In AI Relay per video (with CPU rest between teams!)
+                from core.ai_relay_orchestrator import TranslationExpertsCouncil, UnifiedAIRelayHub
+                from core.dubbing_fitter import DubbingFitter, STTVerifier
+                from core.translators.multi_pass_translator import MultiPassKhmerTranslator
+                from core.translator import strip_chinese_from_khmer
+                import threading as _bth
+
+                self.row_status.emit(idx, "1/5 🎧 5 Audio Listeners...")
+                self.overall_progress.emit(base_pct + 4, f"[{idx+1}/{total}] Scanning (5 Audio AI): {vfile.name}")
                 proj_id = db.create_project(vfile.stem, str(vfile), self.extract_mode)
                 work_dir = Path(f"data/workspace/proj_{proj_id}")
+                work_dir.mkdir(parents=True, exist_ok=True)
+                v_dur_s = MediaEngine.get_duration_ms(str(vfile)) / 1000.0
+                b_hub = UnifiedAIRelayHub.for_project(work_dir, video_path=str(vfile), duration_sec=v_dur_s)
 
-                if self.extract_mode == "voice":
-                    items = LongVideoStreamEngine.stream_voice_long_video(
-                        video_path=str(vfile),
-                        work_dir=str(work_dir),
-                        transcriber=asr,
-                        mode="local" if asr_mode == 0 else "api",
-                        api_cfg={"api_key": api_key, "base_url": api_url, "whisper_model": "base"},
-                    )
-                else:
-                    items = LongVideoStreamEngine.stream_ocr_long_video(
-                        video_path=str(vfile),
-                        work_dir=str(work_dir),
-                        scanner=ocr,
-                        fps=4,
-                        crop_ratio=crop_h,
-                        crop_y_offset=crop_y,
-                    )
+                whisper_mdl = "small" if asr_mode == 1 else ("tiny" if asr_mode == 2 else "base")
+                items, _s_ho = b_hub.run_scan_stage(
+                    video_path=str(vfile),
+                    extract_mode=self.extract_mode,
+                    whisper_model=whisper_mdl,
+                    api_url=api_url,
+                    crop_y=crop_y,
+                    crop_h=crop_h,
+                )
 
                 if not items:
                     self.row_status.emit(idx, "⚠ No speech/text found")
                     continue
 
                 db.insert_segments(proj_id, items)
+                db.clean_noise_segments(proj_id)
+                db.fix_all_overlaps(proj_id)
 
                 if self._stop_requested:
                     self.row_status.emit(idx, "⏹ Stopped")
                     continue
 
-                # 2. Translate ZH -> KH
-                self.row_status.emit(idx, f"2/4 Translating ({len(items)} lines)...")
-                self.overall_progress.emit(base_pct + 10, f"[{idx+1}/{total}] Translating: {vfile.name}")
+                # 2. Team 2: 5 Movie Story Descriptors -> Blackboard + CPU Rest
+                self.row_status.emit(idx, "2/5 🎬 5 Story Descriptors...")
+                self.overall_progress.emit(base_pct + 8, f"[{idx+1}/{total}] Describing Movie (5 Story AI): {vfile.name}")
                 saved_segs = db.get_segments(proj_id)
-                translated = translator.translate_batch(saved_segs)
-                for seg_id, kh_text in translated.items():
-                    db.update_segment(seg_id, kh_text=kh_text, status="Ready")
+                b_glossary = db.get_glossary()
+                b_hub.run_story_stage(
+                    saved_segs,
+                    db_glossary=b_glossary,
+                    api_url=api_url,
+                    model=model,
+                )
 
                 if self._stop_requested:
                     self.row_status.emit(idx, "⏹ Stopped")
                     continue
 
-                # 3. Synthesize Khmer TTS (Using Auto-Detected Male/Female voice per line)
-                self.row_status.emit(idx, "3/4 Generating KH Voice...")
-                self.overall_progress.emit(base_pct + 15, f"[{idx+1}/{total}] Generating Voice: {vfile.name}")
+                # 3. Team 3: 5 ZH->KH Translation Experts (using Team 2 Story + Glossary) -> CPU Rest
+                self.row_status.emit(idx, f"3/5 🗣️ 5 Translators ({len(saved_segs)} lines)...")
+                self.overall_progress.emit(base_pct + 12, f"[{idx+1}/{total}] Translating (5 Experts): {vfile.name}")
+                tr_map, _tr_st, _tr_ho = b_hub.run_translate_stage(
+                    saved_segs,
+                    db_glossary=b_glossary,
+                    dub_style="literal",
+                    api_url=api_url,
+                    model=model,
+                )
+                if isinstance(tr_map, dict):
+                    for seg_id, kh_text in tr_map.items():
+                        ck = strip_chinese_from_khmer(kh_text) if kh_text else ""
+                        if ck:
+                            db.update_segment(seg_id, kh_text=ck, status="Ready")
+
+                if self._stop_requested:
+                    self.row_status.emit(idx, "⏹ Stopped")
+                    continue
+
+                # 4. Team 4: 5 Khmer Voice AI (Strictly Male/Female 2 Voices + Dedup + Cache) -> CPU Rest
+                self.row_status.emit(idx, "4/5 🎙️ 5 Voice AI (2 Voices)...")
+                self.overall_progress.emit(base_pct + 16, f"[{idx+1}/{total}] Dubbing (5 Voice AI): {vfile.name}")
                 clip_dir = work_dir / "tts"
                 clip_dir.mkdir(parents=True, exist_ok=True)
-
+                b_clean_url, b_clean_model = TranslationExpertsCouncil.sanitize_builtin_ai_route(api_url, model)
+                b_helper_tr = ZHtoKHTranslator(
+                    api_key="",
+                    base_url=b_clean_url,
+                    model=b_clean_model,
+                    glossary=b_glossary,
+                    story_analysis=dict(b_hub.ctx.story_analysis),
+                )
+                b_fitter = DubbingFitter(
+                    tts_engine=tts,
+                    verifier=STTVerifier(backend="auto", api_key=""),
+                    translator_helper=MultiPassKhmerTranslator(
+                        legacy_translator=b_helper_tr,
+                        glossary=b_glossary,
+                    ),
+                )
+                b_tasks = []
                 for seg in db.get_segments(proj_id):
-                    if self._stop_requested:
-                        break
                     kh_text = (seg.get("kh_text") or "").strip()
                     if not kh_text:
                         continue
-                    chosen_voice = seg.get("voice_override") or default_voice
-                    clip_path = str(clip_dir / f"seg_{seg['id']}.wav")
-                    dur_ms = seg["end_ms"] - seg["start_ms"]
-                    tts.generate_clip(kh_text, chosen_voice, dur_ms, clip_path)
-                    db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced")
+                    b_tasks.append({
+                        "seg": seg,
+                        "voice_key": seg.get("voice_override") or "",
+                        "out_wav": str(clip_dir / f"seg_{seg['id']}.wav"),
+                        "db": db,
+                        "speed_mult": 1.0,
+                    })
+
+                b_lock = _bth.Lock()
+
+                def _on_b_voice_done(t_info, _f_res, _d, _t):
+                    cp = t_info["out_wav"]
+                    if Path(cp).exists() and Path(cp).stat().st_size > 256:
+                        with b_lock:
+                            db.update_segment(t_info["seg"]["id"], tts_audio_path=cp, status="Voiced")
+
+                b_hub.run_voice_stage(
+                    b_tasks,
+                    fitter=b_fitter,
+                    tts_engine=tts,
+                    default_voice=default_voice,
+                    on_item_done=_on_b_voice_done,
+                )
 
                 if self._stop_requested:
                     self.row_status.emit(idx, "⏹ Stopped")
                     continue
 
-                # 4. Export Video + Khmer SRT
-                self.row_status.emit(idx, "4/4 Exporting MP4 + SRT...")
+                # 5. Team 5: Export Video (Streaming NumPy Mix) + Khmer SRT
+                self.row_status.emit(idx, "5/5 🚀 Exporting MP4 + SRT...")
                 self.overall_progress.emit(base_pct + 20, f"[{idx+1}/{total}] Exporting: {vfile.name}")
                 self.out_dir.mkdir(parents=True, exist_ok=True)
                 safe_batch_stem = "".join(c for c in vfile.stem if c.isalnum() or c in ("-", "_", " ")).strip()
@@ -148,10 +204,20 @@ class BatchDubbingWorker(QThread):
                 out_srt = str(self.out_dir / f"{safe_batch_stem}_KH.srt")
 
                 final_segs = db.get_segments(proj_id)
+                t_exp = b_hub.relay.mark_working("render_team")
                 MediaEngine.render_final_video(
                     str(vfile), final_segs, out_mp4, bgm_volume=self.bgm_volume
                 )
                 SRTHandler.export_srt(final_segs, out_srt, mode="kh")
+                exp_ho = b_hub.relay.rest_and_handoff(
+                    "render_team",
+                    to_stage="done",
+                    started_at=t_exp,
+                    payload={"out_mp4": out_mp4, "out_srt": out_srt, "segments": len(final_segs)},
+                )
+                b_hub.ctx.render_stats = {"out_mp4": out_mp4, "out_srt": out_srt, "segments": len(final_segs)}
+                b_hub.ctx.record_handoff(exp_ho)
+                b_hub.ctx.save()
 
                 ok_count += 1
                 self.row_status.emit(idx, "✅ Done")

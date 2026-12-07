@@ -86,6 +86,8 @@ class SpeechTranscriber:
         ដើម្បីឲ្យ Whisper និង Gemini អាចស្តាប់ឮសំឡេងខ្សឹប សំឡេងគិតក្នុងចិត្ត និងសំឡេងទូរស័ព្ទបាន ១០០%
         """
         src = Path(wav_path)
+        if src.stem.endswith("_enhanced_asr") and src.exists() and src.stat().st_size > 1000:
+            return str(src)
         enhanced_wav = src.parent / f"{src.stem}_enhanced_asr.wav"
         if enhanced_wav.exists() and enhanced_wav.stat().st_size > 1000:
             return str(enhanced_wav)

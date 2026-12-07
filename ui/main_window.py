@@ -3018,17 +3018,13 @@ class MainWindow(QMainWindow):
                 (work_dir / "_tmp_preview.mp4").unlink(missing_ok=True)
                 (work_dir / "preview_muxed.mp4").unlink(missing_ok=True)
 
-            from core.ai_relay_orchestrator import (
-                AudioScanListeningCouncil,
-                BuiltInAIRelay,
-                MovieStoryDescriptorCouncil,
-            )
-            relay = BuiltInAIRelay()
+            from core.ai_relay_orchestrator import UnifiedAIRelayHub
+            vid_dur_s = (MediaEngine.get_duration_ms(self.video_path) / 1000.0) if (self.video_path and Path(self.video_path).exists()) else 0.0
+            hub = UnifiedAIRelayHub.for_project(work_dir, video_path=self.video_path, duration_sec=vid_dur_s)
             crop_y = int(self.db.get_setting("ocr_y_pct", "72")) / 100.0
             crop_h = int(self.db.get_setting("ocr_h_pct", "28")) / 100.0
-            items, _scan_handoff = AudioScanListeningCouncil.run_complete_scan(
+            items, _scan_handoff = hub.run_scan_stage(
                 video_path=self.video_path,
-                work_dir=str(work_dir),
                 extract_mode=mode,
                 whisper_model=whisper_model,
                 api_url=api_url,
@@ -3036,33 +3032,26 @@ class MainWindow(QMainWindow):
                 crop_h=crop_h,
                 progress_cb=lambda p, msg: emit(10 + int(p * 0.78), msg),
                 stop_event=self._cancel_event,
-                relay=relay,
             )
             self.db.insert_segments(self.project_id, items)
             self.db.fix_all_overlaps(self.project_id)
 
             scene_cnt = 0
             try:
-                ckpt_dir = work_dir / "checkpoints"
-                ckpt_dir.mkdir(parents=True, exist_ok=True)
                 all_scanned = self.db.get_segments(self.project_id)
-                analysis, _story_handoff = MovieStoryDescriptorCouncil.describe_movie_from_scan(
+                analysis, _story_handoff = hub.run_story_stage(
                     all_scanned,
                     db_glossary=self.db.get_glossary(),
-                    bible_path=ckpt_dir / "story_bible_v2.json",
-                    analysis_path=ckpt_dir / "story_analysis_v2.json",
                     api_url=api_url,
-                    api_key="",
                     model=model_id,
                     force_rebuild=True,
                     progress_cb=lambda p, m: emit(88 + int(p * 0.10), m),
                     stop_event=self._cancel_event,
-                    relay=relay,
                 )
                 scene_cnt = len(analysis.get("scene_arcs") or [])
             except Exception as _ana_err:
                 print(f"[StoryDescriptor Post-Scan Info] {_ana_err}")
-            self._last_relay_handoffs = list(relay.handoffs)
+            self._last_relay_handoffs = list(hub.relay.handoffs)
             return f"Done — 5 Audio Listeners scanned {len(items)} lines (00:00→End) & 5 Movie Descriptors assembled {scene_cnt} scenes."
 
         def on_extract_done():
@@ -3890,13 +3879,13 @@ class MainWindow(QMainWindow):
         translate_diag = {"ok_count": 0, "total": len(target_segs), "error": "", "empty_fail": False}
 
         def task(emit):
-            # ជំហានទី ៣៖ ក្រុមពណ៌នាសាច់រឿង ៥ រូប (Rest) → ក្រុមអ្នកជំនាញបកប្រែ ៥ រូប (Rest)
-            from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
-            from core.ai_relay_orchestrator import BuiltInAIRelay, MovieStoryDescriptorCouncil
-            relay = BuiltInAIRelay()
+            # ជំហានទី ៣៖ ភ្ជាប់ UnifiedAIRelayHub (Team 2 Story Blackboard → Team 3 5-Experts → CPU Rest → Team 4)
+            from core.translator import strip_chinese_from_khmer
+            from core.ai_relay_orchestrator import UnifiedAIRelayHub
             work_dir = Path(f"data/workspace/proj_{self.project_id}")
             ckpt_dir = work_dir / "checkpoints"
             ckpt_dir.mkdir(parents=True, exist_ok=True)
+            hub = UnifiedAIRelayHub.for_project(work_dir, video_path=self.video_path, line_count=len(target_segs))
             if force_all:
                 for p in work_dir.glob("preview_stream_*.mp4"):
                     try: p.unlink(missing_ok=True)
@@ -3912,38 +3901,23 @@ class MainWindow(QMainWindow):
 
             glossary = self.db.get_glossary()
             all_ctx_segs = self.db.get_segments(self.project_id)
-            story_analysis = {}
             try:
-                story_analysis, _story_ho = MovieStoryDescriptorCouncil.describe_movie_from_scan(
+                hub.run_story_stage(
                     all_ctx_segs,
                     db_glossary=glossary,
-                    bible_path=ckpt_dir / "story_bible_v2.json",
-                    analysis_path=ckpt_dir / "story_analysis_v2.json",
                     api_url=api_url,
-                    api_key=api_key,
                     model=model,
                     force_rebuild=bool(force_all),
                     progress_cb=lambda p, m: emit(2 + int(p * 0.06), m),
                     stop_event=self._cancel_event,
-                    relay=relay,
                 )
                 self._sync_story_bible_to_project_and_speakers(self.project_id, overwrite_segments=False)
                 glossary = self.db.get_glossary()
             except Exception as _ana_err:
                 print(f"[StoryDescriptor Pre-Translate Info] {_ana_err}")
 
-            t_tr_start = relay.mark_working("translate_team", emit_cb=lambda m: emit(9, m))
-
             dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "multi_pass"
             is_multipass_mode = dub_style in ("multi_pass", "legacy_multi_pass")
-            translator = ZHtoKHTranslator(
-                api_key=api_key,
-                base_url=api_url,
-                model=model,
-                glossary=glossary,
-                dub_style="literal" if is_multipass_mode else dub_style,
-                story_analysis=story_analysis,
-            )
 
             def _save_chunk_to_db(chunk_map: dict):
                 for seg_id, kh_text in chunk_map.items():
@@ -3951,19 +3925,19 @@ class MainWindow(QMainWindow):
                     if is_valid_khmer(clean_kh):
                         self.db.update_segment(seg_id, kh_text=clean_kh, status="Ready", tts_audio_path="")
 
+            tr_data, tr_stats, _tr_ho = hub.run_translate_stage(
+                target_segs,
+                db_glossary=glossary,
+                dub_style=dub_style,
+                api_url=api_url,
+                model=model,
+                target_lang="Khmer (ភាសាខ្មែរ)",
+                progress_cb=lambda p, m="": emit(max(9, min(98, int(p))), m or f"Spoken Khmer... {p}%"),
+                batch_done_cb=_save_chunk_to_db,
+                stop_event=self._cancel_event,
+            )
             if is_multipass_mode:
-                engine_override = "legacy" if dub_style == "legacy_multi_pass" else None
-                enriched = translator.translate_segments_multipass(
-                    target_segs,
-                    target_lang="Khmer (ភាសាខ្មែរ)",
-                    progress_cb=lambda p, m="": emit(max(1, min(98, int(p))), m or f"Spoken Khmer... {p}%"),
-                    batch_done_cb=_save_chunk_to_db,
-                    stop_event=self._cancel_event,
-                    checkpoint_dir=f"data/workspace/proj_{self.project_id}/checkpoints",
-                    engine_mode=engine_override,
-                    export_dir=f"data/workspace/proj_{self.project_id}/reports",
-                )
-                for row in enriched:
+                for row in (tr_data or []):
                     sid = int(row.get("id") or 0)
                     clean_kh = strip_chinese_from_khmer(row.get("kh_text") or "")
                     if sid and is_valid_khmer(clean_kh):
@@ -3986,27 +3960,14 @@ class MainWindow(QMainWindow):
                             status="Ready" if rev_st == "OK" else rev_st,
                             tts_audio_path="",
                         )
-            else:
-                translated = translator.translate_segments(
-                    target_segs,
-                    progress_cb=lambda p: emit(max(1, min(98, int(p))), f"កំពុងបកប្រែ ចិន → ខ្មែរ... {p}% (រក្សាទុកស្វ័យប្រវត្តិ)"),
-                    batch_done_cb=_save_chunk_to_db,
-                    stop_event=self._cancel_event,
-                )
-                for seg_id, kh_text in translated.items():
+            elif isinstance(tr_data, dict):
+                for seg_id, kh_text in tr_data.items():
                     clean_kh = strip_chinese_from_khmer(kh_text) if kh_text else ""
                     if is_valid_khmer(clean_kh):
                         self.db.update_segment(seg_id, kh_text=clean_kh, status="Ready", tts_audio_path="")
 
             self._sync_story_bible_to_project_and_speakers(self.project_id, overwrite_segments=False)
-            relay.rest_and_handoff(
-                "translate_team",
-                to_stage="voice_team",
-                started_at=t_tr_start,
-                emit_cb=lambda m: emit(99, m),
-                cancel_event=self._cancel_event,
-            )
-            self._last_relay_handoffs = list(relay.handoffs)
+            self._last_relay_handoffs = list(hub.relay.handoffs)
 
             target_ids = {int(s["id"]) for s in target_segs if s.get("id")}
             cur_rows = self.db.get_segments(self.project_id)
@@ -4017,7 +3978,7 @@ class MainWindow(QMainWindow):
                 and is_valid_khmer(r.get("kh_text") or "")
             )
             translate_diag["ok_count"] = ok_cnt
-            translate_diag["error"] = str(getattr(translator, "last_error", "") or "")
+            translate_diag["error"] = str(tr_stats.get("last_error") or "")
 
             if self._cancel_event.is_set():
                 return f"⏹ បានផ្អាកការបកប្រែ ({ok_cnt}/{len(target_segs)} ជួរ)! ទិន្នន័យដែលធ្វើរួចត្រូវបានរក្សាទុកក្នុងគម្រោង។"
@@ -4176,18 +4137,33 @@ class MainWindow(QMainWindow):
                 except Exception:
                     pass
 
-            api_url_tr = self.db.get_setting("api_url", "google-free")
-            api_key_tr = self.db.get_setting("api_key", "")
-            model_tr = self.db.get_setting("model", "google-free")
+            from core.ai_relay_orchestrator import TranslationExpertsCouncil, UnifiedAIRelayHub
+            vid_dur_s = (MediaEngine.get_duration_ms(self.video_path) / 1000.0) if (self.video_path and Path(self.video_path).exists()) else 0.0
+            voice_hub = UnifiedAIRelayHub.for_project(
+                f"data/workspace/proj_{self.project_id}",
+                video_path=self.video_path,
+                duration_sec=vid_dur_s,
+                line_count=len(segs_to_process),
+            )
+            api_url_tr, model_tr = TranslationExpertsCouncil.sanitize_builtin_ai_route(
+                self.db.get_setting("api_url", "built-in-smart"),
+                self.db.get_setting("model", "built-in-smart"),
+            )
             from core.translator import ZHtoKHTranslator
             helper_tr = MultiPassKhmerTranslator(
-                legacy_translator=ZHtoKHTranslator(api_key=api_key_tr, base_url=api_url_tr, model=model_tr, glossary=self.db.get_glossary()),
+                legacy_translator=ZHtoKHTranslator(
+                    api_key="",
+                    base_url=api_url_tr,
+                    model=model_tr,
+                    glossary=self.db.get_glossary(),
+                    story_analysis=voice_hub.ctx.story_analysis,
+                ),
                 glossary=self.db.get_glossary(),
             )
             tts = KhmerTTSEngine()
             fitter = DubbingFitter(
                 tts_engine=tts,
-                verifier=STTVerifier(backend="auto", api_key=api_key_tr),
+                verifier=STTVerifier(backend="auto", api_key=""),
                 translator_helper=helper_tr,
             )
             clip_dir = Path(f"data/workspace/proj_{self.project_id}/tts")
@@ -4225,7 +4201,7 @@ class MainWindow(QMainWindow):
                     or Path(existing_wav).stat().st_size <= 512
                 )
                 if needs_synth:
-                    chosen_voice = seg.get("voice_override") or default_voice
+                    chosen_voice = seg.get("voice_override") or ""
                     parallel_tasks.append({
                         "seg": seg,
                         "voice_key": chosen_voice,
@@ -4237,50 +4213,43 @@ class MainWindow(QMainWindow):
                 else:
                     generated_count[0] += 1
 
-            from core.ai_relay_orchestrator import BuiltInAIRelay
-            voice_relay = BuiltInAIRelay()
-            t_v_start = voice_relay.mark_working("voice_team", emit_cb=lambda m: emit(8, m))
-            if parallel_tasks:
-                import threading as _th
-                db_lock = _th.Lock()
+            import threading as _th
+            db_lock = _th.Lock()
 
-                def _on_dub_item_done(task_info, fit_res, done_n, tot_n):
-                    seg = task_info["seg"]
-                    clip_path = task_info["out_wav"]
-                    raw_dur_ms = task_info["raw_dur_ms"]
-                    if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
-                        tts.generate_fallback_clip(raw_dur_ms, clip_path)
-                    rev_st = fit_res.get("status", "OK")
-                    row_status = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
-                    upd_fields = dict(
-                        tts_audio_path=clip_path,
-                        status=row_status,
-                        review_status=rev_st,
-                        stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
-                        fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
-                        stretch_ratio=float(fit_res.get("stretch_ratio", 1.0)),
-                        final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
-                        final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
-                    )
-                    if fit_res.get("rewritten_text"):
-                        upd_fields["kh_text"] = fit_res["rewritten_text"]
-                    with db_lock:
-                        self.db.update_segment(seg["id"], **upd_fields)
-                        generated_count[0] += 1
-                        cur_n = generated_count[0]
-                    emit(int((cur_n / max(1, total)) * 90), f"⚡ Parallel Dubbing + Timing Fit ({cur_n}/{total})...")
-
-                fitter.synthesize_and_fit_batch(
-                    parallel_tasks,
-                    cancel_event=self._cancel_event,
-                    on_item_done=_on_dub_item_done,
+            def _on_dub_item_done(task_info, fit_res, done_n, tot_n):
+                seg = task_info["seg"]
+                clip_path = task_info["out_wav"]
+                raw_dur_ms = task_info["raw_dur_ms"]
+                if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
+                    tts.generate_fallback_clip(raw_dur_ms, clip_path)
+                rev_st = fit_res.get("status", "OK")
+                row_status = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
+                upd_fields = dict(
+                    tts_audio_path=clip_path,
+                    status=row_status,
+                    review_status=rev_st,
+                    stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
+                    fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
+                    stretch_ratio=float(fit_res.get("stretch_ratio", 1.0)),
+                    final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
+                    final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
                 )
-            voice_relay.rest_and_handoff(
-                "voice_team",
-                to_stage="render_team",
-                started_at=t_v_start,
-                emit_cb=lambda m: emit(92, m),
+                if fit_res.get("rewritten_text"):
+                    upd_fields["kh_text"] = fit_res["rewritten_text"]
+                with db_lock:
+                    self.db.update_segment(seg["id"], **upd_fields)
+                    generated_count[0] += 1
+                    cur_n = generated_count[0]
+                emit(int((cur_n / max(1, total)) * 90), f"🎙️ [5 Voice AI • ប្រុស/ស្រី] អានគ្រប់ពាក្យ ({cur_n}/{total})...")
+
+            voice_hub.run_voice_stage(
+                parallel_tasks,
+                fitter=fitter,
+                tts_engine=tts,
+                default_voice=default_voice,
                 cancel_event=self._cancel_event,
+                on_item_done=_on_dub_item_done,
+                emit_cb=lambda m: emit(92, m),
             )
 
             try:
@@ -4300,20 +4269,23 @@ class MainWindow(QMainWindow):
                 emit(94, "កំពុងអាប់ដេតសំឡេងខ្មែរក្នុង Video Preview (-c:v copy)...")
                 try:
                     tmp_mp4 = str(Path(f"data/workspace/proj_{self.project_id}") / "_tmp_preview.mp4")
-                    built_prev = MediaEngine.build_fast_preview_video(
-                        self.video_path,
-                        self.db.get_segments(self.project_id),
-                        tmp_mp4,
+                    built_prev, _pv_ho = voice_hub.run_preview_stage(
+                        video_path=self.video_path,
+                        segments=self.db.get_segments(self.project_id),
+                        out_preview_mp4=tmp_mp4,
                         bgm_volume=eff_prev_bgm,
                         voice_gain=2.2,
                         edits=edits_now,
                         sfx_events=self.db.get_sfx_events(self.project_id),
+                        emit_cb=lambda m: emit(98, m),
+                        cancel_event=self._cancel_event,
                     )
                     if not built_prev or not Path(built_prev).exists():
                         preview_err_msg[0] = "Preview mux returned empty file"
                 except Exception as prev_err:
                     preview_err_msg[0] = str(prev_err)
                     print(f"[Preview Warning] Failed to update preview: {prev_err}")
+            self._last_relay_handoffs = list(voice_hub.relay.handoffs)
 
             base_msg = tr(self.lang, "status_dub_done", count=generated_count[0])
             if preview_err_msg[0]:
@@ -4507,10 +4479,19 @@ class MainWindow(QMainWindow):
                 from core.transcriber import SpeechTranscriber
                 from core.translator import ZHtoKHTranslator
                 from core.tts_engine import KhmerTTSEngine
+                from core.dubbing_fitter import DubbingFitter, STTVerifier
                 from core.media_engine import MediaEngine
+                from core.ai_relay_orchestrator import AudioScanListeningCouncil, UnifiedAIRelayHub
 
+                gap_hub = UnifiedAIRelayHub.for_project(work_dir, video_path=self.video_path)
                 asr = SpeechTranscriber()
-                translator = ZHtoKHTranslator(api_key=api_key, base_url=api_url, model=model, glossary=self.db.get_glossary())
+                translator = ZHtoKHTranslator(
+                    api_key=api_key,
+                    base_url=api_url,
+                    model=model,
+                    glossary=self.db.get_glossary(),
+                    story_analysis=gap_hub.ctx.story_analysis,
+                )
                 tts = KhmerTTSEngine()
                 clip_dir = work_dir / "tts"
                 clip_dir.mkdir(parents=True, exist_ok=True)
@@ -4615,41 +4596,83 @@ class MainWindow(QMainWindow):
                     self.db.fix_all_overlaps(self.project_id)
                     total_added_segs += len(adjusted_items)
 
-                # គ. បង្កើតសំឡេងខ្មែរ (TTS) សម្រាប់គ្រប់ជួរដែលនៅខ្វះសំឡេង (Unvoiced Segments)
+                # ដក Whisper ពី RAM & សម្រាក CPU មុនក្រុមបញ្ចូលសំឡេង ៥ រូប ដំណើរការ
+                AudioScanListeningCouncil.unload_scan_models()
+
+                # គ. ក្រុម AI សំឡេងខ្មែរ ៥ រូប (ប្រុស/ស្រី តែប៉ុណ្ណោះ) បង្កើតសំឡេងសម្រាប់គ្រប់ជួរដែលខ្វះ
                 latest_segs = self.db.get_segments(self.project_id)
                 unvoiced_segs = [
                     s for s in latest_segs
                     if s.get("status") != "Voiced" and (s.get("kh_text") or "").strip()
                 ]
                 if unvoiced_segs or total_added_segs > 0:
-                    emit(85, f"កំពុងបង្កើតសំឡេងខ្មែរសម្រាប់ {len(unvoiced_segs)} ជួរដែលនៅខ្វះ...")
+                    emit(85, f"🎙️ ក្រុមសំឡេងខ្មែរ ៥ រូប កំពុងបង្កើតសំឡេងសម្រាប់ {len(unvoiced_segs)} ជួរ...")
                     from core.translator import strip_chinese_from_khmer
+                    from core.translators.multi_pass_translator import MultiPassKhmerTranslator
+                    gap_fitter = DubbingFitter(
+                        tts_engine=tts,
+                        verifier=STTVerifier(backend="auto", api_key=""),
+                        translator_helper=MultiPassKhmerTranslator(
+                            legacy_translator=translator,
+                            glossary=self.db.get_glossary(),
+                        ),
+                    )
+                    gap_tasks = []
                     for s in unvoiced_segs:
                         sid = s.get("id") or s.get("start_ms")
                         if not sid:
                             continue
                         clean_kh = strip_chinese_from_khmer(s.get("kh_text") or "")
                         if clean_kh:
-                            cpath = str(clip_dir / f"seg_{sid}.wav")
-                            d_ms = max(400, s.get("end_ms", 0) - s.get("start_ms", 0) + 300)
-                            voice = s.get("voice_override") or default_voice
-                            try:
-                                tts.generate_clip(clean_kh, voice, d_ms, cpath, db=self.db, speed_mult=getattr(self, "tts_speed_mult", 1.0))
-                                self.db.update_segment(sid, kh_text=clean_kh, tts_audio_path=cpath, status="Voiced")
-                            except Exception as e:
-                                print(f"[TTS Error in Gap] {e}")
+                            s_copy = dict(s, kh_text=clean_kh)
+                            gap_tasks.append({
+                                "seg": s_copy,
+                                "voice_key": s.get("voice_override") or "",
+                                "out_wav": str(clip_dir / f"seg_{sid}.wav"),
+                                "db": self.db,
+                                "speed_mult": getattr(self, "tts_speed_mult", 1.0),
+                                "sid": sid,
+                                "clean_kh": clean_kh,
+                            })
+
+                    if gap_tasks:
+                        import threading as _gth
+                        g_lock = _gth.Lock()
+
+                        def _on_gap_voice_done(t_info, f_res, _d, _t):
+                            cpath = t_info["out_wav"]
+                            if Path(cpath).exists() and Path(cpath).stat().st_size > 256:
+                                with g_lock:
+                                    self.db.update_segment(
+                                        t_info["sid"],
+                                        kh_text=t_info["clean_kh"],
+                                        tts_audio_path=cpath,
+                                        status="Voiced",
+                                    )
+
+                        gap_hub.run_voice_stage(
+                            gap_tasks,
+                            fitter=gap_fitter,
+                            tts_engine=tts,
+                            default_voice=default_voice,
+                            cancel_event=self._cancel_event,
+                            on_item_done=_on_gap_voice_done,
+                            emit_cb=lambda m: emit(92, m),
+                        )
 
                     emit(94, "កំពុងអាប់ដេតសំឡេងក្នុង Video Preview...")
                     try:
                         tmp_mp4 = str(Path(f"data/workspace/proj_{self.project_id}") / "_tmp_preview.mp4")
-                        MediaEngine.build_fast_preview_video(
-                            self.video_path,
-                            self.db.get_segments(self.project_id),
-                            tmp_mp4,
+                        gap_hub.run_preview_stage(
+                            video_path=self.video_path,
+                            segments=self.db.get_segments(self.project_id),
+                            out_preview_mp4=tmp_mp4,
                             bgm_volume=0.0,
                             voice_gain=2.2,
                             edits=self.db.get_project_edits(self.project_id),
                             sfx_events=self.db.get_sfx_events(self.project_id),
+                            emit_cb=lambda m: emit(98, m),
+                            cancel_event=self._cancel_event,
                         )
                     except Exception as pe:
                         print(f"[Preview Error] {pe}")
@@ -5665,21 +5688,18 @@ class MainWindow(QMainWindow):
                 self.db.update_project_edits(proj_id, edits_dict=ep_preset)
                 edits = self.db.get_project_edits(proj_id)
 
-        # --- [Step 1/5] Built-In AI Relay Team 1: 5 Audio-Scan Listeners -> Rest/Unload -> Handoff ---
-        from core.ai_relay_orchestrator import (
-            AudioScanListeningCouncil,
-            BuiltInAIRelay,
-            MovieStoryDescriptorCouncil,
-        )
-        relay = BuiltInAIRelay()
+        # --- [Step 1/5] UnifiedAIRelayHub Team 1: 5 Audio-Scan Listeners -> Unload + CPU Rest -> Blackboard ---
+        from core.ai_relay_orchestrator import AudioScanListeningCouncil, UnifiedAIRelayHub
+        auto_vid_dur_s = (MediaEngine.get_duration_ms(vid_path) / 1000.0) if (vid_path and Path(vid_path).exists()) else 0.0
+        hub = UnifiedAIRelayHub.for_project(work_dir, video_path=vid_path, duration_sec=auto_vid_dur_s)
+        relay = hub.relay
         if self._cancel_event.is_set():
             raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 1/5។")
         existing = self.db.get_segments(proj_id)
         if not existing:
             whisper_model = str(cfg.get("whisper_model") or ("small" if asr_mode == 1 else ("tiny" if asr_mode == 2 else "base")))
-            items, _scan_handoff = AudioScanListeningCouncil.run_complete_scan(
+            items, _scan_handoff = hub.run_scan_stage(
                 video_path=vid_path,
-                work_dir=str(work_dir),
                 extract_mode=extract_mode,
                 whisper_model=whisper_model,
                 api_url=api_url,
@@ -5687,11 +5707,10 @@ class MainWindow(QMainWindow):
                 crop_h=crop_h,
                 progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.22), f"[Step 1/5] {m}"),
                 stop_event=self._cancel_event,
-                relay=relay,
             )
             self.db.insert_segments(proj_id, items)
         else:
-            relay.rest_and_handoff(
+            ho_skip = relay.rest_and_handoff(
                 "scan_team",
                 to_stage="story_team",
                 payload={"line_count": len(existing), "reused_existing": True},
@@ -5699,8 +5718,10 @@ class MainWindow(QMainWindow):
                 emit_cb=lambda m: _sub_emit(24, f"[Step 1/5] {m}"),
                 cancel_event=self._cancel_event,
             )
+            hub.ctx.record_handoff(ho_skip)
+            hub.ctx.save()
 
-        # --- [Step 2/5] Clean Noise + Built-In AI Relay Team 2: 5 Movie Story Descriptors -> Rest -> Handoff ---
+        # --- [Step 2/5] Clean Noise + UnifiedAIRelayHub Team 2: 5 Movie Story Descriptors -> CPU Rest -> Blackboard ---
         if self._cancel_event.is_set():
             raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 2/5។")
         _sub_emit(27, "[Step 2/5] កំពុងសម្អាតជួរសំរាម & Watermark (Clean Noise)...")
@@ -5711,21 +5732,15 @@ class MainWindow(QMainWindow):
 
         story_analysis = {}
         try:
-            ckpt_dir = work_dir / "checkpoints"
-            ckpt_dir.mkdir(parents=True, exist_ok=True)
             if active_sp_id > 0:
                 self._seed_project_bible_from_series(proj_id, active_sp_id)
-            story_analysis, _story_handoff = MovieStoryDescriptorCouncil.describe_movie_from_scan(
+            story_analysis, _story_handoff = hub.run_story_stage(
                 self.db.get_segments(proj_id),
                 db_glossary=self.db.get_glossary(),
-                bible_path=ckpt_dir / "story_bible_v2.json",
-                analysis_path=ckpt_dir / "story_analysis_v2.json",
                 api_url=api_url,
-                api_key=api_key,
                 model=model,
                 progress_cb=lambda p, m: _sub_emit(28 + int(p * 0.05), f"[Step 2/5] {m}"),
                 stop_event=self._cancel_event,
-                relay=relay,
             )
             self._sync_story_bible_to_project_and_speakers(proj_id, overwrite_segments=False)
         except Exception as _ana_err:
@@ -5733,24 +5748,16 @@ class MainWindow(QMainWindow):
 
         _sub_emit(33, f"[Step 2/5] ក្រុមពណ៌នាសាច់រឿង ៥ រូប ផ្គុំ {len(story_analysis.get('scene_arcs') or [])} ឈុតរួច (លុប {removed} សំរាម)!")
 
-        # --- [Step 3/5] Built-In AI Relay Team 3: 5 ZH->KH Translation Experts -> Rest -> Handoff ---
+        # --- [Step 3/5] UnifiedAIRelayHub Team 3: 5 ZH->KH Translation Experts -> CPU Rest -> Blackboard ---
         if self._cancel_event.is_set():
             raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 3/5។")
-        t_tr_auto = relay.mark_working("translate_team", emit_cb=lambda m: _sub_emit(34, f"[Step 3/5] {m}"))
         segs = self.db.get_segments(proj_id)
         pending_tr = [s for s in segs if (s.get("zh_text") or "").strip() and not re.search(r"[\u1780-\u17ff]", s.get("kh_text") or "")]
         from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
+        is_mp_oneclick = dub_style in ("multi_pass", "legacy_multi_pass")
         if pending_tr:
-            _sub_emit(34, f"[Step 3/5] 👥 អ្នកជំនាញ ៥ រូបកំពុងបកប្រែ ចិន → ខ្មែរតាមសាច់រឿង ({len(pending_tr)} ជួរ)...")
-            is_mp_oneclick = dub_style in ("multi_pass", "legacy_multi_pass")
             if active_sp_id > 0:
                 self._seed_project_bible_from_series(proj_id, active_sp_id)
-            translator = ZHtoKHTranslator(
-                api_key=api_key, base_url=api_url, model=model,
-                glossary=self.db.get_glossary(),
-                dub_style="literal" if is_mp_oneclick else dub_style,
-                story_analysis=story_analysis,
-            )
 
             def _save_chunk(chunk_map: dict):
                 for sid, kht in chunk_map.items():
@@ -5758,18 +5765,18 @@ class MainWindow(QMainWindow):
                     if ck and re.search(r"[\u1780-\u17ff]", ck):
                         self.db.update_segment(sid, kh_text=ck, status="Ready", tts_audio_path="")
 
+            tr_res_data, tr_res_stats, _tr_ho = hub.run_translate_stage(
+                pending_tr,
+                db_glossary=self.db.get_glossary(),
+                dub_style=dub_style,
+                api_url=api_url,
+                model=model,
+                progress_cb=lambda p, m="": _sub_emit(34 + int(p * 0.27), f"[Step 3/5] {m or f'Translating... {p}%'}"),
+                batch_done_cb=_save_chunk,
+                stop_event=self._cancel_event,
+            )
             if is_mp_oneclick:
-                eng_ovr = "legacy" if dub_style == "legacy_multi_pass" else None
-                enriched_tr = translator.translate_segments_multipass(
-                    pending_tr,
-                    progress_cb=lambda p, m="": _sub_emit(34 + int(p * 0.28), f"[Step 3/5] {m or f'Multi-Pass... {p}%'}"),
-                    batch_done_cb=_save_chunk,
-                    stop_event=self._cancel_event,
-                    checkpoint_dir=str(work_dir / "checkpoints"),
-                    engine_mode=eng_ovr,
-                    export_dir=str(work_dir / "reports"),
-                )
-                for row in enriched_tr:
+                for row in (tr_res_data or []):
                     sid = int(row.get("id") or 0)
                     ck = strip_chinese_from_khmer(row.get("kh_text") or "")
                     if sid and ck and re.search(r"[\u1780-\u17ff]", ck):
@@ -5792,21 +5799,23 @@ class MainWindow(QMainWindow):
                             status="Ready" if rev_st == "OK" else rev_st,
                             tts_audio_path="",
                         )
-            else:
-                res_tr = translator.translate_segments(
-                    pending_tr,
-                    progress_cb=lambda p: _sub_emit(34 + int(p * 0.28), f"[Step 3/5] បកប្រែខ្មែរ... {p}%"),
-                    batch_done_cb=_save_chunk,
-                    stop_event=self._cancel_event,
-                )
-                _save_chunk(res_tr)
+            elif isinstance(tr_res_data, dict):
+                _save_chunk(tr_res_data)
             if not self._cancel_event.is_set():
                 segs_chk = self.db.get_segments(proj_id)
                 if not any(bool((s.get("kh_text") or "").strip()) and re.search(r"[\u1780-\u17ff]", s.get("kh_text") or "") for s in segs_chk):
-                    err_tr = getattr(translator, "last_error", "") or "API Key / Model ឬអ៊ីនធឺណិតមានបញ្ហា"
+                    err_tr = str(tr_res_stats.get("last_error") or "Built-In AI ឬអ៊ីនធឺណិតមានបញ្ហា")
                     raise RuntimeError(f"ការបកប្រែនៅ Step 3/5 មិនមានអក្សរខ្មែរទេ ({err_tr})")
         else:
-            _sub_emit(60, "[Step 3/5] អត្ថបទខ្មែរត្រូវបានបកប្រែរួចរាល់!")
+            ho_tr_skip = relay.rest_and_handoff(
+                "translate_team",
+                to_stage="voice_team",
+                payload={"translated_count": 0, "reused_existing": True},
+                emit_cb=lambda m: _sub_emit(61, f"[Step 3/5] {m}"),
+                cancel_event=self._cancel_event,
+            )
+            hub.ctx.record_handoff(ho_tr_skip)
+            hub.ctx.save()
 
         # Clean any stray Chinese characters from Khmer column cleanly
         zh_pat = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\u3000-\u303f\uff00-\uffef]")
@@ -5818,19 +5827,10 @@ class MainWindow(QMainWindow):
                     self.db.update_segment(s["id"], kh_text=clean_k)
 
         self._sync_story_bible_to_project_and_speakers(proj_id, overwrite_segments=False)
-        relay.rest_and_handoff(
-            "translate_team",
-            to_stage="voice_team",
-            started_at=t_tr_auto,
-            payload={"translated_count": len(pending_tr)},
-            emit_cb=lambda m: _sub_emit(61, f"[Step 3/5] {m}"),
-            cancel_event=self._cancel_event,
-        )
 
-        # --- [Step 4/5] Built-In AI Relay Team 4: Khmer Voice Dubbing & Actor Timing Fit -> Rest -> Handoff ---
+        # --- [Step 4/5] UnifiedAIRelayHub Team 4: 5 Khmer Voice AI (Male/Female Only + Story Emotion Pacing) ---
         if self._cancel_event.is_set():
             raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 4/5។")
-        t_voice_auto = relay.mark_working("voice_team", emit_cb=lambda m: _sub_emit(62, f"[Step 4/5] {m}"))
         from core.tts_engine import KhmerTTSEngine
         from core.khmer_text_prep import KhmerTextPreparator
         from core.dubbing_fitter import DubbingFitter, STTVerifier
@@ -5839,9 +5839,15 @@ class MainWindow(QMainWindow):
         tts = KhmerTTSEngine()
         fitter = DubbingFitter(
             tts_engine=tts,
-            verifier=STTVerifier(backend="auto", api_key=api_key),
+            verifier=STTVerifier(backend="auto", api_key=""),
             translator_helper=MultiPassKhmerTranslator(
-                legacy_translator=ZHtoKHTranslator(api_key=api_key, base_url=api_url, model=model, glossary=self.db.get_glossary()),
+                legacy_translator=ZHtoKHTranslator(
+                    api_key="",
+                    base_url=api_url,
+                    model=model,
+                    glossary=self.db.get_glossary(),
+                    story_analysis=hub.ctx.story_analysis,
+                ),
                 glossary=self.db.get_glossary(),
             ),
         )
@@ -5870,7 +5876,7 @@ class MainWindow(QMainWindow):
                     self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced")
                     done_cnt[0] += 1
                 else:
-                    chosen_v = seg.get("voice_override") or default_voice
+                    chosen_v = seg.get("voice_override") or ""
                     auto_tasks.append({
                         "seg": seg,
                         "voice_key": chosen_v,
@@ -5882,41 +5888,45 @@ class MainWindow(QMainWindow):
             else:
                 done_cnt[0] += 1
 
-        if auto_tasks:
-            import threading as _th
-            auto_db_lock = _th.Lock()
+        import threading as _th
+        auto_db_lock = _th.Lock()
+        auto_vid_dur_s = (MediaEngine.get_duration_ms(vid_path) / 1000.0) if (vid_path and Path(vid_path).exists()) else 0.0
 
-            def _on_auto_dub_done(task_info, fit_res, _d, _t):
-                seg = task_info["seg"]
-                clip_path = task_info["out_wav"]
-                dur_ms = task_info["dur_ms"]
-                if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
-                    tts.generate_fallback_clip(dur_ms, clip_path)
-                rev_st = fit_res.get("status", "OK")
-                row_st = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
-                upd_kw = dict(
-                    tts_audio_path=clip_path,
-                    status=row_st,
-                    review_status=rev_st,
-                    stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
-                    fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
-                    stretch_ratio=float(fit_res.get("stretch_ratio", 1.0)),
-                    final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
-                    final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
-                )
-                if fit_res.get("rewritten_text"):
-                    upd_kw["kh_text"] = fit_res["rewritten_text"]
-                with auto_db_lock:
-                    self.db.update_segment(seg["id"], **upd_kw)
-                    done_cnt[0] += 1
-                    cur_s = done_cnt[0]
-                _sub_emit(62 + int((cur_s / total_s) * 26), f"[Step 4/5] ⚡ កំពុងបង្កើតសំឡេងខ្មែរ {cur_s}/{total_s}...")
-
-            fitter.synthesize_and_fit_batch(
-                auto_tasks,
-                cancel_event=self._cancel_event,
-                on_item_done=_on_auto_dub_done,
+        def _on_auto_dub_done(task_info, fit_res, _d, _t):
+            seg = task_info["seg"]
+            clip_path = task_info["out_wav"]
+            dur_ms = task_info["dur_ms"]
+            if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
+                tts.generate_fallback_clip(dur_ms, clip_path)
+            rev_st = fit_res.get("status", "OK")
+            row_st = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
+            upd_kw = dict(
+                tts_audio_path=clip_path,
+                status=row_st,
+                review_status=rev_st,
+                stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
+                fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
+                stretch_ratio=float(fit_res.get("stretch_ratio", 1.0)),
+                final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
+                final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
             )
+            if fit_res.get("rewritten_text"):
+                upd_kw["kh_text"] = fit_res["rewritten_text"]
+            with auto_db_lock:
+                self.db.update_segment(seg["id"], **upd_kw)
+                done_cnt[0] += 1
+                cur_s = done_cnt[0]
+            _sub_emit(62 + int((cur_s / total_s) * 26), f"[Step 4/5] 🎙️ 5 Voice AI (ប្រុស/ស្រី) {cur_s}/{total_s}...")
+
+        hub.run_voice_stage(
+            auto_tasks,
+            fitter=fitter,
+            tts_engine=tts,
+            default_voice=default_voice,
+            cancel_event=self._cancel_event,
+            on_item_done=_on_auto_dub_done,
+            emit_cb=lambda m: _sub_emit(89, f"[Step 4/5] {m}"),
+        )
 
         try:
             DubbingReporter.write_reports(
@@ -5926,19 +5936,10 @@ class MainWindow(QMainWindow):
             )
         except Exception:
             pass
-        relay.rest_and_handoff(
-            "voice_team",
-            to_stage="render_team",
-            started_at=t_voice_auto,
-            payload={"voiced_count": done_cnt[0]},
-            emit_cb=lambda m: _sub_emit(89, f"[Step 4/5] {m}"),
-            cancel_event=self._cancel_event,
-        )
 
-        # --- [Preview] Built-In AI Relay Team 5: Fast Preview Build -> Final CPU Rest (Stops Before Export) ---
+        # --- [Preview] UnifiedAIRelayHub Team 5: Fast Preview Build -> Final CPU Rest (Stops Before Export) ---
         if self._cancel_event.is_set():
             raise InterruptedError("⏹ បានបញ្ឈប់នៅដំណាក់កាល Preview។")
-        t_prev_auto = relay.mark_working("render_team", emit_cb=lambda m: _sub_emit(90, f"[Preview] {m}"))
         segs = self.db.get_segments(proj_id)
         sfx_list = self.db.get_sfx_events(proj_id)
         edits = self.db.get_project_edits(proj_id)
@@ -5949,28 +5950,22 @@ class MainWindow(QMainWindow):
             edits["orig_volume"] = 0.0
             self.db.update_project_edits(proj_id, orig_volume=0.0, mute_original_audio=1)
 
-        if vid_path and Path(vid_path).exists():
-            try:
-                _sub_emit(92, "[Preview] កំពុងរៀបចំសំឡេងខ្មែរចូល Preview ដើម្បីត្រៀមពិនិត្យ...")
-                MediaEngine.build_fast_preview_video(
-                    vid_path,
-                    segs,
-                    str(work_dir / "_tmp_preview.mp4"),
-                    bgm_volume=eff_bgm_vol,
-                    voice_gain=2.2,
-                    edits=edits,
-                    sfx_events=sfx_list,
-                )
-            except Exception:
-                pass
-        relay.rest_and_handoff(
-            "render_team",
-            to_stage="done",
-            started_at=t_prev_auto,
-            emit_cb=lambda m: _sub_emit(98, f"[Preview] {m}"),
-            cancel_event=self._cancel_event,
-        )
-        self._last_relay_handoffs = list(relay.handoffs)
+        try:
+            _sub_emit(92, "[Preview] កំពុងរៀបចំសំឡេងខ្មែរចូល Preview ដើម្បីត្រៀមពិនិត្យ...")
+            hub.run_preview_stage(
+                video_path=vid_path,
+                segments=segs,
+                out_preview_mp4=str(work_dir / "_tmp_preview.mp4"),
+                bgm_volume=eff_bgm_vol,
+                voice_gain=2.2,
+                edits=edits,
+                sfx_events=sfx_list,
+                emit_cb=lambda m: _sub_emit(98, f"[Preview] {m}"),
+                cancel_event=self._cancel_event,
+            )
+        except Exception:
+            pass
+        self._last_relay_handoffs = list(hub.relay.handoffs)
 
         return {
             "segs": self.db.get_segments(proj_id),
@@ -6423,17 +6418,24 @@ class MainWindow(QMainWindow):
         base_out = re.sub(r"_SocialPack$", "", Path(chosen_txt).stem)
         base_path = str(Path(chosen_txt).parent / f"{base_out}.mp4")
 
-        api_url = self.db.get_setting("api_url", "https://generativelanguage.googleapis.com/v1beta/openai/")
-        api_key = self.db.get_setting("api_key", "")
-        model = self.db.get_setting("model", "gemini-3.1-flash-lite")
+        api_url = (self.db.get_setting("api_url", "built-in-smart") or "built-in-smart").strip()
+        model = (self.db.get_setting("model", "built-in-smart") or "built-in-smart").strip()
         glossary = self.db.get_glossary()
         holder = {"txt_path": "", "json_path": "", "preview": ""}
 
         def task(emit):
-            emit(25, "📲 AI កំពុងរៀបចំ Social Pack (3 Viral Titles + 2-Sentence Recap + Hashtags)...")
+            emit(25, "📲 [Team 5 + Team 2 Story] កំពុងរៀបចំ Social Pack (3 Viral Titles + Movie Recap + Hashtags)...")
+            from core.ai_relay_orchestrator import PreviewExportCouncil
             from core.translator import ZHtoKHTranslator
-            tr_ai = ZHtoKHTranslator(api_key=api_key, base_url=api_url, model=model, glossary=glossary)
-            pack = tr_ai.generate_social_pack(segs, video_name=clean_stem)
+            pack = PreviewExportCouncil.generate_story_aware_social_pack(
+                segs,
+                video_name=clean_stem,
+                work_dir=f"data/workspace/proj_{self.project_id}",
+                db_glossary=glossary,
+                api_url=api_url,
+                model=model,
+            )
+            tr_ai = ZHtoKHTranslator(api_key="", base_url="built-in-smart", model="built-in-smart", glossary=glossary)
             txt_p, json_p = tr_ai.save_social_pack_files(pack, base_path)
             holder["txt_path"] = txt_p
             holder["json_path"] = json_p

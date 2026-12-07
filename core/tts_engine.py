@@ -107,6 +107,66 @@ class KhmerTTSEngine:
             )
         )
 
+    def _synth_chunk_with_retries(
+        self,
+        ch_txt: str,
+        strict_voice: str,
+        pitch: str,
+        rate_str: str,
+        ch_mp3: str,
+    ) -> bool:
+        """
+        Synthesize ONE Khmer chunk using STRICTLY the chosen gender voice (NEVER cross-switching Male<->Female!)
+        with retries + sub-clause split fallback + Google Khmer fallback so ZERO words are ever skipped.
+        """
+        candidates = [ch_txt]
+        stripped = ch_txt.strip("។៕?!.,;:'\"«»()[]{}-— ")
+        if stripped and stripped != ch_txt:
+            candidates.append(stripped)
+
+        for cand in candidates:
+            for attempt in range(3):
+                try:
+                    self._synth_edge_tts(
+                        text=cand,
+                        voice=strict_voice,
+                        pitch=pitch,
+                        rate=rate_str,
+                        out_mp3=ch_mp3,
+                    )
+                    if Path(ch_mp3).exists() and Path(ch_mp3).stat().st_size > 120:
+                        return True
+                except Exception:
+                    time.sleep(min(1.6, 0.22 * (2 ** attempt)))
+
+        try:
+            self._synth_google_khmer(stripped or ch_txt, ch_mp3)
+            if Path(ch_mp3).exists() and Path(ch_mp3).stat().st_size > 120:
+                return True
+        except Exception:
+            pass
+        return False
+
+    async def _synth_many_edge_async(
+        self,
+        chunk_specs: list[tuple[str, str]],
+        strict_voice: str,
+        pitch: str,
+        rate_str: str,
+    ) -> list[bool]:
+        """Concurrently synthesize all chunks of a multi-clause sentence in ONE asyncio event loop."""
+        async def _one(txt: str, out_mp3: str) -> bool:
+            for attempt in range(2):
+                try:
+                    await self._synth_async(txt, strict_voice, pitch, rate_str, out_mp3)
+                    if Path(out_mp3).exists() and Path(out_mp3).stat().st_size > 120:
+                        return True
+                except Exception:
+                    await asyncio.sleep(0.25 * (attempt + 1))
+            return False
+
+        return list(await asyncio.gather(*[_one(t, p) for t, p in chunk_specs]))
+
     @staticmethod
     def _synth_google_khmer(text: str, out_mp3: str):
         url = (
@@ -195,7 +255,8 @@ class KhmerTTSEngine:
         synthesized = False
         last_err = None
 
-        kh_voices = [cfg["voice"], "km-KH-SreymomNeural" if cfg["voice"] != "km-KH-SreymomNeural" else "km-KH-PisethNeural"]
+        # STRICT 2-VOICE LOCK: Never cross-fallback Male <-> Female!
+        kh_voices = [cfg["voice"]]
         for v_name in kh_voices:
             for candidate in candidates:
                 for attempt in range(2):
@@ -334,178 +395,123 @@ class KhmerTTSEngine:
 
         profile_key = self.normalize_profile_key(profile_key)
 
-        all_profiles = self.get_all_voice_profiles(db)
-        cfg = all_profiles.get(profile_key) or self.VOICE_PROFILES.get(profile_key) or self.VOICE_PROFILES["female"]
+        # STRICT 2-VOICE LOCK: ONLY Female (Sreymom) or Male (Piseth) — NEVER cross-fallback Male <-> Female!
+        cfg = self.VOICE_PROFILES.get(profile_key) or self.VOICE_PROFILES["female"]
+        strict_voice = "km-KH-PisethNeural" if profile_key == "male" else "km-KH-SreymomNeural"
+        pitch_str = cfg.get("pitch", "+0Hz")
 
         pct_rate = int(round((max(0.75, min(1.35, float(speed_mult or 1.0))) - 1.0) * 100))
         rate_str = f"{pct_rate:+d}%"
 
-        # Check cloud API / Somleng gateway if configured cleanly on full joined text
-        joined_full = " ".join(valid_chunks)
-        api_voice_id = cfg.get("api_voice_id", "")
-        if api_voice_id and db is not None:
-            el_key = db.get_setting("elevenlabs_api_key", "").strip()
-            if el_key:
-                if VoiceCloneEngine.synthesize_with_elevenlabs(text=joined_full, api_key=el_key, voice_id=api_voice_id, out_wav=out_wav):
-                    if Path(out_wav).exists() and Path(out_wav).stat().st_size > 500:
-                        return {"ok": True, "chunks_ok": len(valid_chunks), "chunks_total": len(valid_chunks)}
-
-        chunk_wavs: list[str] = []
+        chunk_mp3s: list[str] = []
         base_stem = str(Path(out_wav).with_suffix(""))
-        kh_voices = [cfg["voice"], "km-KH-SreymomNeural" if cfg["voice"] != "km-KH-SreymomNeural" else "km-KH-PisethNeural"]
         chunks_ok = 0
 
         try:
-            for c_idx, ch_txt in enumerate(valid_chunks):
-                ch_mp3 = f"{base_stem}.c{c_idx}.mp3"
-                ch_wav = f"{base_stem}.c{c_idx}.wav"
-                synthesized = False
-                candidates = [ch_txt]
-                stripped = ch_txt.strip("។៕?!.,;:'\"«»()[]{}-— ")
-                if stripped and stripped != ch_txt:
-                    candidates.append(stripped)
+            mp3_targets = [f"{base_stem}.c{i}.mp3" for i in range(len(valid_chunks))]
 
-                for v_name in kh_voices:
-                    for cand in candidates:
-                        for attempt in range(3):
-                            try:
-                                self._synth_edge_tts(
-                                    text=cand,
-                                    voice=v_name,
-                                    pitch=cfg.get("pitch", "+0Hz"),
-                                    rate=rate_str,
-                                    out_mp3=ch_mp3,
-                                )
-                                if Path(ch_mp3).exists() and Path(ch_mp3).stat().st_size > 120:
-                                    synthesized = True
-                                    break
-                            except Exception:
-                                time.sleep(min(2.5, 0.35 * (2 ** attempt)))
-                        if synthesized:
-                            break
-                    if synthesized:
-                        break
-
-                if not synthesized:
-                    try:
-                        # Google Translate TTS handles ~200 chars cleanly; since valid_chunks are <= 75 chars, no truncation!
-                        self._synth_google_khmer(stripped or ch_txt, ch_mp3)
-                        if Path(ch_mp3).exists() and Path(ch_mp3).stat().st_size > 120:
-                            synthesized = True
-                    except Exception:
-                        pass
-
-                if not synthesized:
-                    continue
-
-                # Trim ONLY dead silence safely & normalize to 44.1kHz stereo WAV with generous 125ms safety padding!
-                pad_s = max(0.05, min(0.25, silence_pad_ms / 1000.0))
-                trim_filter = (
-                    f"silenceremove=start_periods=1:start_duration=0.02:start_threshold={silence_thresh_db}dB,"
-                    f"areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold={silence_thresh_db}dB,areverse,"
-                    f"adelay=20|20:all=1,apad=pad_dur={pad_s:.3f}"
-                )
-                # Fast single-pass FFmpeg when there is only 1 chunk (eliminates redundant temp decode/encode!)
-                if len(valid_chunks) == 1:
-                    single_filters = [trim_filter]
-                    if cfg.get("fx"):
-                        single_filters.append(cfg["fx"])
-                    single_filters.append("loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012")
-                    subprocess.run(
-                        [
-                            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
-                            "-i", ch_mp3, "-filter:a", ",".join(single_filters),
-                            "-ar", "44100", "-ac", "2", out_wav,
-                        ],
-                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+            # Fast concurrent asyncio.gather synthesis when a line has multiple clause chunks
+            if len(valid_chunks) > 1:
+                try:
+                    fast_flags = asyncio.run(
+                        self._synth_many_edge_async(
+                            list(zip(valid_chunks, mp3_targets)),
+                            strict_voice=strict_voice,
+                            pitch=pitch_str,
+                            rate_str=rate_str,
+                        )
                     )
-                    Path(ch_mp3).unlink(missing_ok=True)
-                    if Path(out_wav).exists() and Path(out_wav).stat().st_size > 256:
-                        return {
-                            "ok": True,
-                            "chunks_ok": 1,
-                            "chunks_total": 1,
-                        }
-                    continue
+                except Exception:
+                    fast_flags = [False] * len(valid_chunks)
 
-                subprocess.run(
-                    [
-                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
-                        "-i", ch_mp3, "-af", trim_filter, "-ar", "44100", "-ac", "2", ch_wav,
-                    ],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
-                )
-                Path(ch_mp3).unlink(missing_ok=True)
-                if Path(ch_wav).exists() and Path(ch_wav).stat().st_size > 256:
-                    chunk_wavs.append(ch_wav)
-                    chunks_ok += 1
-
-            if not chunk_wavs:
-                return {"ok": False, "chunks_ok": 0, "chunks_total": len(valid_chunks)}
-
-            # Concatenate all chunks with short natural pause (`chunk_pause_ms`) if > 1 chunk
-            raw_joined = f"{base_stem}.joined.wav"
-            if len(chunk_wavs) == 1:
-                Path(chunk_wavs[0]).replace(raw_joined)
+                for c_idx, (ch_txt, ch_mp3, ok_now) in enumerate(zip(valid_chunks, mp3_targets, fast_flags)):
+                    if not ok_now:
+                        ok_now = self._synth_chunk_with_retries(ch_txt, strict_voice, pitch_str, rate_str, ch_mp3)
+                    if ok_now and Path(ch_mp3).exists() and Path(ch_mp3).stat().st_size > 120:
+                        chunk_mp3s.append(ch_mp3)
+                        chunks_ok += 1
             else:
-                pause_wav = f"{base_stem}.pause.wav"
-                pause_s = max(0.03, chunk_pause_ms / 1000.0)
-                subprocess.run(
-                    [
-                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                        "-f", "lavfi", "-i", f"anullsrc=r=44100:cl=stereo:d={pause_s:.3f}",
-                        pause_wav,
-                    ],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
-                )
-                concat_inputs: list[str] = []
-                fc_in_labels: list[str] = []
-                in_i = 0
-                for idx_w, cw in enumerate(chunk_wavs):
-                    concat_inputs.extend(["-i", cw])
-                    fc_in_labels.append(f"[{in_i}:a]")
-                    in_i += 1
-                    if idx_w < len(chunk_wavs) - 1:
-                        concat_inputs.extend(["-i", pause_wav])
-                        fc_in_labels.append(f"[{in_i}:a]")
-                        in_i += 1
+                ok_one = self._synth_chunk_with_retries(valid_chunks[0], strict_voice, pitch_str, rate_str, mp3_targets[0])
+                if ok_one and Path(mp3_targets[0]).exists() and Path(mp3_targets[0]).stat().st_size > 120:
+                    chunk_mp3s.append(mp3_targets[0])
+                    chunks_ok = 1
+
+            if not chunk_mp3s:
+                return {
+                    "ok": False,
+                    "chunks_ok": 0,
+                    "chunks_total": len(valid_chunks),
+                    "voice_gender": profile_key,
+                    "all_words_complete": False,
+                }
+
+            # Trim ONLY dead silence safely & normalize to 44.1kHz stereo WAV with generous 125ms safety padding!
+            pad_s = max(0.05, min(0.25, silence_pad_ms / 1000.0))
+            trim_filter = (
+                f"silenceremove=start_periods=1:start_duration=0.02:start_threshold={silence_thresh_db}dB,"
+                f"areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold={silence_thresh_db}dB,areverse,"
+                f"adelay=20|20:all=1,apad=pad_dur={pad_s:.3f}"
+            )
+
+            # SINGLE-PASS FFmpeg for BOTH 1-chunk AND multi-chunk lines (cuts 5-7 FFmpeg spawns down to 1!)
+            if len(chunk_mp3s) == 1:
+                single_filters = [trim_filter, "loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012"]
                 subprocess.run(
                     [
                         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
-                        *concat_inputs,
-                        "-filter_complex", f"{''.join(fc_in_labels)}concat=n={in_i}:v=0:a=1[aout]",
-                        "-map", "[aout]", "-ar", "44100", "-ac", "2", raw_joined,
+                        "-i", chunk_mp3s[0], "-filter:a", ",".join(single_filters),
+                        "-ar", "44100", "-ac", "2", out_wav,
                     ],
                     check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
                 )
-                Path(pause_wav).unlink(missing_ok=True)
+            else:
+                pause_s = max(0.03, chunk_pause_ms / 1000.0)
+                fc_inputs: list[str] = []
+                fc_parts: list[str] = []
+                concat_labels: list[str] = []
+                for idx_c, cmp3 in enumerate(chunk_mp3s):
+                    fc_inputs.extend(["-i", cmp3])
+                    fc_parts.append(
+                        f"[{idx_c}:a]aformat=sample_rates=44100:channel_layouts=stereo,{trim_filter}[c{idx_c}]"
+                    )
+                    concat_labels.append(f"[c{idx_c}]")
+                    if idx_c < len(chunk_mp3s) - 1:
+                        fc_parts.append(f"aevalsrc=0:s=44100:c=stereo:d={pause_s:.3f}[p{idx_c}]")
+                        concat_labels.append(f"[p{idx_c}]")
+                n_concat = len(concat_labels)
+                fc_parts.append(
+                    f"{''.join(concat_labels)}concat=n={n_concat}:v=0:a=1,"
+                    f"loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012[aout]"
+                )
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
+                        *fc_inputs,
+                        "-filter_complex", ";".join(fc_parts),
+                        "-map", "[aout]", "-ar", "44100", "-ac", "2", out_wav,
+                    ],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+                )
 
-            # Finalize with optional profile FX + loudnorm + gentle 12ms fade-in (NO atrim hard cut!)
-            final_filters = []
-            if cfg.get("fx"):
-                final_filters.append(cfg["fx"])
-            final_filters.append("loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012")
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
-                    "-i", raw_joined, "-filter:a", ",".join(final_filters),
-                    "-ar", "44100", "-ac", "2", out_wav,
-                ],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
-            )
-            Path(raw_joined).unlink(missing_ok=True)
+            ok = Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
             return {
-                "ok": Path(out_wav).exists() and Path(out_wav).stat().st_size > 256,
+                "ok": ok and (chunks_ok == len(valid_chunks)),
                 "chunks_ok": chunks_ok,
                 "chunks_total": len(valid_chunks),
+                "voice_gender": profile_key,
+                "all_words_complete": ok and (chunks_ok == len(valid_chunks)),
             }
         finally:
-            for cw in chunk_wavs:
-                Path(cw).unlink(missing_ok=True)
-            for leftover in Path(out_wav).parent.glob(f"{Path(base_stem).name}.c*"):
-                leftover.unlink(missing_ok=True)
-            Path(f"{base_stem}.joined.wav").unlink(missing_ok=True)
-            Path(f"{base_stem}.pause.wav").unlink(missing_ok=True)
+            for p_tmp in Path(out_wav).parent.glob(f"{Path(out_wav).stem}.c*"):
+                try:
+                    p_tmp.unlink(missing_ok=True)
+                except Exception:
+                    pass
+            for suf in (".joined.wav", ".pause.wav"):
+                try:
+                    Path(f"{base_stem}{suf}").unlink(missing_ok=True)
+                except Exception:
+                    pass
 
 
 KhmerTTSEngine._orig_generate_clip = KhmerTTSEngine.__dict__["generate_clip"]

@@ -266,90 +266,128 @@ class LongVideoStreamEngine:
         safe_video = cls._win_safe_path(video_path)
         total_sec = cls.get_duration_sec(video_path)
         Path(work_dir).mkdir(parents=True, exist_ok=True)
-        tmp_wav = str(Path(work_dir) / "_stream_chunk.wav")
         all_segments: List[Dict] = []
 
+        # Build chronological extraction windows (Short video = 1 fast pass; Long movie = prefetched 10-min pipeline)
+        windows = []
         start_sec = 0.0
         step_sec = max(60.0, float(cls.CHUNK_SECONDS - cls.OVERLAP_SEC))
-
         while start_sec < total_sec - 0.25:
-            if stop_event and stop_event.is_set():
-                break
             remaining = total_sec - start_sec
             if remaining <= 0.25:
                 break
-
             dur = min(float(cls.CHUNK_SECONDS), remaining)
-            offset_ms = int(round(start_sec * 1000))
-            Path(tmp_wav).unlink(missing_ok=True)
+            windows.append((len(windows), start_sec, dur))
+            if start_sec + cls.CHUNK_SECONDS >= total_sec:
+                break
+            start_sec += step_sec
 
-            # Fast pre-input seek (-ss BEFORE -i) + -vn -sn -dn skips video decoding (10x faster extraction!)
-            hw = get_hardware_profile()
-            ff_threads = str(min(4, max(2, hw["ffmpeg_threads"])))
-            seek_pre = ["-ss", f"{start_sec:.3f}"] if start_sec > 0.01 else []
+        hw = get_hardware_profile()
+        ff_threads = str(min(4, max(2, hw["ffmpeg_threads"])))
+        clarity_af = "highpass=f=70,lowpass=f=7900,dynaudnorm=f=150:g=15:p=0.9:m=8,volume=1.15"
+
+        def _extract_window(win_tuple):
+            c_idx, s_sec, c_dur = win_tuple
+            out_wav = str(Path(work_dir) / f"_stream_chunk_{c_idx}_enhanced_asr.wav")
+            Path(out_wav).unlink(missing_ok=True)
+            seek_pre = ["-ss", f"{s_sec:.3f}"] if s_sec > 0.01 else []
+            # Single-pass fast pre-seek + vocal clarity filter (eliminates a second FFmpeg pass per chunk!)
             cmd = [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-threads", ff_threads, "-err_detect", "ignore_err",
                 *seek_pre,
                 "-i", safe_video,
-                "-t", f"{dur:.3f}",
+                "-t", f"{c_dur:.3f}",
                 "-map", "0:a:0", "-vn", "-sn", "-dn",
+                "-af", clarity_af,
                 "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
-                tmp_wav
+                out_wav,
             ]
             res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=hw["creationflags"])
-            # Fallback to post-seek only if keyframe pre-seek failed on a quirky container
-            if (res.returncode != 0 or not Path(tmp_wav).exists() or Path(tmp_wav).stat().st_size < 1024) and start_sec > 0.01:
+            # Fallback to raw PCM / post-seek if filter or keyframe pre-seek failed on a quirky container
+            if res.returncode != 0 or not Path(out_wav).exists() or Path(out_wav).stat().st_size < 1024:
+                raw_wav = str(Path(work_dir) / f"_stream_chunk_{c_idx}.wav")
+                Path(raw_wav).unlink(missing_ok=True)
                 cmd_fb = [
                     "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                     "-threads", ff_threads, "-err_detect", "ignore_err",
                     "-i", safe_video,
-                    "-ss", f"{start_sec:.3f}", "-t", f"{dur:.3f}",
+                    "-ss", f"{s_sec:.3f}", "-t", f"{c_dur:.3f}",
                     "-map", "0:a:0", "-vn", "-sn", "-dn",
                     "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
-                    tmp_wav
+                    raw_wav,
                 ]
                 res = subprocess.run(cmd_fb, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=hw["creationflags"])
+                out_wav = raw_wav
+            return out_wav, res
 
-            # បើកំណាត់ចុងក្រោយខូច Frame ឬគ្មានទិន្នន័យសំឡេង -> បញ្ចប់ Loop ដោយសុវត្ថិភាព (មិនបោះ Error ក្រហម)
-            if res.returncode != 0 or not Path(tmp_wav).exists() or Path(tmp_wav).stat().st_size < 1024:
-                if start_sec == 0.0:
-                    err_msg = res.stderr.decode("utf-8", errors="ignore")[-300:]
-                    raise RuntimeError(f"FFmpeg មិនអាចទាញសំឡេងពីវីដេអូនេះបានទេ៖\n{err_msg}")
-                break
+        use_local_asr = (
+            mode == "local"
+            or not (api_cfg or {}).get("api_key", "").strip()
+            or "built-in" in str((api_cfg or {}).get("base_url", "")).lower()
+            or "pollinations" in str((api_cfg or {}).get("base_url", "")).lower()
+            or str((api_cfg or {}).get("base_url", "")).lower() == "google-free"
+        )
 
-            use_local_asr = (
-                mode == "local"
-                or not (api_cfg or {}).get("api_key", "").strip()
-                or "built-in" in str((api_cfg or {}).get("base_url", "")).lower()
-                or "pollinations" in str((api_cfg or {}).get("base_url", "")).lower()
-                or str((api_cfg or {}).get("base_url", "")).lower() == "google-free"
-            )
-            if use_local_asr:
-                items = transcriber.transcribe_local(tmp_wav, model_size=(api_cfg or {}).get("whisper_model", "base"))
-            else:
-                items = transcriber.transcribe_api(
-                    tmp_wav, api_cfg["api_key"], api_cfg["base_url"], api_cfg.get("asr_model", "whisper-1")
-                )
+        # Prefetch chunk N+1 in a background thread while Whisper transcribes chunk N (zero stall on long movies!)
+        from concurrent.futures import ThreadPoolExecutor
+        prefetch_pool = ThreadPoolExecutor(max_workers=1) if len(windows) > 1 else None
+        next_future = prefetch_pool.submit(_extract_window, windows[0]) if (prefetch_pool and windows) else None
 
-            for item in items:
-                item["start_ms"] += offset_ms
-                item["end_ms"] += offset_ms
-                cls._merge_or_append_segment(all_segments, item)
+        try:
+            for w_pos, win_tuple in enumerate(windows):
+                if stop_event and stop_event.is_set():
+                    break
+                c_idx, s_sec, dur = win_tuple
+                offset_ms = int(round(s_sec * 1000))
 
-            gc.collect()
-            if progress_cb:
-                pct = min(99, int((min(start_sec + dur, total_sec) / max(1.0, total_sec)) * 100))
-                progress_cb(
-                    pct,
-                    f"ស្តាប់សំឡេងបាន {int(min(start_sec + dur, total_sec)//60)} / {int(max(1, total_sec//60))} នាទី ({pct}%)..."
-                )
+                if next_future is not None:
+                    tmp_wav, res = next_future.result()
+                    if w_pos + 1 < len(windows) and not (stop_event and stop_event.is_set()):
+                        next_future = prefetch_pool.submit(_extract_window, windows[w_pos + 1])
+                    else:
+                        next_future = None
+                else:
+                    tmp_wav, res = _extract_window(win_tuple)
 
-            if start_sec + cls.CHUNK_SECONDS >= total_sec:
-                break
-            start_sec += step_sec
+                # បើកំណាត់ចុងក្រោយខូច Frame ឬគ្មានទិន្នន័យសំឡេង -> បញ្ចប់ Loop ដោយសុវត្ថិភាព (មិនបោះ Error ក្រហម)
+                if res.returncode != 0 or not Path(tmp_wav).exists() or Path(tmp_wav).stat().st_size < 1024:
+                    Path(tmp_wav).unlink(missing_ok=True)
+                    if s_sec == 0.0:
+                        err_msg = res.stderr.decode("utf-8", errors="ignore")[-300:]
+                        raise RuntimeError(f"FFmpeg មិនអាចទាញសំឡេងពីវីដេអូនេះបានទេ៖\n{err_msg}")
+                    break
 
-        Path(tmp_wav).unlink(missing_ok=True)
+                try:
+                    if use_local_asr:
+                        items = transcriber.transcribe_local(tmp_wav, model_size=(api_cfg or {}).get("whisper_model", "base"))
+                    else:
+                        items = transcriber.transcribe_api(
+                            tmp_wav, api_cfg["api_key"], api_cfg["base_url"], api_cfg.get("asr_model", "whisper-1")
+                        )
+                finally:
+                    Path(tmp_wav).unlink(missing_ok=True)
+
+                for item in items:
+                    item["start_ms"] += offset_ms
+                    item["end_ms"] += offset_ms
+                    cls._merge_or_append_segment(all_segments, item)
+
+                gc.collect()
+                if progress_cb:
+                    pct = min(99, int((min(s_sec + dur, total_sec) / max(1.0, total_sec)) * 100))
+                    progress_cb(
+                        pct,
+                        f"ស្តាប់សំឡេងបាន {int(min(s_sec + dur, total_sec)//60)} / {int(max(1, total_sec//60))} នាទី ({pct}%)..."
+                    )
+        finally:
+            if prefetch_pool is not None:
+                prefetch_pool.shutdown(wait=False)
+            for leftover in Path(work_dir).glob("_stream_chunk_*.wav"):
+                try:
+                    leftover.unlink(missing_ok=True)
+                except Exception:
+                    pass
         from core.segment_cleaner import SegmentCleaner
         from core.vad_timing import RealSpeechTimingAligner
 

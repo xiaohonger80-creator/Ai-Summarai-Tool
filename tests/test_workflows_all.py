@@ -1052,12 +1052,13 @@ class WorkflowAllTests(unittest.TestCase):
         from core.translator import ZHtoKHTranslator
         from core.cache_manager import SmartTTSCache
 
-        # 1. Verify all 15 Built-In AI Specialists + new workspace skills exist
+        # 1. Verify all 20 Built-In AI Specialists + new workspace skills exist
         self.assertEqual(len(FIVE_AUDIO_SCAN_LISTENERS), 5)
         self.assertEqual(len(FIVE_MOVIE_STORY_DESCRIPTORS), 5)
-        self.assertEqual(len(ALL_BUILTIN_AI_SPECIALISTS), 15)
+        self.assertEqual(len(ALL_BUILTIN_AI_SPECIALISTS), 20)
         self.assertTrue((ROOT / ".agents" / "skills" / "audio-scan-listeners" / "SKILL.md").exists())
         self.assertTrue((ROOT / ".agents" / "skills" / "movie-story-descriptors" / "SKILL.md").exists())
+        self.assertTrue((ROOT / ".agents" / "skills" / "khmer-voice-dub-team" / "SKILL.md").exists())
 
         hw = get_hardware_profile()
         for key in ("whisper_threads", "translate_concurrency", "tts_concurrency", "mix_concurrency"):
@@ -1173,6 +1174,316 @@ class WorkflowAllTests(unittest.TestCase):
             fitter.synthesize_and_fit_segment(seg_a, "female", str(td_p / "v2.wav"))
             self.assertEqual(synth_calls[0], 1, "Repeated Khmer line MUST reuse SmartTTSCache without re-synthesizing!")
             self.assertTrue((td_p / "v2.wav").exists())
+
+    def test_14_five_voice_ai_strict_two_voices_zero_skip_and_numpy_mixer(self):
+        """Verify 5 Khmer Voice AI Specialists, strict Male/Female 2-voice lock, zero-skip dedup/rescue, & fast NumPy mixer."""
+        import time
+        import wave
+        import numpy as np
+        from core.ai_relay_orchestrator import (
+            BuiltInAIRelay,
+            FIVE_KHMER_VOICE_SPECIALISTS,
+            KhmerVoiceDubbingCouncil,
+            STRICT_TWO_VOICES,
+            get_video_speed_profile,
+        )
+        from core.cache_manager import SmartTTSCache
+        from core.dubbing_fitter import DubbingFitter, STTVerifier
+        from core.media_engine import MediaEngine
+        from core.tts_engine import KhmerTTSEngine
+
+        self.assertEqual(len(FIVE_KHMER_VOICE_SPECIALISTS), 5)
+        self.assertEqual(set(STRICT_TWO_VOICES.keys()), {"female", "male"})
+
+        # Strict 2-Voice normalization check (ONLY Male & Female allowed)
+        self.assertEqual(KhmerVoiceDubbingCouncil.strict_gender_voice("inner_thought"), "female")
+        self.assertEqual(KhmerVoiceDubbingCouncil.strict_gender_voice("phone_call"), "male")
+        self.assertEqual(KhmerVoiceDubbingCouncil.strict_gender_voice("km-KH-PisethNeural"), "male")
+        self.assertEqual(KhmerVoiceDubbingCouncil.strict_gender_voice("km-KH-SreymomNeural"), "female")
+        self.assertEqual(KhmerVoiceDubbingCouncil.strict_gender_voice("unknown_alien_voice"), "female")
+
+        # Short vs Long movie adaptive speed profiles
+        sp_short = get_video_speed_profile(duration_sec=120.0, line_count=30)
+        sp_long = get_video_speed_profile(duration_sec=5400.0, line_count=1200)
+        self.assertEqual(sp_short["mode"], "short")
+        self.assertEqual(sp_long["mode"], "long")
+        self.assertTrue(sp_long["prefetch_chunks"])
+        self.assertLess(sp_short["cooldown_ms"], sp_long["cooldown_ms"])
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+
+            # 1. Verify KhmerTTSEngine NEVER cross-switches Male -> Female on TTS failure
+            attempted_voices = []
+
+            def _fail_edge(self_tts, text, voice, pitch, rate, out_mp3):
+                attempted_voices.append(voice)
+                raise RuntimeError("Simulated Edge-TTS drop")
+
+            tts_strict = KhmerTTSEngine()
+            with patch.object(KhmerTTSEngine, "_synth_edge_tts", _fail_edge), \
+                    patch.object(KhmerTTSEngine, "_synth_google_khmer", side_effect=RuntimeError("Offline")):
+                res_fail = tts_strict.generate_complete_uncut_clip(
+                    ["សួស្តីបងប្រុស"], "male", str(td_p / "male_strict.wav")
+                )
+            self.assertFalse(res_fail["ok"])
+            self.assertTrue(all(v == "km-KH-PisethNeural" for v in attempted_voices))
+
+            # 2. Verify 5 Voice AI Specialists: deduplication + strict 2 voices + Voice AI 4 rescue + CPU rest
+            synth_log = []
+
+            def _make_clean_wav(path_out: str, dur_s: float = 0.85):
+                sr = 44100
+                n = int(sr * dur_s)
+                t = np.linspace(0, dur_s, n, dtype=np.float32)
+                env = np.ones(n, dtype=np.float32)
+                fade = min(n // 4, int(sr * 0.08))
+                env[-fade:] = np.linspace(1.0, 0.0, fade, dtype=np.float32)
+                pcm = (np.sin(2 * np.pi * 320 * t) * 0.35 * env * 32767).astype(np.int16)
+                stereo = np.column_stack((pcm, pcm))
+                Path(path_out).parent.mkdir(parents=True, exist_ok=True)
+                with wave.open(path_out, "wb") as wf:
+                    wf.setnchannels(2)
+                    wf.setsampwidth(2)
+                    wf.setframerate(sr)
+                    wf.writeframes(stereo.tobytes())
+
+            class MockVoiceTTS:
+                def _is_generate_clip_overridden(self):
+                    return False
+
+                def generate_complete_uncut_clip(self, chunks, profile_key, out_wav, **kwargs):
+                    synth_log.append((profile_key, list(chunks)))
+                    _make_clean_wav(out_wav, dur_s=max(0.75, sum(len(c) for c in chunks) * 0.06))
+                    return {"ok": True, "chunks_ok": len(chunks), "chunks_total": len(chunks), "voice_gender": profile_key}
+
+            fitter = DubbingFitter(
+                tts_engine=MockVoiceTTS(),
+                verifier=STTVerifier(backend="none"),
+                pipeline_cfg={"enable_stt_verify": True},
+            )
+            fitter._tts_cache = SmartTTSCache(str(td_p / "tts_cache_5ai"))
+            relay = BuiltInAIRelay(cooldown_ms=20, max_wait_ms=80)
+
+            tasks = [
+                {"seg": {"id": 1, "start_ms": 0, "end_ms": 1400, "kh_text": "ចាស ខ្ញុំដឹងហើយ"}, "voice_key": "inner_thought", "out_wav": str(td_p / "s1.wav"), "speed_mult": 1.0},
+                {"seg": {"id": 2, "start_ms": 1500, "end_ms": 2900, "kh_text": "ចាស ខ្ញុំដឹងហើយ"}, "voice_key": "female", "out_wav": str(td_p / "s2.wav"), "speed_mult": 1.0},
+                {"seg": {"id": 3, "start_ms": 3000, "end_ms": 4400, "kh_text": "ចាស ខ្ញុំដឹងហើយ"}, "voice_key": "km-KH-SreymomNeural", "out_wav": str(td_p / "s3.wav"), "speed_mult": 1.0},
+                {"seg": {"id": 4, "start_ms": 4500, "end_ms": 6200, "kh_text": "បាទ មិនអីទេបង"}, "voice_key": "phone_call", "out_wav": str(td_p / "s4.wav"), "speed_mult": 1.0},
+            ]
+            res_list, stats, ho = KhmerVoiceDubbingCouncil.dub_tasks_with_5_ai(
+                tasks, fitter=fitter, duration_sec=90.0, relay=relay
+            )
+            self.assertEqual(len(res_list), 4)
+            self.assertEqual(stats["dedup_saved"], 2)
+            self.assertEqual(stats["voices_used"], ["female", "male"])
+            self.assertEqual(len(synth_log), 2, "3 identical female lines + 1 male line must invoke TTS only 2 times!")
+            self.assertEqual(relay.stage_states["voice_team"], "resting")
+            self.assertEqual(ho.from_stage, "voice_team")
+            self.assertEqual(ho.to_stage, "render_team")
+            for i in range(1, 5):
+                self.assertTrue((td_p / f"s{i}.wav").exists())
+
+            # 3. Verify Ultra-Fast Streaming NumPy PCM Audio Mixer on 200 clips (long-movie speed check)
+            sample_clip = str(td_p / "clip_unit.wav")
+            _make_clean_wav(sample_clip, dur_s=0.6)
+            segs_200 = [
+                {"id": i + 1, "start_ms": i * 800, "end_ms": i * 800 + 600, "tts_audio_path": sample_clip}
+                for i in range(200)
+            ]
+            mixed_out = str(td_p / "mixed_200_numpy.wav")
+            t0 = time.monotonic()
+            ok_mix = MediaEngine._mix_voice_segments_numpy(segs_200, mixed_out, voice_gain=1.5)
+            elapsed_mix = time.monotonic() - t0
+            self.assertTrue(ok_mix)
+            self.assertTrue(Path(mixed_out).exists() and Path(mixed_out).stat().st_size > 100000)
+            self.assertLess(elapsed_mix, 4.0, f"Streaming NumPy mixer took too long: {elapsed_mix:.2f}s")
+
+    def test_15_unified_ai_relay_hub_shared_blackboard_collaboration(self):
+        """Verify ALL 5 Built-In AI Teams (20 Specialists) collaborate seamlessly via persistent RelaySharedContext Blackboard."""
+        import wave
+        import numpy as np
+        from core.ai_relay_orchestrator import (
+            RelaySharedContext,
+            TranslationExpertsCouncil,
+            UnifiedAIRelayHub,
+        )
+        from core.cache_manager import SmartTTSCache
+        from core.dubbing_fitter import DubbingFitter, STTVerifier
+        from core.translators.multi_pass_translator import MultiPassKhmerTranslator
+        from core.long_video_engine import LongVideoStreamEngine
+        from core.media_engine import MediaEngine
+        from core.transcriber import SpeechTranscriber
+        from core.translator import ZHtoKHTranslator
+
+        # 0. External paid URLs auto-sanitize back to Built-In Free AI
+        u_clean, m_clean = TranslationExpertsCouncil.sanitize_builtin_ai_route(
+            "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.1-flash-lite"
+        )
+        self.assertEqual((u_clean, m_clean), ("built-in-smart", "built-in-smart"))
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            work_dir = td_p / "proj_collab"
+            work_dir.mkdir(parents=True, exist_ok=True)
+            dummy_video = td_p / "drama_ep1.mp4"
+            dummy_video.write_bytes(b"00")
+
+            # --- Phase A: Team 1 (Scan 5 Listeners) -> Unload Whisper + Rest -> Blackboard ---
+            hub1 = UnifiedAIRelayHub.for_project(
+                work_dir, video_path=str(dummy_video), duration_sec=120.0, cooldown_ms=15
+            )
+            SpeechTranscriber._model_cache["base"] = object()
+            scanned_lines = [
+                {"id": 1, "start_ms": 0, "end_ms": 2000, "zh_text": "林总：快把合同给我，我绝不原谅你！", "voice_override": ""},
+                {"id": 2, "start_ms": 2200, "end_ms": 4200, "zh_text": "顾寒：我哭了一整夜，真的对不起。", "voice_override": ""},
+                {"id": 3, "start_ms": 62000, "end_ms": 64200, "zh_text": "顾寒：别离开我。", "voice_override": ""},
+            ]
+            with patch.object(LongVideoStreamEngine, "stream_voice_long_video", return_value=scanned_lines):
+                items, scan_ho = hub1.run_scan_stage(
+                    video_path=str(dummy_video), extract_mode="voice", whisper_model="base"
+                )
+            self.assertEqual(len(items), 3)
+            self.assertEqual(len(SpeechTranscriber._model_cache), 0)
+            self.assertEqual(scan_ho.to_stage, "story_team")
+            self.assertTrue((work_dir / "checkpoints" / "ai_relay_context.json").exists())
+
+            # --- Phase B: Team 2 (5 Movie Story Descriptors) -> Persists Story, Characters, Emotions, Glossary ---
+            db_gl = [{"src_term": "林总", "kh_term": "អ្នកនាង លីន"}]
+            analysis, story_ho = hub1.run_story_stage(
+                items, db_glossary=db_gl, api_url="google-free", model="google-free"
+            )
+            self.assertEqual(story_ho.to_stage, "translate_team")
+            self.assertTrue(bool(analysis.get("movie_description_kh")))
+            # Seed deterministic character genders + emotions on Blackboard (simulating full LLM story bible)
+            hub1.ctx.absorb_story_analysis(
+                {
+                    **analysis,
+                    "characters": [
+                        {"name": "林总", "gender": "female"},
+                        {"name": "顾寒", "gender": "male"},
+                    ],
+                    "scene_arcs": [
+                        {"scene_index": 1, "emotion": "angry_conflict", "seg_ids": [1]},
+                        {"scene_index": 2, "emotion": "sad_emotional", "seg_ids": [2, 3]},
+                    ],
+                },
+                db_glossary=db_gl,
+            )
+            hub1.ctx.save()
+
+            # --- Phase C: Simulate clicking a SEPARATE button (fresh UnifiedAIRelayHub reloads Blackboard!) ---
+            hub2 = UnifiedAIRelayHub.for_project(work_dir, cooldown_ms=15)
+            self.assertEqual(hub2.ctx.character_gender_map.get("林总"), "female")
+            self.assertEqual(hub2.ctx.character_gender_map.get("顾寒"), "male")
+            self.assertEqual(hub2.ctx.segment_emotions.get("1"), "angry_conflict")
+            self.assertEqual(hub2.ctx.segment_emotions.get("2"), "sad_emotional")
+            self.assertEqual(hub2.ctx.locked_glossary.get("林总"), "អ្នកនាង លីន")
+
+            # Team 3 (5 ZH->KH Translators) automatically consumes Team 2's Blackboard Story + Glossary
+            with patch.object(
+                ZHtoKHTranslator,
+                "_query_free_mirrors",
+                side_effect=lambda q, retries=3: "\n".join(f"{ln} ខ្ញុំសុំទោស" for ln in str(q).split("\n") if ln.strip()),
+            ):
+                tr_map, tr_stats, tr_ho = hub2.run_translate_stage(
+                    items,
+                    db_glossary=db_gl,
+                    dub_style="literal",
+                    api_url="google-free",
+                    model="google-free",
+                )
+            self.assertEqual(tr_ho.to_stage, "voice_team")
+            self.assertTrue(tr_stats["used_story_context"])
+            self.assertEqual(len(tr_map), 3)
+
+            # --- Phase D: Team 4 (5 Voice AI) collaborates with Team 2 (Genders + Emotion Pacing) & Team 3 (Story Helper) ---
+            seen_voice_calls = []
+
+            class CollabTTS:
+                def _is_generate_clip_overridden(self):
+                    return False
+
+                def generate_complete_uncut_clip(self, chunks, profile_key, out_wav, **kwargs):
+                    seen_voice_calls.append(profile_key)
+                    sr = 16000
+                    pcm = (np.sin(2 * np.pi * 300 * np.linspace(0, 0.7, int(sr * 0.7))) * 8000).astype(np.int16)
+                    Path(out_wav).parent.mkdir(parents=True, exist_ok=True)
+                    with wave.open(str(out_wav), "wb") as wf:
+                        wf.setnchannels(1)
+                        wf.setsampwidth(2)
+                        wf.setframerate(sr)
+                        wf.writeframes(pcm.tobytes())
+                    return {"ok": True, "chunks_ok": len(chunks), "chunks_total": len(chunks)}
+
+            # Start helper_tr WITHOUT story_analysis -> Team 4 hub MUST auto-inject Team 2's story_analysis into it!
+            helper_tr = ZHtoKHTranslator(api_key="", base_url="google-free", model="google-free")
+            self.assertEqual(helper_tr.story_analysis, {})
+            fitter = DubbingFitter(
+                tts_engine=CollabTTS(),
+                verifier=STTVerifier(backend="none"),
+                translator_helper=MultiPassKhmerTranslator(legacy_translator=helper_tr),
+                pipeline_cfg={"enable_stt_verify": False},
+            )
+            fitter._tts_cache = SmartTTSCache(str(td_p / "collab_tts_cache"))
+
+            voice_tasks = [
+                {
+                    "seg": {**items[0], "kh_text": "អ្នកនាង លីន ឲ្យកិច្ចសន្យាមកខ្ញុំភ្លាម"},
+                    "voice_key": "",  # Unset -> Team 4 asks Team 2 Blackboard -> 林总 = female!
+                    "out_wav": str(td_p / "c1.wav"),
+                    "speed_mult": 1.0,
+                },
+                {
+                    "seg": {**items[1], "kh_text": "ខ្ញុំយំពេញមួយយប់ហើយ ពិតជាសុំទោស"},
+                    "voice_key": "",  # Unset -> Team 4 asks Team 2 Blackboard -> 顾寒 = male!
+                    "out_wav": str(td_p / "c2.wav"),
+                    "speed_mult": 1.0,
+                },
+            ]
+            v_res, v_stats, v_ho = hub2.run_voice_stage(
+                voice_tasks, fitter=fitter, default_voice="female"
+            )
+            self.assertEqual(v_ho.to_stage, "render_team")
+            self.assertEqual(v_stats["voices_used"], ["female", "male"])
+            self.assertEqual(v_stats["emotion_paced"], 2)
+            # Verify Team 2 -> Team 3 helper injection happened automatically!
+            self.assertTrue(bool(helper_tr.story_analysis.get("movie_description_kh")))
+            # Verify emotion-driven pacing: seg 1 (angry_conflict) = 1.04x, seg 2 (sad_emotional) = 0.96x
+            task_by_id = {int(t["seg"]["id"]): t for t, _r in v_res}
+            self.assertEqual(task_by_id[1]["voice_key"], "female")
+            self.assertEqual(task_by_id[2]["voice_key"], "male")
+            self.assertAlmostEqual(task_by_id[1]["speed_mult"], 1.04, places=2)
+            self.assertAlmostEqual(task_by_id[2]["speed_mult"], 0.96, places=2)
+
+            # --- Phase E: Team 5 (Preview + Story-Aware Social Pack) reads Team 2 Description from Blackboard ---
+            preview_out = str(td_p / "_tmp_preview.mp4")
+            with patch.object(MediaEngine, "build_fast_preview_video", return_value=preview_out):
+                built_p, prev_ho = hub2.run_preview_stage(
+                    video_path=str(dummy_video),
+                    segments=[t["seg"] for t, _ in v_res],
+                    out_preview_mp4=preview_out,
+                )
+            self.assertEqual(built_p, preview_out)
+            self.assertEqual(prev_ho.to_stage, "done")
+
+            with patch.object(
+                ZHtoKHTranslator,
+                "generate_social_pack",
+                return_value={"titles": ["រឿងក្តៅគគុក"], "recap": "", "hashtags": ["#khmerdub"]},
+            ):
+                pack = hub2.run_social_pack([t["seg"] for t, _ in v_res], video_name="drama_ep1")
+            self.assertTrue(bool(pack.get("movie_story_description")))
+            self.assertTrue(bool(pack.get("recap")))
+
+            # --- Phase F: Reload Blackboard cleanly & verify complete 5-team handoff audit trail ---
+            reloaded_ctx = RelaySharedContext(work_dir=work_dir)
+            stages_logged = [(h["from_stage"], h["to_stage"]) for h in reloaded_ctx.handoff_log]
+            self.assertIn(("scan_team", "story_team"), stages_logged)
+            self.assertIn(("story_team", "translate_team"), stages_logged)
+            self.assertIn(("translate_team", "voice_team"), stages_logged)
+            self.assertIn(("voice_team", "render_team"), stages_logged)
+            self.assertIn(("render_team", "done"), stages_logged)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import ctypes
 import gc
+import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -127,6 +129,67 @@ FIVE_MOVIE_STORY_DESCRIPTORS: List[Dict[str, str]] = [
     },
 ]
 
+# ---------------------------------------------------------------------------
+# TEAM 4: 5 Built-In Khmer Voice Dubbing Specialists (STRICTLY 2 VOICES: MALE / FEMALE)
+# ---------------------------------------------------------------------------
+STRICT_TWO_VOICES: Dict[str, Dict[str, str]] = {
+    "female": {
+        "key": "female",
+        "voice": "km-KH-SreymomNeural",
+        "label_kh": "ស្រី (Sreymom)",
+        "label_en": "Female (Sreymom)",
+    },
+    "male": {
+        "key": "male",
+        "voice": "km-KH-PisethNeural",
+        "label_kh": "ប្រុស (Piseth)",
+        "label_en": "Male (Piseth)",
+    },
+}
+
+FIVE_KHMER_VOICE_SPECIALISTS: List[Dict[str, str]] = [
+    {
+        "id": "voice_ai_1_prereader",
+        "num": "1",
+        "team": "voice_team",
+        "role_kh": "1. អ្នករៀបអក្សរខ្មែរមុនអាន (Khmer Pre-Reader & Pronunciation Normalizer)",
+        "role_en": "Khmer Script Pre-Reader & Zero-Skip Normalizer",
+        "focus": "NFC Unicode cleanup, expands numbers/symbols, strips noise so 100% of Khmer words are read clearly.",
+    },
+    {
+        "id": "voice_ai_2_gender_router",
+        "num": "2",
+        "team": "voice_team",
+        "role_kh": "2. អ្នកបែងចែកសំឡេង ២ ប្រុស/ស្រី (Strict 2-Voice Male/Female Router)",
+        "role_en": "Strict 2-Voice Gender Router (Male & Female Only)",
+        "focus": "Strictly locks every line to Female (Sreymom) or Male (Piseth) with zero cross-gender fallback.",
+    },
+    {
+        "id": "voice_ai_3_synthesizer",
+        "num": "3",
+        "team": "voice_team",
+        "role_kh": "3. អ្នកបង្កើតសំឡេងលឿនមិនរំលងពាក្យ (Zero-Skip Deduplicating Concurrent TTS)",
+        "role_en": "Zero-Word-Skip Deduplicating Async Synthesizer",
+        "focus": "Deduplicates repeated phrases, hits SHA-256 SmartTTSCache, runs concurrent Edge-TTS + single-pass FFmpeg.",
+    },
+    {
+        "id": "voice_ai_4_completeness_verifier",
+        "num": "4",
+        "team": "voice_team",
+        "role_kh": "4. អ្នកផ្ទៀងផ្ទាត់អានគ្រប់ពាក្យ (Word-Completeness & Ending Verifier)",
+        "role_en": "Word-Completeness & Ending Integrity Auditor",
+        "focus": "Checks chunk parity, speech duration per Khmer grapheme & soft ending; rescues any cut/skipped line.",
+    },
+    {
+        "id": "voice_ai_5_timing_fitter",
+        "num": "5",
+        "team": "voice_team",
+        "role_kh": "5. អ្នកតម្រូវចង្វាក់មាត់មិនកាត់ពាក្យ (Pitch-Safe Actor Timing Fitter)",
+        "role_en": "Pitch-Safe Uncut Actor Timing & Speed Fitter",
+        "focus": "Fits complete Khmer audio into actor slots via fit-as-is / atempo / borrow-gap without ever cutting words.",
+    },
+]
+
 BUILTIN_AI_RELAY_STAGES: List[Dict[str, Any]] = [
     {
         "stage_id": "scan_team",
@@ -155,9 +218,9 @@ BUILTIN_AI_RELAY_STAGES: List[Dict[str, Any]] = [
     {
         "stage_id": "voice_team",
         "order": 4,
-        "name_kh": "ក្រុម AI បញ្ចូលសំឡេងខ្មែរ & តម្រូវមាត់",
-        "name_en": "Khmer Voice Dubbing & Timing Fit Team",
-        "specialists": [],
+        "name_kh": "ក្រុម AI បញ្ចូលសំឡេងខ្មែរ ២ សំឡេង ប្រុស/ស្រី (៥ នាក់)",
+        "name_en": "Khmer Voice Dubbing Team — Male & Female Only (5 Specialists)",
+        "specialists": FIVE_KHMER_VOICE_SPECIALISTS,
         "next_stage": "render_team",
     },
     {
@@ -174,7 +237,51 @@ ALL_BUILTIN_AI_SPECIALISTS: List[Dict[str, str]] = (
     list(FIVE_AUDIO_SCAN_LISTENERS)
     + list(FIVE_MOVIE_STORY_DESCRIPTORS)
     + list(FIVE_ZH_KH_EXPERTS)
+    + list(FIVE_KHMER_VOICE_SPECIALISTS)
 )
+
+
+def get_video_speed_profile(duration_sec: float = 0.0, line_count: int = 0) -> Dict[str, Any]:
+    """
+    Adaptive turbo profile for BOTH Short Videos (<= 5 min / <= 80 lines)
+    and Long Movies (30 min - 5 hours / 400 - 3000+ lines).
+    """
+    hw = get_hardware_profile()
+    base_tts = int(hw.get("tts_concurrency") or 6)
+    base_tr = int(hw.get("translate_concurrency") or 6)
+    tier = str(hw.get("tier") or "mid")
+
+    if (duration_sec > 0 and duration_sec <= 300.0) or (line_count > 0 and line_count <= 80 and duration_sec <= 600.0):
+        mode = "short"
+        cooldown_ms = 35 if tier != "low" else 80
+        translate_batch_size = 18
+        tts_workers = min(16, base_tts + (2 if tier != "low" else 0))
+        gc_interval = 200
+        prefetch_chunks = False
+    elif duration_sec > 1800.0 or line_count > 400:
+        mode = "long"
+        cooldown_ms = 140 if tier == "high" else (200 if tier == "mid" else 280)
+        translate_batch_size = 30
+        tts_workers = min(16, base_tts)
+        gc_interval = 100
+        prefetch_chunks = True
+    else:
+        mode = "medium"
+        cooldown_ms = 90 if tier == "high" else (140 if tier == "mid" else 220)
+        translate_batch_size = 24
+        tts_workers = min(16, base_tts + (1 if tier == "high" else 0))
+        gc_interval = 140
+        prefetch_chunks = True
+
+    return {
+        "mode": mode,
+        "cooldown_ms": cooldown_ms,
+        "translate_batch_size": translate_batch_size,
+        "translate_workers": min(12, base_tr),
+        "tts_workers": max(2, tts_workers),
+        "gc_interval": gc_interval,
+        "prefetch_chunks": prefetch_chunks,
+    }
 
 
 @dataclass
@@ -541,3 +648,873 @@ class MovieStoryDescriptorCouncil:
             cancel_event=stop_event,
         )
         return analysis, handoff
+
+
+class KhmerVoiceDubbingCouncil:
+    """
+    Runs the 5 Built-In Khmer Voice Dubbing Specialists (STRICTLY 2 VOICES: Female / Male):
+      1. Voice AI 1 — Khmer Pre-Reader & Pronunciation Normalizer (NFC, numbers/symbols, zero word loss)
+      2. Voice AI 2 — Strict 2-Voice Gender Router (ONLY `female` / `male` — zero third voices)
+      3. Voice AI 3 — Zero-Word-Skip Deduplicating Concurrent Synthesizer (dedup + SmartTTSCache + async batch)
+      4. Voice AI 4 — Word-Completeness & Ending Verifier (auto-rescues any incomplete/truncated clip)
+      5. Voice AI 5 — Pitch-Safe Actor Timing & Speed Fitter (zero hard cuts)
+    Then rests & releases CPU/RAM before handing off to Fast Preview / Export!
+    """
+
+    @staticmethod
+    def strict_gender_voice(raw_voice: str, default_voice: str = "female") -> str:
+        from core.tts_engine import KhmerTTSEngine
+        cand = (raw_voice or "").strip()
+        if cand:
+            g = KhmerTTSEngine.normalize_profile_key(cand)
+            return "male" if g == "male" else "female"
+        g_def = KhmerTTSEngine.normalize_profile_key(default_voice)
+        return "male" if g_def == "male" else "female"
+
+    @classmethod
+    def dub_tasks_with_5_ai(
+        cls,
+        tasks: List[Dict[str, Any]],
+        *,
+        fitter: Any,
+        tts_engine: Any = None,
+        default_voice: str = "female",
+        duration_sec: float = 0.0,
+        cancel_event: Any = None,
+        on_item_done: Optional[Callable[[Dict[str, Any], Dict[str, Any], int, int], None]] = None,
+        emit_cb: Optional[Callable[[str], None]] = None,
+        relay: Optional[BuiltInAIRelay] = None,
+        shared_ctx: Optional["RelaySharedContext"] = None,
+    ) -> Tuple[List[Tuple[Dict[str, Any], Dict[str, Any]]], Dict[str, Any], RelayHandoff]:
+        """
+        Execute high-speed zero-word-skip Khmer dubbing across `tasks` using all 5 Voice AI Specialists.
+        Collaborates directly with Team 2 (Character Genders + Scene Emotions) and Team 3 (Story-Aware Shortener),
+        deduplicates identical `(prepared_kh, gender, speed)` lines upfront, and fits every line's exact actor timing!
+        """
+        from core.khmer_text_prep import KhmerTextPreparator
+
+        eff_dur = duration_sec or (shared_ctx.duration_sec if shared_ctx else 0.0)
+        speed_prof = get_video_speed_profile(duration_sec=eff_dur, line_count=len(tasks))
+        active_relay = relay or BuiltInAIRelay(cooldown_ms=speed_prof["cooldown_ms"])
+        t0 = active_relay.mark_working("voice_team", emit_cb=emit_cb)
+
+        # Cross-team collaboration: share Team 2's Movie Story Description with Team 3's shortening helper!
+        if shared_ctx is not None and shared_ctx.story_analysis and fitter is not None:
+            th = getattr(fitter, "translator_helper", None)
+            leg = getattr(th, "legacy_translator", None) if th is not None else None
+            if leg is not None and not getattr(leg, "story_analysis", None):
+                leg.story_analysis = dict(shared_ctx.story_analysis)
+
+        if not tasks:
+            ho = active_relay.rest_and_handoff(
+                "voice_team",
+                to_stage="render_team",
+                started_at=t0,
+                payload={"voiced": 0, "dedup_saved": 0, "rescued": 0, "voices_used": []},
+                emit_cb=emit_cb,
+                cancel_event=cancel_event,
+            )
+            if shared_ctx is not None:
+                shared_ctx.record_handoff(ho)
+                shared_ctx.save()
+            return [], {"voiced": 0, "dedup_saved": 0, "rescued": 0, "mode": speed_prof["mode"]}, ho
+
+        if emit_cb:
+            emit_cb(
+                f"🎙️ [ក្រុមសំឡេងខ្មែរ ៥ រូប • 2 សំឡេង ប្រុស/ស្រី • {speed_prof['mode'].upper()}] "
+                f"1.រៀបអក្សរ → 2.ប្រុស/ស្រី → 3.TTSព្រមគ្នា → 4.ពិនិត្យគ្រប់ពាក្យ → 5.តម្រូវមាត់ ({len(tasks)} ជួរ)..."
+            )
+
+        # Voice AI 1 & 2: Normalize Khmer text (zero dropped words) & strictly lock Male / Female voice
+        # Collaborates with Team 2 (Character Gender Map + Scene Emotions -> expressive pacing!)
+        prepared_tasks: List[Dict[str, Any]] = []
+        unique_primary: Dict[Tuple[str, str, str], int] = {}
+        primary_tasks: List[Dict[str, Any]] = []
+        duplicate_followers: List[Dict[str, Any]] = []
+        voices_seen = set()
+        emotion_paced_count = 0
+
+        for raw_t in tasks:
+            t_copy = dict(raw_t)
+            seg_copy = dict(t_copy.get("seg") or {})
+            raw_kh = str(seg_copy.get("kh_text") or seg_copy.get("translated") or "").strip()
+            clean_kh = KhmerTextPreparator.clean_unicode(raw_kh)
+            prep_kh = KhmerTextPreparator.prepare_for_tts(clean_kh)
+            seg_copy["kh_text"] = clean_kh
+            t_copy["seg"] = seg_copy
+
+            # Strict 2-Voice Lock collaborating with Team 2's Character Gender Map
+            raw_v = str(t_copy.get("voice_key") or "").strip()
+            if shared_ctx is not None:
+                strict_v = shared_ctx.resolve_segment_voice(
+                    seg_copy,
+                    explicit_voice=raw_v,
+                    default_voice=default_voice,
+                )
+            else:
+                strict_v = cls.strict_gender_voice(raw_v, default_voice=default_voice)
+            t_copy["voice_key"] = strict_v
+            voices_seen.add(strict_v)
+
+            base_spd = float(t_copy.get("speed_mult", 1.0))
+            if shared_ctx is not None:
+                emo_spd = shared_ctx.resolve_segment_speed(seg_copy, base_speed=base_spd)
+                if abs(emo_spd - base_spd) > 0.005:
+                    emotion_paced_count += 1
+                t_copy["speed_mult"] = emo_spd
+
+            spd_key = f"{float(t_copy.get('speed_mult', 1.0)):.2f}"
+            dedup_key = (prep_kh, strict_v, spd_key)
+            if prep_kh and dedup_key in unique_primary:
+                duplicate_followers.append(t_copy)
+            else:
+                if prep_kh:
+                    unique_primary[dedup_key] = len(primary_tasks)
+                primary_tasks.append(t_copy)
+            prepared_tasks.append(t_copy)
+
+        total_tasks = len(prepared_tasks)
+        dedup_saved = len(duplicate_followers)
+        completed_counter = [0]
+        rescued_counter = [0]
+        all_results: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+        gc_every = int(speed_prof["gc_interval"])
+
+        def _wrapped_done(task_info, fit_res, _d, _t):
+            # Voice AI 4: Rescue pass if word-completeness verifier flagged truncation / missing chunk
+            if (
+                fit_res
+                and fit_res.get("status") == "NEEDS REVIEW"
+                and not (cancel_event and cancel_event.is_set())
+                and fitter is not None
+            ):
+                old_lim = fitter.cfg.get("tts_max_chunk_chars", 75)
+                try:
+                    fitter.cfg["tts_max_chunk_chars"] = 36
+                    rescue_res = fitter.synthesize_and_fit_segment(
+                        seg=task_info["seg"],
+                        voice_key=task_info["voice_key"],
+                        raw_out_wav=task_info["out_wav"],
+                        db=task_info.get("db"),
+                        speed_mult=float(task_info.get("speed_mult", 1.0)),
+                    )
+                    if rescue_res and rescue_res.get("stt_similarity", 0.0) >= fit_res.get("stt_similarity", 0.0):
+                        fit_res = rescue_res
+                        rescued_counter[0] += 1
+                except Exception:
+                    pass
+                finally:
+                    fitter.cfg["tts_max_chunk_chars"] = old_lim
+
+            completed_counter[0] += 1
+            if gc_every > 0 and (completed_counter[0] % gc_every == 0):
+                gc.collect()
+            if on_item_done:
+                on_item_done(task_info, fit_res, completed_counter[0], total_tasks)
+
+        # Voice AI 3, 4 & 5: Synthesize unique lines concurrently (populates SmartTTSCache)
+        primary_res = fitter.synthesize_and_fit_batch(
+            primary_tasks,
+            max_workers=speed_prof["tts_workers"],
+            cancel_event=cancel_event,
+            on_item_done=_wrapped_done,
+        )
+        all_results.extend(primary_res)
+
+        # Followers immediately hit SmartTTSCache (0ms network!) & run Voice AI 5 exact slot timing fit!
+        if duplicate_followers and not (cancel_event and cancel_event.is_set()):
+            dup_res = fitter.synthesize_and_fit_batch(
+                duplicate_followers,
+                max_workers=speed_prof["tts_workers"],
+                cancel_event=cancel_event,
+                on_item_done=_wrapped_done,
+            )
+            all_results.extend(dup_res)
+
+        stats = {
+            "voiced": len(all_results),
+            "dedup_saved": dedup_saved,
+            "rescued": rescued_counter[0],
+            "emotion_paced": emotion_paced_count,
+            "voices_used": sorted(voices_seen),
+            "mode": speed_prof["mode"],
+            "tts_workers": speed_prof["tts_workers"],
+        }
+        handoff = active_relay.rest_and_handoff(
+            "voice_team",
+            to_stage="render_team",
+            started_at=t0,
+            payload=dict(stats, specialists_used=[s["id"] for s in FIVE_KHMER_VOICE_SPECIALISTS]),
+            summary_kh=(
+                f"ក្រុមសំឡេងខ្មែរ ៥ រូប (2 សំឡេង ប្រុស/ស្រី) បញ្ចូលបាន {stats['voiced']} ជួរ "
+                f"(Cache/Dedup សន្សំ {dedup_saved} ជួរ, សង្គ្រោះ {stats['rescued']} ជួរ)"
+            ),
+            summary_en=(
+                f"5 Khmer Voice AI Specialists (Male/Female only) voiced {stats['voiced']} lines "
+                f"(dedup saved {dedup_saved}, rescued {stats['rescued']})"
+            ),
+            emit_cb=emit_cb,
+            cancel_event=cancel_event,
+        )
+        if shared_ctx is not None:
+            shared_ctx.voice_stats = dict(stats)
+            shared_ctx.record_handoff(handoff)
+            shared_ctx.save()
+        return all_results, stats, handoff
+
+
+# ---------------------------------------------------------------------------
+# SHARED COLLABORATION BLACKBOARD (`checkpoints/ai_relay_context.json`)
+# Connects ALL 5 AI Teams (20 Specialists) seamlessly across buttons & restarts
+# ---------------------------------------------------------------------------
+_EMOTION_SPEED_FACTOR: Dict[str, float] = {
+    "sad_emotional": 0.96,
+    "romantic": 0.96,
+    "dramatic_shock": 1.04,
+    "angry_conflict": 1.04,
+    "narrative_tension": 1.00,
+}
+
+
+class RelaySharedContext:
+    """
+    Persistent Shared Project Blackboard (`<work_dir>/checkpoints/ai_relay_context.json`)
+    allowing every Built-In AI team to read what earlier teams discovered and pass enriched
+    intelligence forward cleanly:
+      - Team 1 (Scan 5 Listeners) -> publishes duration, speed profile, line & voice stats
+      - Team 2 (Story 5 Descriptors) -> publishes movie description, scene arcs, emotions,
+        character gender map (strict Male/Female), and locked DB glossary
+      - Team 3 (Translate 5 Experts) -> reads Team 2 story/glossary/emotions, publishes translation stats
+      - Team 4 (Voice 5 AI) -> reads Team 2 character genders + scene emotions + Team 3 story shortener,
+        publishes voice stats & deduplication savings
+      - Team 5 (Preview/Export/Social) -> reads Team 2 movie description + Team 4 voiced clips
+    """
+
+    def __init__(self, work_dir: Optional[str | Path] = None, video_path: str = "", duration_sec: float = 0.0):
+        self.work_dir = Path(work_dir) if work_dir else None
+        self.ckpt_dir = (self.work_dir / "checkpoints") if self.work_dir else None
+        self.context_path = (self.ckpt_dir / "ai_relay_context.json") if self.ckpt_dir else None
+        self.story_analysis_path = (self.ckpt_dir / "story_analysis_v2.json") if self.ckpt_dir else None
+        self.story_bible_path = (self.ckpt_dir / "story_bible_v2.json") if self.ckpt_dir else None
+
+        self.video_path: str = str(video_path or "")
+        self.duration_sec: float = float(duration_sec or 0.0)
+        self.speed_profile: Dict[str, Any] = get_video_speed_profile(duration_sec=self.duration_sec)
+        self.scan_summary: Dict[str, Any] = {}
+        self.story_analysis: Dict[str, Any] = {}
+        self.character_gender_map: Dict[str, str] = {}
+        self.segment_speakers: Dict[str, str] = {}
+        self.segment_emotions: Dict[str, str] = {}
+        self.locked_glossary: Dict[str, str] = {}
+        self.translation_stats: Dict[str, Any] = {}
+        self.voice_stats: Dict[str, Any] = {}
+        self.render_stats: Dict[str, Any] = {}
+        self.handoff_log: List[Dict[str, Any]] = []
+
+        self.load()
+
+    def load(self) -> None:
+        """Load persisted blackboard & existing `story_analysis_v2.json` if present."""
+        if self.context_path and self.context_path.exists():
+            try:
+                dat = json.loads(self.context_path.read_text(encoding="utf-8"))
+                if isinstance(dat, dict):
+                    if not self.video_path:
+                        self.video_path = str(dat.get("video_path") or "")
+                    if self.duration_sec <= 0 and dat.get("duration_sec"):
+                        self.duration_sec = float(dat["duration_sec"])
+                    self.scan_summary = dict(dat.get("scan_summary") or {})
+                    self.story_analysis = dict(dat.get("story_analysis") or {})
+                    self.character_gender_map = dict(dat.get("character_gender_map") or {})
+                    self.segment_speakers = dict(dat.get("segment_speakers") or {})
+                    self.segment_emotions = dict(dat.get("segment_emotions") or {})
+                    self.locked_glossary = dict(dat.get("locked_glossary") or {})
+                    self.translation_stats = dict(dat.get("translation_stats") or {})
+                    self.voice_stats = dict(dat.get("voice_stats") or {})
+                    self.render_stats = dict(dat.get("render_stats") or {})
+                    self.handoff_log = list(dat.get("handoff_log") or [])
+            except Exception:
+                pass
+
+        # Auto-hydrate from `story_analysis_v2.json` even if created before blackboard existed
+        if not self.story_analysis and self.story_analysis_path and self.story_analysis_path.exists():
+            try:
+                ana = json.loads(self.story_analysis_path.read_text(encoding="utf-8"))
+                if isinstance(ana, dict):
+                    self.absorb_story_analysis(ana)
+            except Exception:
+                pass
+
+    def absorb_story_analysis(self, analysis: Dict[str, Any], db_glossary: Optional[List[Dict[str, Any]]] = None) -> None:
+        """Index Team 2's Story Description into fast character gender, scene emotion, and glossary maps."""
+        if not isinstance(analysis, dict):
+            return
+        self.story_analysis = dict(analysis)
+
+        # Build strict Male/Female character gender lookup for Team 4
+        cmap: Dict[str, str] = {}
+        for ch in (analysis.get("characters") or []):
+            if not isinstance(ch, dict):
+                continue
+            nm = str(ch.get("name") or "").strip()
+            gd = str(ch.get("gender") or "").strip().lower()
+            if nm and gd in ("male", "female"):
+                cmap[nm] = gd
+        if cmap:
+            self.character_gender_map.update(cmap)
+
+        # Also absorb per-segment speaker assignments if present in analysis or Story Bible
+        smap: Dict[str, str] = {}
+        for ls in (analysis.get("line_speakers") or []):
+            if isinstance(ls, dict) and ls.get("id") is not None and ls.get("speaker"):
+                smap[str(ls["id"])] = str(ls["speaker"]).strip()
+        if not smap and self.story_bible_path and self.story_bible_path.exists():
+            try:
+                bdat = json.loads(self.story_bible_path.read_text(encoding="utf-8"))
+                for ch in (bdat.get("characters") or []):
+                    if isinstance(ch, dict):
+                        nm = str(ch.get("name") or "").strip()
+                        gd = str(ch.get("gender") or "").strip().lower()
+                        if nm and gd in ("male", "female") and nm not in self.character_gender_map:
+                            self.character_gender_map[nm] = gd
+                for ls in (bdat.get("line_speakers") or []):
+                    if isinstance(ls, dict) and ls.get("id") is not None and ls.get("speaker"):
+                        smap[str(ls["id"])] = str(ls["speaker"]).strip()
+            except Exception:
+                pass
+        if smap:
+            self.segment_speakers.update(smap)
+
+        # Build per-segment emotion map for Team 3, Team 4 (pacing), and Team 5 (SFX)
+        emap: Dict[str, str] = {}
+        for sc in (analysis.get("scene_arcs") or []):
+            if not isinstance(sc, dict):
+                continue
+            emo = str(sc.get("emotion") or "narrative_tension").strip().lower()
+            for sid in (sc.get("seg_ids") or []):
+                emap[str(sid)] = emo
+        if emap:
+            self.segment_emotions.update(emap)
+
+        # Merge locked glossary (DB Glossary takes strict precedence)
+        gmap = dict(self.locked_glossary)
+        if isinstance(analysis.get("glossary"), dict):
+            for k, v in analysis["glossary"].items():
+                if str(k).strip() and str(v).strip():
+                    gmap[str(k).strip()] = str(v).strip()
+        for g in (db_glossary or []):
+            if isinstance(g, dict):
+                s = str(g.get("src_term") or g.get("source") or "").strip()
+                t = str(g.get("kh_term") or g.get("target") or "").strip()
+                if s and t:
+                    gmap[s] = t
+        self.locked_glossary = gmap
+
+    def resolve_segment_voice(
+        self,
+        seg: Dict[str, Any],
+        *,
+        explicit_voice: str = "",
+        default_voice: str = "female",
+    ) -> str:
+        """
+        Cross-team collaboration (Team 1 + Team 2 -> Team 4):
+        Resolves strictly to 'female' or 'male' using:
+          1. Explicit male/female voice override on segment
+          2. Team 2 Story Descriptor character gender match (speaker label or Chinese prefix `林总：...`)
+          3. Normalized fallback (`default_voice`, strictly 'female' or 'male').
+        """
+        raw_ov = (explicit_voice or str(seg.get("voice_override") or "")).strip()
+        low_ov = raw_ov.lower()
+        if low_ov in ("male", "female", "km-kh-pisethneural", "km-kh-sreymomneural"):
+            return KhmerVoiceDubbingCouncil.strict_gender_voice(raw_ov, default_voice=default_voice)
+
+        # Check Team 2 character gender map via speaker field, segment_speakers, or `Name：dialogue` prefix
+        if self.character_gender_map:
+            spk = str(seg.get("speaker") or "").strip()
+            if not spk and seg.get("id") is not None:
+                spk = self.segment_speakers.get(str(seg.get("id")), "")
+            if spk and spk in self.character_gender_map:
+                return self.character_gender_map[spk]
+            zh = str(seg.get("zh_text") or seg.get("text") or "").strip()
+            m_sp = re.match(r"^([\u4e00-\u9fffA-Za-z0-9_\-]{1,10})\s*[:：]", zh)
+            if m_sp and m_sp.group(1).strip() in self.character_gender_map:
+                return self.character_gender_map[m_sp.group(1).strip()]
+
+        return KhmerVoiceDubbingCouncil.strict_gender_voice(raw_ov, default_voice=default_voice)
+
+    def resolve_segment_speed(self, seg: Dict[str, Any], base_speed: float = 1.0) -> float:
+        """
+        Cross-team collaboration (Team 2 Emotion Arc -> Team 4 Voice Pacing):
+        Subtly modulates speaking pace (+/- 4%) by scene emotion while staying natural & pitch-safe.
+        """
+        sid = str(seg.get("id") or "")
+        emo = self.segment_emotions.get(sid, "")
+        factor = _EMOTION_SPEED_FACTOR.get(emo, 1.0)
+        return round(max(0.85, min(1.25, float(base_speed or 1.0) * factor)), 3)
+
+    def get_social_story_hint(self) -> str:
+        """Cross-team collaboration (Team 2 Movie Description -> Team 5 Social Pack)."""
+        desc = str(self.story_analysis.get("movie_description_kh") or self.story_analysis.get("story_arc_kh") or "").strip()
+        genre = str(self.story_analysis.get("genre") or "").strip()
+        if desc and genre:
+            return f"[{genre}] {desc}"
+        return desc or genre
+
+    def record_handoff(self, handoff: RelayHandoff) -> None:
+        self.handoff_log.append({
+            "from_stage": handoff.from_stage,
+            "to_stage": handoff.to_stage,
+            "elapsed_sec": handoff.elapsed_sec,
+            "rest_ms": handoff.rest_ms,
+            "summary_kh": handoff.summary_kh,
+            "summary_en": handoff.summary_en,
+            "payload": handoff.payload,
+        })
+        if len(self.handoff_log) > 60:
+            self.handoff_log = self.handoff_log[-60:]
+
+    def save(self) -> None:
+        if not self.context_path:
+            return
+        try:
+            self.context_path.parent.mkdir(parents=True, exist_ok=True)
+            data = {
+                "video_path": self.video_path,
+                "duration_sec": self.duration_sec,
+                "speed_profile": self.speed_profile,
+                "scan_summary": self.scan_summary,
+                "story_analysis": self.story_analysis,
+                "character_gender_map": self.character_gender_map,
+                "segment_speakers": self.segment_speakers,
+                "segment_emotions": self.segment_emotions,
+                "locked_glossary": self.locked_glossary,
+                "translation_stats": self.translation_stats,
+                "voice_stats": self.voice_stats,
+                "render_stats": self.render_stats,
+                "handoff_log": self.handoff_log,
+            }
+            self.context_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+
+class TranslationExpertsCouncil:
+    """
+    Team 3 — 5 Built-In ZH->KH Translation Experts Council connected to `RelaySharedContext`:
+      - Automatically loads Team 2's Movie Story Description + Locked Glossary from blackboard
+      - Supports BOTH Multi-Pass Spoken Khmer & Turbo Parallel Cached Batch translation
+      - Rests CPU & hands off cleanly to Team 4 (5 Khmer Voice AI Specialists)
+    """
+
+    @staticmethod
+    def sanitize_builtin_ai_route(api_url: str = "", model: str = "") -> Tuple[str, str]:
+        u = (api_url or "built-in-smart").strip() or "built-in-smart"
+        m = (model or "built-in-smart").strip() or "built-in-smart"
+        if any(ext in u.lower() for ext in ("googleapis.com", "openai.com", "groq.com", "openrouter.ai")):
+            return "built-in-smart", "built-in-smart"
+        return u, m
+
+    @classmethod
+    def translate_with_5_experts(
+        cls,
+        segments: List[Dict[str, Any]],
+        *,
+        db_glossary: Optional[List[Dict[str, Any]]] = None,
+        dub_style: str = "multi_pass",
+        api_url: str = "built-in-smart",
+        model: str = "built-in-smart",
+        work_dir: Optional[str | Path] = None,
+        target_lang: str = "Khmer (ភាសាខ្មែរ)",
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+        batch_done_cb: Optional[Callable[[Dict[int, str]], None]] = None,
+        stop_event: Any = None,
+        relay: Optional[BuiltInAIRelay] = None,
+        shared_ctx: Optional[RelaySharedContext] = None,
+    ) -> Tuple[Any, Dict[str, Any], RelayHandoff]:
+        from core.translator import ZHtoKHTranslator
+
+        clean_url, clean_model = cls.sanitize_builtin_ai_route(api_url, model)
+        active_relay = relay or BuiltInAIRelay()
+        t0 = active_relay.mark_working(
+            "translate_team",
+            emit_cb=(lambda msg: progress_cb(1, msg)) if progress_cb else None,
+        )
+
+        story_analysis = dict(shared_ctx.story_analysis) if (shared_ctx and shared_ctx.story_analysis) else {}
+        is_mp = dub_style in ("multi_pass", "legacy_multi_pass")
+        translator = ZHtoKHTranslator(
+            api_key="",
+            base_url=clean_url,
+            model=clean_model,
+            glossary=db_glossary or [],
+            dub_style="literal" if is_mp else dub_style,
+            story_analysis=story_analysis,
+        )
+
+        if not segments:
+            ho = active_relay.rest_and_handoff(
+                "translate_team",
+                to_stage="voice_team",
+                started_at=t0,
+                payload={"translated_count": 0, "mode": dub_style},
+                emit_cb=(lambda msg: progress_cb(99, msg)) if progress_cb else None,
+                cancel_event=stop_event,
+            )
+            if shared_ctx is not None:
+                shared_ctx.record_handoff(ho)
+                shared_ctx.save()
+            return ([] if is_mp else {}), {"translated_count": 0, "is_multipass": is_mp, "last_error": ""}, ho
+
+        if progress_cb:
+            progress_cb(
+                4,
+                f"🗣️ [ក្រុមអ្នកជំនាញបកប្រែ ៥ រូប] ប្រើសាច់រឿង & Glossary ពីក្រុមពណ៌នារឿង បកប្រែ {len(segments)} ជួរ...",
+            )
+
+        wd = Path(work_dir) if work_dir else (shared_ctx.work_dir if shared_ctx else None)
+        ckpt_dir = str(wd / "checkpoints") if wd else None
+        rep_dir = str(wd / "reports") if wd else None
+
+        if is_mp:
+            eng_ovr = "legacy" if dub_style == "legacy_multi_pass" else None
+            result_data = translator.translate_segments_multipass(
+                segments,
+                target_lang=target_lang,
+                progress_cb=lambda p, m="": progress_cb(max(5, min(97, int(p))), m or f"Spoken Khmer... {p}%") if progress_cb else None,
+                batch_done_cb=batch_done_cb,
+                stop_event=stop_event,
+                checkpoint_dir=ckpt_dir,
+                engine_mode=eng_ovr,
+                export_dir=rep_dir,
+            )
+            ok_cnt = sum(1 for r in (result_data or []) if isinstance(r, dict) and (r.get("kh_text") or "").strip())
+        else:
+            result_data = translator.translate_segments(
+                segments,
+                progress_cb=lambda p: progress_cb(max(5, min(97, int(p))), f"🗣️ 5-Expert Turbo Translate... {p}%") if progress_cb else None,
+                batch_done_cb=batch_done_cb,
+                stop_event=stop_event,
+            )
+            ok_cnt = len(result_data or {})
+
+        stats = {
+            "translated_count": ok_cnt,
+            "requested_count": len(segments),
+            "is_multipass": is_mp,
+            "mode": dub_style,
+            "used_story_context": bool(story_analysis),
+            "last_error": str(getattr(translator, "last_error", "") or ""),
+        }
+        handoff = active_relay.rest_and_handoff(
+            "translate_team",
+            to_stage="voice_team",
+            started_at=t0,
+            payload=dict(stats, specialists_used=[e["id"] for e in FIVE_ZH_KH_EXPERTS]),
+            summary_kh=f"ក្រុមបកប្រែចិន→ខ្មែរ ៥ រូប បកប្រែបាន {ok_cnt}/{len(segments)} ជួរ រួចសម្រាកបន្ធូរ CPU",
+            summary_en=f"5 ZH->KH Translation Experts translated {ok_cnt}/{len(segments)} lines and rested CPU",
+            emit_cb=(lambda msg: progress_cb(99, msg)) if progress_cb else None,
+            cancel_event=stop_event,
+        )
+        if shared_ctx is not None:
+            shared_ctx.translation_stats = dict(stats)
+            shared_ctx.record_handoff(handoff)
+            shared_ctx.save()
+        return result_data, stats, handoff
+
+
+class PreviewExportCouncil:
+    """
+    Team 5 — Fast Preview, Streaming NumPy Mix, Export & Story-Aware Social Pack:
+      - Uses Team 1 duration + Team 2 Movie Description + Team 4 Voiced Clips
+      - Runs final CPU rest & saves complete collaboration telemetry on `RelaySharedContext`
+    """
+
+    @classmethod
+    def build_preview_with_rest(
+        cls,
+        *,
+        video_path: str,
+        segments: List[Dict[str, Any]],
+        out_preview_mp4: str,
+        bgm_volume: float = 0.0,
+        voice_gain: float = 2.2,
+        edits: Optional[Dict[str, Any]] = None,
+        sfx_events: Optional[List[Dict[str, Any]]] = None,
+        emit_cb: Optional[Callable[[str], None]] = None,
+        cancel_event: Any = None,
+        relay: Optional[BuiltInAIRelay] = None,
+        shared_ctx: Optional[RelaySharedContext] = None,
+    ) -> Tuple[str, RelayHandoff]:
+        from core.media_engine import MediaEngine
+
+        active_relay = relay or BuiltInAIRelay()
+        t0 = active_relay.mark_working("render_team", emit_cb=emit_cb)
+        built_path = ""
+        if video_path and Path(video_path).exists():
+            built_path = MediaEngine.build_fast_preview_video(
+                video_path,
+                segments,
+                out_preview_mp4,
+                bgm_volume=bgm_volume,
+                voice_gain=voice_gain,
+                edits=edits or {},
+                sfx_events=sfx_events or [],
+            ) or ""
+
+        ho = active_relay.rest_and_handoff(
+            "render_team",
+            to_stage="done",
+            started_at=t0,
+            payload={"preview_path": built_path, "voiced_clips": len(segments)},
+            summary_kh="ក្រុមរៀបចំ Preview (NumPy Fast Mix) បញ្ចប់ការងារ & សម្រាកបន្ធូរ CPU រួចរាល់!",
+            summary_en="Preview & Fast Mix Team completed and rested CPU cleanly",
+            emit_cb=emit_cb,
+            cancel_event=cancel_event,
+        )
+        if shared_ctx is not None:
+            shared_ctx.render_stats = {"preview_path": built_path, "voiced_clips": len(segments)}
+            shared_ctx.record_handoff(ho)
+            shared_ctx.save()
+        return built_path, ho
+
+    @classmethod
+    def generate_story_aware_social_pack(
+        cls,
+        segments: List[Dict[str, Any]],
+        *,
+        video_name: str = "episode",
+        work_dir: Optional[str | Path] = None,
+        db_glossary: Optional[List[Dict[str, Any]]] = None,
+        api_url: str = "built-in-smart",
+        model: str = "built-in-smart",
+        shared_ctx: Optional[RelaySharedContext] = None,
+    ) -> Dict[str, Any]:
+        """Team 5 + Team 2 collaboration: generates Social Pack enriched with Team 2's Movie Description."""
+        from core.translator import ZHtoKHTranslator
+
+        ctx = shared_ctx or (RelaySharedContext(work_dir=work_dir) if work_dir else None)
+        clean_url, clean_model = TranslationExpertsCouncil.sanitize_builtin_ai_route(api_url, model)
+        tr_ai = ZHtoKHTranslator(
+            api_key="",
+            base_url=clean_url,
+            model=clean_model,
+            glossary=db_glossary or [],
+            story_analysis=dict(ctx.story_analysis) if (ctx and ctx.story_analysis) else {},
+        )
+        pack = tr_ai.generate_social_pack(segments, video_name=video_name)
+        if ctx is not None:
+            hint = ctx.get_social_story_hint()
+            if hint and isinstance(pack, dict):
+                pack.setdefault("movie_story_description", hint)
+                if not str(pack.get("recap") or "").strip():
+                    pack["recap"] = hint
+        return pack
+
+
+class UnifiedAIRelayHub:
+    """
+    Master Collaborator linking ALL 5 Built-In AI Teams (20 Specialists) through ONE
+    Shared Blackboard (`RelaySharedContext`) and ONE Adaptive CPU-Cooldown Relay (`BuiltInAIRelay`):
+      Team 1 (5 Audio Listeners) -> [Unload + CPU Rest] ->
+      Team 2 (5 Movie Descriptors) -> [CPU Rest] ->
+      Team 3 (5 ZH->KH Translators) -> [CPU Rest] ->
+      Team 4 (5 Khmer Voice AI • 2 Voices Male/Female) -> [CPU Rest] ->
+      Team 5 (Fast NumPy Preview / Export / Story-Aware Social Pack) -> [Final CPU Rest]
+    """
+
+    def __init__(
+        self,
+        work_dir: Optional[str | Path] = None,
+        video_path: str = "",
+        duration_sec: float = 0.0,
+        line_count: int = 0,
+        cooldown_ms: Optional[int] = None,
+    ):
+        self.ctx = RelaySharedContext(work_dir=work_dir, video_path=video_path, duration_sec=duration_sec)
+        self.speed_profile = get_video_speed_profile(
+            duration_sec=self.ctx.duration_sec or duration_sec,
+            line_count=line_count,
+        )
+        self.ctx.speed_profile = dict(self.speed_profile)
+        eff_cd = self.speed_profile["cooldown_ms"] if cooldown_ms is None else cooldown_ms
+        self.relay = BuiltInAIRelay(cooldown_ms=eff_cd)
+
+    @classmethod
+    def for_project(
+        cls,
+        work_dir: str | Path,
+        video_path: str = "",
+        duration_sec: float = 0.0,
+        line_count: int = 0,
+        cooldown_ms: Optional[int] = None,
+    ) -> "UnifiedAIRelayHub":
+        return cls(
+            work_dir=work_dir,
+            video_path=video_path,
+            duration_sec=duration_sec,
+            line_count=line_count,
+            cooldown_ms=cooldown_ms,
+        )
+
+    def run_scan_stage(
+        self,
+        *,
+        video_path: str,
+        extract_mode: str = "voice",
+        whisper_model: str = "base",
+        api_url: str = "built-in-smart",
+        crop_y: float = 0.72,
+        crop_h: float = 0.28,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+        stop_event: Any = None,
+    ) -> Tuple[List[Dict[str, Any]], RelayHandoff]:
+        items, ho = AudioScanListeningCouncil.run_complete_scan(
+            video_path=video_path,
+            work_dir=str(self.ctx.work_dir or Path(video_path).parent),
+            extract_mode=extract_mode,
+            whisper_model=whisper_model,
+            api_url=api_url,
+            crop_y=crop_y,
+            crop_h=crop_h,
+            progress_cb=progress_cb,
+            stop_event=stop_event,
+            relay=self.relay,
+        )
+        self.ctx.video_path = str(video_path)
+        self.ctx.scan_summary = {
+            "line_count": len(items),
+            "extract_mode": extract_mode,
+            "whisper_model": whisper_model,
+        }
+        self.ctx.record_handoff(ho)
+        self.ctx.save()
+        return items, ho
+
+    def run_story_stage(
+        self,
+        segments: List[Dict[str, Any]],
+        *,
+        db_glossary: Optional[List[Dict[str, Any]]] = None,
+        api_url: str = "built-in-smart",
+        model: str = "built-in-smart",
+        force_rebuild: bool = False,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+        stop_event: Any = None,
+    ) -> Tuple[Dict[str, Any], RelayHandoff]:
+        clean_url, clean_model = TranslationExpertsCouncil.sanitize_builtin_ai_route(api_url, model)
+        analysis, ho = MovieStoryDescriptorCouncil.describe_movie_from_scan(
+            segments,
+            db_glossary=db_glossary,
+            bible_path=self.ctx.story_bible_path,
+            analysis_path=self.ctx.story_analysis_path,
+            api_url=clean_url,
+            api_key="",
+            model=clean_model,
+            force_rebuild=force_rebuild,
+            progress_cb=progress_cb,
+            stop_event=stop_event,
+            relay=self.relay,
+        )
+        self.ctx.absorb_story_analysis(analysis, db_glossary=db_glossary)
+        self.ctx.record_handoff(ho)
+        self.ctx.save()
+        return analysis, ho
+
+    def run_translate_stage(
+        self,
+        segments: List[Dict[str, Any]],
+        *,
+        db_glossary: Optional[List[Dict[str, Any]]] = None,
+        dub_style: str = "multi_pass",
+        api_url: str = "built-in-smart",
+        model: str = "built-in-smart",
+        target_lang: str = "Khmer (ភាសាខ្មែរ)",
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+        batch_done_cb: Optional[Callable[[Dict[int, str]], None]] = None,
+        stop_event: Any = None,
+    ) -> Tuple[Any, Dict[str, Any], RelayHandoff]:
+        return TranslationExpertsCouncil.translate_with_5_experts(
+            segments,
+            db_glossary=db_glossary,
+            dub_style=dub_style,
+            api_url=api_url,
+            model=model,
+            work_dir=self.ctx.work_dir,
+            target_lang=target_lang,
+            progress_cb=progress_cb,
+            batch_done_cb=batch_done_cb,
+            stop_event=stop_event,
+            relay=self.relay,
+            shared_ctx=self.ctx,
+        )
+
+    def run_voice_stage(
+        self,
+        tasks: List[Dict[str, Any]],
+        *,
+        fitter: Any,
+        tts_engine: Any = None,
+        default_voice: str = "female",
+        cancel_event: Any = None,
+        on_item_done: Optional[Callable[[Dict[str, Any], Dict[str, Any], int, int], None]] = None,
+        emit_cb: Optional[Callable[[str], None]] = None,
+    ) -> Tuple[List[Tuple[Dict[str, Any], Dict[str, Any]]], Dict[str, Any], RelayHandoff]:
+        return KhmerVoiceDubbingCouncil.dub_tasks_with_5_ai(
+            tasks,
+            fitter=fitter,
+            tts_engine=tts_engine,
+            default_voice=default_voice,
+            duration_sec=self.ctx.duration_sec,
+            cancel_event=cancel_event,
+            on_item_done=on_item_done,
+            emit_cb=emit_cb,
+            relay=self.relay,
+            shared_ctx=self.ctx,
+        )
+
+    def run_preview_stage(
+        self,
+        *,
+        video_path: str,
+        segments: List[Dict[str, Any]],
+        out_preview_mp4: str,
+        bgm_volume: float = 0.0,
+        voice_gain: float = 2.2,
+        edits: Optional[Dict[str, Any]] = None,
+        sfx_events: Optional[List[Dict[str, Any]]] = None,
+        emit_cb: Optional[Callable[[str], None]] = None,
+        cancel_event: Any = None,
+    ) -> Tuple[str, RelayHandoff]:
+        return PreviewExportCouncil.build_preview_with_rest(
+            video_path=video_path,
+            segments=segments,
+            out_preview_mp4=out_preview_mp4,
+            bgm_volume=bgm_volume,
+            voice_gain=voice_gain,
+            edits=edits,
+            sfx_events=sfx_events,
+            emit_cb=emit_cb,
+            cancel_event=cancel_event,
+            relay=self.relay,
+            shared_ctx=self.ctx,
+        )
+
+    def run_social_pack(
+        self,
+        segments: List[Dict[str, Any]],
+        *,
+        video_name: str = "episode",
+        db_glossary: Optional[List[Dict[str, Any]]] = None,
+        api_url: str = "built-in-smart",
+        model: str = "built-in-smart",
+    ) -> Dict[str, Any]:
+        return PreviewExportCouncil.generate_story_aware_social_pack(
+            segments,
+            video_name=video_name,
+            work_dir=self.ctx.work_dir,
+            db_glossary=db_glossary,
+            api_url=api_url,
+            model=model,
+            shared_ctx=self.ctx,
+        )

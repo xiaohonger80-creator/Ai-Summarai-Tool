@@ -149,13 +149,14 @@ class InspectorTabs(QTabWidget):
 
         layout.addWidget(grp_tr)
 
-        grp_experts = QGroupBox("⚡ 15 Built-In AI Specialists Relay (10x Speed + CPU Rest)")
+        grp_experts = QGroupBox("⚡ 20 Built-In AI Specialists Relay (Short & Long Movies • CPU Rest)")
         exp_lay = QVBoxLayout(grp_experts)
         exp_lay.setSpacing(3)
         lbl_exp = QLabel(
-            "🎧 1. ក្រុមស្តាប់សំឡេងភាពយន្ត ៥ រូប (00:00→End): ទាញសំឡេង • VADខ្សឹប • Whisper • សង្គ្រោះឃ្លា • ញែកភេទ → 😴 សម្រាកបន្ធូរ CPU\n"
-            "🎬 2. ក្រុមពណ៌នាសាច់រឿងភាពយន្ត ៥ រូប: ប្រភេទរឿង • តួអង្គ&សព្វនាម • ផ្គុំឈុតរឿង • អារម្មណ៍ • ចាក់សោ Glossary → 😴 សម្រាកបន្ធូរ CPU\n"
-            "🗣️ 3. ក្រុមបកប្រែចិន→ខ្មែរ ៥ រូប: ពាក្យបង្កប់ន័យ • Glossary Lock • ខ្មែរធម្មជាតិ • ចង្វាក់មាត់ • QA → 😴 សម្រាក → 🎙️ Voice & Export"
+            "🎧 1. ក្រុមស្តាប់សំឡេងភាពយន្ត ៥ រូប (00:00→End): ទាញសំឡេង • VADខ្សឹប • Whisper • សង្គ្រោះឃ្លា • ញែកភេទ → 😴 សម្រាក CPU\n"
+            "🎬 2. ក្រុមពណ៌នាសាច់រឿង ៥ រូប: ប្រភេទរឿង • តួអង្គ&សព្វនាម • ផ្គុំឈុតរឿង • អារម្មណ៍ • ចាក់សោ Glossary → 😴 សម្រាក CPU\n"
+            "🗣️ 3. ក្រុមបកប្រែចិន→ខ្មែរ ៥ រូប: អត្ថន័យបង្កប់ • Glossary Lock • ខ្មែរធម្មជាតិ • ចង្វាក់មាត់ • QA → 😴 សម្រាក CPU\n"
+            "🎙️ 4. ក្រុមសំឡេងខ្មែរ ៥ រូប (2 សំឡេង ប្រុស/ស្រី តែប៉ុណ្ណោះ): រៀបអក្សរ • ប្រុស/ស្រី • TTSមិនរំលងពាក្យ • ផ្ទៀងគ្រប់ពាក្យ • តម្រូវមាត់ → 🚀 Mix NumPy & Export"
         )
         lbl_exp.setWordWrap(True)
         lbl_exp.setStyleSheet("color: #94A3B8; font-size: 10.5px;")

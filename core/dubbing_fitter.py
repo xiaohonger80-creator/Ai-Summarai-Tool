@@ -442,6 +442,9 @@ class DubbingFitter:
         if self.tts_engine is None:
             from core.tts_engine import KhmerTTSEngine
             self.tts_engine = KhmerTTSEngine()
+        from core.tts_engine import KhmerTTSEngine as _KTE
+        # Strictly enforce ONLY 2 dubbing voices: Male (Piseth) & Female (Sreymom)
+        voice_key = "male" if _KTE.normalize_profile_key(str(voice_key or "")) == "male" else "female"
 
         raw_kh = str(seg.get("kh_text") or seg.get("translated") or "").strip()
         zh_text = str(seg.get("zh_text") or seg.get("text") or "").strip()
@@ -658,7 +661,7 @@ class DubbingFitter:
         if not tasks:
             return []
         hw = get_hardware_profile()
-        workers = max(1, min(14, int(max_workers or hw.get("tts_concurrency", 6))))
+        workers = max(1, min(16, int(max_workers or hw.get("tts_concurrency", 6))))
         if self.tts_engine is not None and getattr(self.tts_engine, "_is_generate_clip_overridden", lambda: False)():
             workers = 1
         elif len(tasks) <= 1:

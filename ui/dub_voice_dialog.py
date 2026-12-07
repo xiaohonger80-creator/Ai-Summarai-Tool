@@ -135,12 +135,13 @@ class DubVoiceSelectionDialog(QDialog):
         root.setSpacing(14)
 
         # Title Header
-        header = QLabel("🎙️ កំណត់ប្រភេទសំឡេងបញ្ចូល (Khmer Dubbing Setup)")
+        header = QLabel("🎙️ ក្រុម AI សំឡេងខ្មែរ ៥ រូប — សំឡេង ២ ប៉ុណ្ណោះ (ប្រុស & ស្រី)")
         header.setFont(QFont("Inter", 13, QFont.Bold))
         header.setStyleSheet("color: #F4F6FB;")
         root.addWidget(header)
 
-        sub_header = QLabel("ជ្រើសរើសសំឡេងបញ្ចូលខ្មែរ (ប្រុស ឬ ស្រី) — Select Khmer Dubbing Voice")
+        sub_header = QLabel("អានគ្រប់ពាក្យ ១០០% មិនរំលងមួយពាក្យ • សំឡេង ២ គឺ ស្រី (Sreymom) និង ប្រុស (Piseth) • ល្បឿនលឿនសម្រាប់រឿងខ្លី & រឿងវែង")
+        sub_header.setWordWrap(True)
         sub_header.setStyleSheet("color: #8E95A5; font-size: 11px;")
         root.addWidget(sub_header)
 
