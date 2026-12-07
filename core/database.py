@@ -93,7 +93,7 @@ class Database:
                     kh_text TEXT DEFAULT '',
                     voice_override TEXT DEFAULT '',
                     tts_audio_path TEXT DEFAULT '',
-                    status TEXT DEFAULT 'pending',
+                    status TEXT DEFAULT 'Ready',
                     bbox_json TEXT DEFAULT '',
                     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
                 );
@@ -162,7 +162,7 @@ class Database:
                     ("kh_text", "TEXT DEFAULT ''"),
                     ("voice_override", "TEXT DEFAULT ''"),
                     ("tts_audio_path", "TEXT DEFAULT ''"),
-                    ("status", "TEXT DEFAULT 'pending'"),
+                    ("status", "TEXT DEFAULT 'Ready'"),
                     ("bbox_json", "TEXT DEFAULT ''"),
                     ("target_start_ms", "INTEGER DEFAULT 0"),
                     ("target_end_ms", "INTEGER DEFAULT 0"),
@@ -181,6 +181,14 @@ class Database:
                 for sc_name, sc_def in seg_migrations:
                     if sc_name not in seg_cols:
                         self.conn.execute(f"ALTER TABLE segments ADD COLUMN {sc_name} {sc_def}")
+                # Normalize legacy segment states strictly to ONLY 'Ready' and 'Voiced'
+                self.conn.execute(
+                    "UPDATE segments SET status='Voiced' "
+                    "WHERE status NOT IN ('Ready', 'Voiced') AND COALESCE(TRIM(tts_audio_path), '') != ''"
+                )
+                self.conn.execute(
+                    "UPDATE segments SET status='Ready' WHERE status NOT IN ('Ready', 'Voiced')"
+                )
             except Exception:
                 pass
 
@@ -601,7 +609,7 @@ class Database:
                             item.get("zh_text", "") or "",
                             item.get("kh_text", "") or "",
                             item.get("voice_override", "") or "",
-                            item.get("status", "pending") or "pending",
+                            self.normalize_segment_status(item.get("status", "Ready"), item.get("tts_audio_path", "")),
                             item.get("tts_audio_path", "") or "",
                             item.get("bbox_json", "") or "",
                             int(item.get("target_start_ms") if item.get("target_start_ms") is not None else (item.get("start_ms") or 0)),
@@ -640,7 +648,7 @@ class Database:
                             item.get("zh_text", ""),
                             item.get("kh_text", ""),
                             item.get("voice_override", ""),
-                            item.get("status", "pending"),
+                            self.normalize_segment_status(item.get("status", "Ready"), item.get("tts_audio_path", "")),
                             item.get("tts_audio_path", ""),
                             item.get("bbox_json", ""),
                         )
@@ -698,9 +706,23 @@ class Database:
             finally:
                 cur.close()
 
+    @staticmethod
+    def normalize_segment_status(status: Any, tts_audio_path: str = "") -> str:
+        """Strictly keep ONLY two segment row states: 'Ready' and 'Voiced'."""
+        st = str(status or "").strip().lower()
+        if st == "voiced":
+            return "Voiced"
+        if st in ("needs review", "timing review", "rewritten", "ok") and str(tts_audio_path or "").strip():
+            return "Voiced"
+        return "Ready"
+
     def update_segment(self, seg_id: int, **fields):
         if not fields:
             return
+        if "status" in fields:
+            fields["status"] = self.normalize_segment_status(
+                fields["status"], str(fields.get("tts_audio_path") or "")
+            )
         cols = ", ".join(f"{k}=?" for k in fields)
         vals = [int(v) if isinstance(v, bool) else (str(v) if v is not None and not isinstance(v, (int, float)) else v) for v in fields.values()]
         vals.append(int(seg_id))
@@ -747,7 +769,7 @@ class Database:
 
             with self.conn:
                 self.conn.execute(
-                    "UPDATE segments SET end_ms=?, zh_text=?, kh_text=?, tts_audio_path='', status='Edited' WHERE id=?",
+                    "UPDATE segments SET end_ms=?, zh_text=?, kh_text=?, tts_audio_path='', status='Ready' WHERE id=?",
                     (new_end, merged_zh, merged_kh, first["id"]),
                 )
                 self.conn.execute(
@@ -922,12 +944,12 @@ class Database:
 
             with self.conn:
                 self.conn.execute(
-                    "UPDATE segments SET end_ms=?, zh_text=?, kh_text=?, tts_audio_path='', status='Edited' WHERE id=?",
+                    "UPDATE segments SET end_ms=?, zh_text=?, kh_text=?, tts_audio_path='', status='Ready' WHERE id=?",
                     (split_ms - 15, zh1, kh1, seg_id),
                 )
                 self.conn.execute(
                     "INSERT INTO segments(project_id, seq_index, start_ms, end_ms, zh_text, kh_text, voice_override, tts_audio_path, status) "
-                    "VALUES(?, ?, ?, ?, ?, ?, ?, '', 'Edited')",
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, '', 'Ready')",
                     (seg["project_id"], seq_idx, split_ms + 15, end_ms, zh2, kh2, voice_ov),
                 )
             return True
@@ -1014,7 +1036,7 @@ class Database:
                             "zh_text": piece,
                             "kh_text": sub_kh,
                             "voice_override": seg.get("voice_override", ""),
-                            "status": "Edited" if sub_kh else "Pending",
+                            "status": "Ready",
                         })
                         cur_s = p_e + 25
                 else:
@@ -1040,7 +1062,7 @@ class Database:
                             item.get("zh_text", ""),
                             item.get("kh_text", ""),
                             item.get("voice_override", ""),
-                            item.get("status", "Pending"),
+                            self.normalize_segment_status(item.get("status", "Ready")),
                         )
                         for idx, item in enumerate(split_list, start=1)
                     ],

@@ -1485,6 +1485,175 @@ class WorkflowAllTests(unittest.TestCase):
             self.assertIn(("voice_team", "render_team"), stages_logged)
             self.assertIn(("render_team", "done"), stages_logged)
 
+    def test_16_corrupt_mp3_chunk_recovery_never_crashes_ffmpeg_3199971767(self):
+        """Regression test for FFmpeg exit 3199971767 (AVERROR_INVALIDDATA) when an Edge/Google TTS chunk returns corrupt/HTML bytes."""
+        import subprocess
+        from core.tts_engine import KhmerTTSEngine
+        from core.dubbing_fitter import DubbingFitter, STTVerifier
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            # 1. Generate a real 24kHz mono MP3 (same format as Edge-TTS Khmer output) & corrupt HTML/truncated MP3s
+            valid_mp3 = td_p / "valid_24k_mono.mp3"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "sine=frequency=340:sample_rate=24000:duration=0.45",
+                    "-ar", "24000", "-ac", "1", "-b:a", "48k", str(valid_mp3),
+                ],
+                check=True,
+            )
+            valid_bytes = valid_mp3.read_bytes()
+            html_mp3 = td_p / "html_429.mp3"
+            html_mp3.write_bytes(b"<html><body>429 Too Many Requests</body></html>" * 12)
+            garbage_mp3 = td_p / "garbage.mp3"
+            garbage_mp3.write_bytes(b"\x00\x01\x02\x03" * 200)
+
+            self.assertTrue(KhmerTTSEngine._is_valid_mp3_file(str(valid_mp3)))
+            self.assertFalse(KhmerTTSEngine._is_valid_mp3_file(str(html_mp3)))
+            self.assertFalse(KhmerTTSEngine._is_valid_mp3_file(str(garbage_mp3)))
+
+            # 2. Simulate 5-chunk Khmer sentence where chunk #2 initially writes corrupt HTML bytes, then succeeds on retry!
+            tts = KhmerTTSEngine()
+            retry_calls = []
+
+            def _mock_many(self_tts, specs, strict_voice, pitch, rate_str):
+                flags = []
+                for idx, (_txt, out_p) in enumerate(specs):
+                    if idx == 2:
+                        Path(out_p).write_bytes(b"<html>Rate Limit</html>" * 15)
+                        flags.append(True)  # Even if caller thought it wrote >120 bytes, validator MUST reject it!
+                    else:
+                        Path(out_p).write_bytes(valid_bytes)
+                        flags.append(True)
+                return flags
+
+            def _mock_retry(self_tts, ch_txt, strict_voice, pitch, rate_str, ch_mp3):
+                retry_calls.append(ch_txt)
+                Path(ch_mp3).write_bytes(valid_bytes)
+                return True
+
+            out_wav = str(td_p / "seg_61725.uncut.wav")
+            chunks_5 = ["ឃ្លាទី១", "ឃ្លាទី២", "ឃ្លាទី៣", "ឃ្លាទី៤", "ឃ្លាទី៥"]
+            with patch.object(KhmerTTSEngine, "_synth_many_chunks", _mock_many), \
+                    patch.object(KhmerTTSEngine, "_synth_chunk_with_retries", _mock_retry):
+                res = tts.generate_complete_uncut_clip(chunks_5, "female", out_wav)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["chunks_ok"], 5)
+            self.assertEqual(retry_calls, ["ឃ្លាទីបី"])
+            self.assertTrue(Path(out_wav).exists() and Path(out_wav).stat().st_size > 20000)
+
+            # 3. Even if a truly invalid MP3 slips past pre-check into multi-chunk FFmpeg concat (forcing exit 3199971767),
+            #    automatic Per-Chunk Rescue re-synthesizes ONLY the bad chunk & assembles a valid WAV without crashing!
+            rescue_calls = []
+            sneaky_bad = b"<html>429 Rate Limit</html>" * 25  # Guaranteed FFmpeg AVERROR_INVALIDDATA (3199971767)
+
+            def _mock_many_sneaky(self_tts, specs, strict_voice, pitch, rate_str):
+                for idx, (_txt, out_p) in enumerate(specs):
+                    Path(out_p).write_bytes(sneaky_bad if idx == 1 else valid_bytes)
+                return [True] * len(specs)
+
+            def _mock_rescue(self_tts, ch_txt, strict_voice, pitch, rate_str, ch_mp3):
+                rescue_calls.append(ch_txt)
+                Path(ch_mp3).write_bytes(valid_bytes)
+                return True
+
+            out_wav2 = str(td_p / "seg_61726.uncut.wav")
+            with patch.object(KhmerTTSEngine, "_synth_many_chunks", _mock_many_sneaky), \
+                    patch.object(KhmerTTSEngine, "_synth_chunk_with_retries", _mock_rescue), \
+                    patch.object(KhmerTTSEngine, "_is_valid_mp3_file", return_value=True):
+                res2 = tts.generate_complete_uncut_clip(chunks_5, "male", out_wav2)
+            self.assertTrue(res2["ok"])
+            self.assertEqual(res2["chunks_ok"], 5)
+            self.assertEqual(rescue_calls, ["ឃ្លាទីពីរ"], "Per-chunk rescue must re-synthesize ONLY the broken chunk!")
+            self.assertTrue(Path(out_wav2).exists() and Path(out_wav2).stat().st_size > 20000)
+
+            # 4. DubbingFitter.synthesize_and_fit_batch isolates any per-line error instead of crashing the whole batch
+            class ExplodingTTS(KhmerTTSEngine):
+                def generate_complete_uncut_clip(self, chunks, profile_key, out_wav, **kwargs):
+                    raise subprocess.CalledProcessError(3199971767, ["ffmpeg"])
+
+            fitter = DubbingFitter(
+                tts_engine=ExplodingTTS(),
+                verifier=STTVerifier(backend="none"),
+                pipeline_cfg={"enable_stt_verify": False},
+            )
+            batch_out = fitter.synthesize_and_fit_batch(
+                [{"seg": {"id": 99, "start_ms": 0, "end_ms": 1200, "kh_text": "សាកល្បង"}, "voice_key": "female", "out_wav": str(td_p / "b99.wav")}]
+            )
+            self.assertEqual(len(batch_out), 1)
+            self.assertEqual(batch_out[0][1]["status"], "NEEDS REVIEW")
+
+    def test_17_table_state_strictly_only_ready_and_voiced(self):
+        """Verify subtitle State column & DB segment statuses strictly allow ONLY 'Ready' and 'Voiced' (never NEEDS REVIEW)."""
+        import sqlite3
+        from PySide6.QtWidgets import QTableWidgetItem
+        from core.database import Database
+        from ui.main_window import MainWindow
+
+        # 1. _style_state_item strictly renders ONLY '● Voiced' or '● Ready'
+        it = QTableWidgetItem()
+        for raw_st in ("NEEDS REVIEW", "TIMING REVIEW", "REWRITTEN", "Pending", "Edited", "Updating...", "Ready", ""):
+            MainWindow._style_state_item(it, raw_st)
+            self.assertEqual(it.text(), "● Ready", f"Status '{raw_st}' must render as '● Ready'!")
+        MainWindow._style_state_item(it, "Voiced")
+        self.assertEqual(it.text(), "● Voiced")
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            db_file = td_p / "states.db"
+            db = Database(str(db_file))
+            pid = db.create_project("state_test", "", "voice")
+            clip_ok = td_p / "seg1.wav"
+            clip_ok.write_bytes(b"\x00" * 1024)
+
+            # 2. Insert & update strictly normalize status to Ready / Voiced
+            db.insert_segments(
+                pid,
+                [
+                    {"start_ms": 0, "end_ms": 1000, "zh_text": "你好", "kh_text": "សួស្តី", "status": "NEEDS REVIEW"},
+                    {"start_ms": 1200, "end_ms": 2200, "zh_text": "谢谢", "kh_text": "អរគុណ", "status": "Voiced", "tts_audio_path": str(clip_ok)},
+                ],
+            )
+            segs = db.get_segments(pid)
+            self.assertEqual(segs[0]["status"], "Ready")
+            self.assertEqual(segs[1]["status"], "Voiced")
+
+            db.update_segment(segs[0]["id"], status="NEEDS REVIEW")
+            self.assertEqual(db.get_segment_by_id(segs[0]["id"])["status"], "Ready")
+            db.update_segment(segs[0]["id"], status="TIMING REVIEW", tts_audio_path=str(clip_ok))
+            self.assertEqual(db.get_segment_by_id(segs[0]["id"])["status"], "Voiced")
+
+            # 3. Legacy SQLite rows with NEEDS REVIEW auto-clean on DB reopen
+            db.conn.execute("UPDATE segments SET status='NEEDS REVIEW', tts_audio_path='' WHERE id=?", (segs[0]["id"],))
+            db.conn.execute("UPDATE segments SET status='NEEDS REVIEW', tts_audio_path=? WHERE id=?", (str(clip_ok), segs[1]["id"]))
+            db.conn.commit()
+            db.close()
+
+            db2 = Database(str(db_file))
+            try:
+                migrated = db2.get_segments(pid)
+                self.assertEqual(migrated[0]["status"], "Ready")
+                self.assertEqual(migrated[1]["status"], "Voiced")
+            finally:
+                db2.close()
+
+            # 4. MainWindow table renders ONLY '● Ready' and '● Voiced' and unvoiced filter works accurately
+            win = MainWindow(db=Database(str(db_file)))
+            try:
+                win.project_id = pid
+                win._refresh_table()
+                self.assertEqual(win.table.item(0, 6).text(), "● Ready")
+                self.assertEqual(win.table.item(1, 6).text(), "● Voiced")
+                idx_unv = win.combo_table_filter.findData("unvoiced")
+                if idx_unv >= 0:
+                    win.combo_table_filter.setCurrentIndex(idx_unv)
+                    win._apply_table_filter()
+                    self.assertFalse(win.table.isRowHidden(0), "Ready row must remain visible under Unvoiced filter!")
+                    self.assertTrue(win.table.isRowHidden(1), "Voiced row must be hidden under Unvoiced filter!")
+            finally:
+                self._cleanup_window(win)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

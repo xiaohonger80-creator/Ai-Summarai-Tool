@@ -2113,7 +2113,7 @@ class MainWindow(QMainWindow):
                     "end_ms": item["end_ms"],
                     "zh_text": item["text"] if target_lang == "zh" else "",
                     "kh_text": item["text"] if target_lang == "kh" else "",
-                    "status": "Ready" if target_lang == "kh" else "pending",
+                    "status": "Ready",
                 }
                 for item in parsed
             ]
@@ -2384,7 +2384,7 @@ class MainWindow(QMainWindow):
 
         elif clicked == btn_reset_trans:
             with self.db.conn:
-                self.db.conn.execute("UPDATE segments SET kh_text='', tts_audio_path='', status='pending' WHERE project_id=?", (self.project_id,))
+                self.db.conn.execute("UPDATE segments SET kh_text='', tts_audio_path='', status='Ready' WHERE project_id=?", (self.project_id,))
             if clip_dir.exists():
                 for f in clip_dir.glob("*.wav"):
                     try: f.unlink(missing_ok=True)
@@ -3957,7 +3957,7 @@ class MainWindow(QMainWindow):
                             critic_score=float(row.get("critic_score") or 8.0),
                             critic_notes=notes,
                             review_status=rev_st,
-                            status="Ready" if rev_st == "OK" else rev_st,
+                            status="Ready",
                             tts_audio_path="",
                         )
             elif isinstance(tr_data, dict):
@@ -4223,10 +4223,9 @@ class MainWindow(QMainWindow):
                 if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
                     tts.generate_fallback_clip(raw_dur_ms, clip_path)
                 rev_st = fit_res.get("status", "OK")
-                row_status = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
                 upd_fields = dict(
                     tts_audio_path=clip_path,
-                    status=row_status,
+                    status="Voiced",
                     review_status=rev_st,
                     stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
                     fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
@@ -5796,7 +5795,7 @@ class MainWindow(QMainWindow):
                             critic_score=float(row.get("critic_score") or 8.0),
                             critic_notes=notes,
                             review_status=rev_st,
-                            status="Ready" if rev_st == "OK" else rev_st,
+                            status="Ready",
                             tts_audio_path="",
                         )
             elif isinstance(tr_res_data, dict):
@@ -5899,10 +5898,9 @@ class MainWindow(QMainWindow):
             if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
                 tts.generate_fallback_clip(dur_ms, clip_path)
             rev_st = fit_res.get("status", "OK")
-            row_st = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
             upd_kw = dict(
                 tts_audio_path=clip_path,
-                status=row_st,
+                status="Voiced",
                 review_status=rev_st,
                 stt_similarity=float(fit_res.get("stt_similarity", 1.0)),
                 fit_strategy=str(fit_res.get("strategy", "a_fit_as_is")),
@@ -6965,7 +6963,7 @@ class MainWindow(QMainWindow):
                 if f_val == "untranslated":
                     hide = bool(kh_regex.search(kh_text))
                 elif f_val == "unvoiced":
-                    hide = ("Voiced" in state_text or "●" in state_text)
+                    hide = ("Voiced" in state_text)
                 elif f_val == "female":
                     hide = (v_key != "female")
                 elif f_val == "male":
@@ -6977,33 +6975,15 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _style_state_item(item: QTableWidgetItem, status: str):
-        st = (status or "").strip()
+        st = (status or "").strip().lower()
         item.setFlags(item.flags() & ~Qt.ItemIsEditable)
         item.setTextAlignment(Qt.AlignCenter)
-        if st == "Voiced":
+        if st == "voiced":
             item.setForeground(QBrush(QColor("#3B82F6")))
             item.setText("● Voiced")
-        elif st == "NEEDS REVIEW":
-            item.setForeground(QBrush(QColor("#F1F5F9")))
-            item.setText("● NEEDS REVIEW")
-        elif st == "TIMING REVIEW":
-            item.setForeground(QBrush(QColor("#94A3B8")))
-            item.setText("● TIMING REVIEW")
-        elif st == "REWRITTEN":
-            item.setForeground(QBrush(QColor("#3B82F6")))
-            item.setText("● REWRITTEN")
-        elif st == "Ready":
+        else:
             item.setForeground(QBrush(QColor("#F1F5F9")))
             item.setText("● Ready")
-        elif "Updating" in st or "Edited" in st:
-            item.setForeground(QBrush(QColor("#3B82F6")))
-            item.setText(f"● {st}")
-        elif st.lower() in ("pending", "waiting", ""):
-            item.setForeground(QBrush(QColor("#94A3B8")))
-            item.setText("● Pending")
-        else:
-            item.setForeground(QBrush(QColor("#94A3B8")))
-            item.setText(f"● {st}")
 
     def _populate_voice_combo(self, combo: QComboBox, selected_key: str = ""):
         combo.clear()
@@ -7066,7 +7046,7 @@ class MainWindow(QMainWindow):
             end_ms = int(seg.get("end_ms") or 0)
             zh_text = str(seg.get("zh_text") or "")
             kh_text = str(seg.get("kh_text") or "")
-            status_text = str(seg.get("status") or "pending")
+            status_text = str(seg.get("status") or "Ready")
             voice_val = str(seg.get("voice_override") or "")
             tts_path = str(seg.get("tts_audio_path") or "")
 
@@ -7146,15 +7126,23 @@ class MainWindow(QMainWindow):
                 self.table.setCellWidget(row, 5, btn_play)
             btn_play.setEnabled(can_play)
 
-            # 6. Status Badge
+            # 6. Status Badge (Strictly ONLY 'Ready' and 'Voiced')
+            display_status = (
+                "Voiced"
+                if (
+                    status_text.strip().lower() == "voiced"
+                    or (has_clip and status_text.strip().lower() in ("needs review", "timing review", "rewritten", "ok"))
+                )
+                else "Ready"
+            )
+            expected_badge = "● Voiced" if display_status == "Voiced" else "● Ready"
             state_item = self.table.item(row, 6)
             if not state_item:
-                state_item = QTableWidgetItem(status_text)
-                self._style_state_item(state_item, status_text)
+                state_item = QTableWidgetItem(expected_badge)
+                self._style_state_item(state_item, display_status)
                 self.table.setItem(row, 6, state_item)
-            elif state_item.text() != status_text:
-                state_item.setText(status_text)
-                self._style_state_item(state_item, status_text)
+            elif state_item.text() != expected_badge:
+                self._style_state_item(state_item, display_status)
 
         self.table.blockSignals(False)
         if hasattr(self, "table_empty_state"):
@@ -7307,11 +7295,10 @@ class MainWindow(QMainWindow):
                 speed_mult=getattr(self, "tts_speed_mult", 1.0),
             )
             rev_st = fit_res.get("status", "OK")
-            row_st = "Voiced" if rev_st in ("OK", "REWRITTEN") else rev_st
             self.db.update_segment(
                 seg_id,
                 tts_audio_path=clip_path,
-                status=row_st,
+                status="Voiced",
                 review_status=rev_st,
                 final_start_ms=int(fit_res.get("final_start_ms", seg["start_ms"])),
                 final_end_ms=int(fit_res.get("final_end_ms", seg["end_ms"])),
@@ -7337,7 +7324,7 @@ class MainWindow(QMainWindow):
                     )
                 except Exception as prev_e:
                     print(f"[Single Re-Dub Preview Warning] {prev_e}")
-            return f"បានបង្កើតសំឡេងជួរ #{seg['seq_index']} រួចរាល់ ({rev_st})!"
+            return f"បានបង្កើតសំឡេងជួរ #{seg['seq_index']} រួចរាល់ (Voiced)!"
 
         def after_replace():
             self._apply_tmp_preview_to_player()
@@ -7470,7 +7457,7 @@ class MainWindow(QMainWindow):
         with self.db.conn:
             for sid in seg_ids:
                 self.db.conn.execute(
-                    "UPDATE segments SET voice_override=?, tts_audio_path='', status='Edited' WHERE id=?",
+                    "UPDATE segments SET voice_override=?, tts_audio_path='', status='Ready' WHERE id=?",
                     (voice_key, sid),
                 )
         self._sync_all_views()
@@ -7506,7 +7493,7 @@ class MainWindow(QMainWindow):
                 self.timeline_tracks.set_position(start_ms)
 
     def _on_voice_changed(self, seg_id: int, voice_code: str):
-        self.db.update_segment(seg_id, voice_override=voice_code, status="Updating...")
+        self.db.update_segment(seg_id, voice_override=voice_code, status="Ready")
         self._regenerate_single_line(seg_id, auto_play=True)
 
     def _on_cell_edited(self, item: QTableWidgetItem):
@@ -7520,11 +7507,11 @@ class MainWindow(QMainWindow):
                 new_start = int(float(parts[0].strip()) * 1000)
                 new_end = int(float(parts[1].strip()) * 1000)
                 if new_end > new_start >= 0:
-                    self.db.update_segment(seg_id, start_ms=new_start, end_ms=new_end, status="Edited", tts_audio_path="")
+                    self.db.update_segment(seg_id, start_ms=new_start, end_ms=new_end, status="Ready", tts_audio_path="")
                     state_item = self.table.item(row, 6)
                     if state_item:
                         self.table.blockSignals(True)
-                        self._style_state_item(state_item, "Edited")
+                        self._style_state_item(state_item, "Ready")
                         self.table.blockSignals(False)
                     self._sync_timeline_and_preview_only()
             except Exception:
@@ -7540,7 +7527,7 @@ class MainWindow(QMainWindow):
                 self.table.blockSignals(True)
                 item.setText(new_kh)
                 self.table.blockSignals(False)
-            self.db.update_segment(seg_id, kh_text=new_kh, status="Edited", tts_audio_path="", review_status="OK")
+            self.db.update_segment(seg_id, kh_text=new_kh, status="Ready", tts_audio_path="", review_status="OK")
             # Save human-edited natural Khmer into Translation Memory so future runs improve!
             try:
                 zh_it = self.table.item(row, 2)
@@ -7555,7 +7542,7 @@ class MainWindow(QMainWindow):
             state_item = self.table.item(row, 6)
             if state_item:
                 self.table.blockSignals(True)
-                self._style_state_item(state_item, "Edited")
+                self._style_state_item(state_item, "Ready")
                 self.table.blockSignals(False)
             self._sync_timeline_and_preview_only()
             btn_play = self.table.cellWidget(row, 5)

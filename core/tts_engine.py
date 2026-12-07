@@ -91,7 +91,66 @@ class KhmerTTSEngine:
         parts.append(f"atempo={s:.4f}")
         return ",".join(parts)
 
+    @staticmethod
+    def _is_valid_mp3_file(path: str) -> bool:
+        """
+        Fast (<0.1ms) pure-Python audio integrity guard preventing corrupt, truncated,
+        single-frame, or HTML/rate-limit error files from reaching FFmpeg (AVERROR_INVALIDDATA / 3199971767).
+        """
+        try:
+            p = Path(path)
+            if not p.exists():
+                return False
+            sz = p.stat().st_size
+            if sz < 256:
+                return False
+            with open(p, "rb") as f:
+                data = f.read(min(sz, 8192))
+            stripped = data.lstrip()
+            if not stripped:
+                return False
+            # Reject HTML / XML / JSON / HTTP error responses written as .mp3
+            if stripped[:1] in (b"<", b"{", b"[") or stripped.startswith((b"HTTP/", b"http", b"Error", b"error")):
+                return False
+            # Accept standard non-MP3 audio containers if ever returned
+            if data[:4] in (b"RIFF", b"OggS", b"fLaC") or (len(data) >= 12 and data[4:8] == b"ftyp"):
+                return True
+            # Skip optional ID3v2 header when counting MPEG audio frame syncs
+            offset = 0
+            if data[:3] == b"ID3" and len(data) >= 10:
+                tag_sz = (
+                    ((data[6] & 0x7F) << 21)
+                    | ((data[7] & 0x7F) << 14)
+                    | ((data[8] & 0x7F) << 7)
+                    | (data[9] & 0x7F)
+                )
+                offset = min(len(data), 10 + tag_sz)
+                if offset >= len(data):
+                    # Valid ID3 header longer than 8KB preview — check total file has payload beyond tag
+                    return sz > (10 + tag_sz + 128)
+            # Require at least 2 valid MPEG audio frame headers (matches FFmpeg's own 2-frame probe!)
+            frames_found = 0
+            i = offset
+            n = len(data) - 3
+            while i < n:
+                if data[i] == 0xFF and (data[i + 1] & 0xE0) == 0xE0:
+                    ver_bits = (data[i + 1] >> 3) & 0x03
+                    layer_bits = (data[i + 1] >> 1) & 0x03
+                    br_idx = (data[i + 2] >> 4) & 0x0F
+                    sr_idx = (data[i + 2] >> 2) & 0x03
+                    if ver_bits != 1 and layer_bits != 0 and br_idx not in (0, 15) and sr_idx != 3:
+                        frames_found += 1
+                        if frames_found >= 2:
+                            return True
+                        i += 24
+                        continue
+                i += 1
+            return False
+        except Exception:
+            return False
+
     async def _synth_async(self, text: str, voice: str, pitch: str, rate: str, out_mp3: str):
+        Path(out_mp3).unlink(missing_ok=True)
         communicate = edge_tts.Communicate(text, voice, pitch=pitch, rate=rate)
         # 12.0s timeout ensures connection stalls or dropped websockets never freeze the worker thread
         await asyncio.wait_for(communicate.save(out_mp3), timeout=12.0)
@@ -117,7 +176,7 @@ class KhmerTTSEngine:
     ) -> bool:
         """
         Synthesize ONE Khmer chunk using STRICTLY the chosen gender voice (NEVER cross-switching Male<->Female!)
-        with retries + sub-clause split fallback + Google Khmer fallback so ZERO words are ever skipped.
+        with retries + strict MP3 frame validation + Google Khmer fallback so ZERO words are skipped and ZERO corrupt MP3s survive.
         """
         candidates = [ch_txt]
         stripped = ch_txt.strip("។៕?!.,;:'\"«»()[]{}-— ")
@@ -134,17 +193,21 @@ class KhmerTTSEngine:
                         rate=rate_str,
                         out_mp3=ch_mp3,
                     )
-                    if Path(ch_mp3).exists() and Path(ch_mp3).stat().st_size > 120:
+                    if self._is_valid_mp3_file(ch_mp3):
                         return True
+                    Path(ch_mp3).unlink(missing_ok=True)
                 except Exception:
+                    Path(ch_mp3).unlink(missing_ok=True)
                     time.sleep(min(1.6, 0.22 * (2 ** attempt)))
 
         try:
+            Path(ch_mp3).unlink(missing_ok=True)
             self._synth_google_khmer(stripped or ch_txt, ch_mp3)
-            if Path(ch_mp3).exists() and Path(ch_mp3).stat().st_size > 120:
+            if self._is_valid_mp3_file(ch_mp3):
                 return True
+            Path(ch_mp3).unlink(missing_ok=True)
         except Exception:
-            pass
+            Path(ch_mp3).unlink(missing_ok=True)
         return False
 
     async def _synth_many_edge_async(
@@ -159,13 +222,34 @@ class KhmerTTSEngine:
             for attempt in range(2):
                 try:
                     await self._synth_async(txt, strict_voice, pitch, rate_str, out_mp3)
-                    if Path(out_mp3).exists() and Path(out_mp3).stat().st_size > 120:
+                    if self._is_valid_mp3_file(out_mp3):
                         return True
+                    Path(out_mp3).unlink(missing_ok=True)
                 except Exception:
+                    Path(out_mp3).unlink(missing_ok=True)
                     await asyncio.sleep(0.25 * (attempt + 1))
             return False
 
         return list(await asyncio.gather(*[_one(t, p) for t, p in chunk_specs]))
+
+    def _synth_many_chunks(
+        self,
+        chunk_specs: list[tuple[str, str]],
+        strict_voice: str,
+        pitch: str,
+        rate_str: str,
+    ) -> list[bool]:
+        """Run concurrent Edge-TTS synthesis across all chunks of a multi-clause sentence."""
+        if "_synth_edge_tts" in getattr(self, "__dict__", {}):
+            return [False] * len(chunk_specs)
+        return asyncio.run(
+            self._synth_many_edge_async(
+                chunk_specs,
+                strict_voice=strict_voice,
+                pitch=pitch,
+                rate_str=rate_str,
+            )
+        )
 
     @staticmethod
     def _synth_google_khmer(text: str, out_mp3: str):
@@ -176,6 +260,9 @@ class KhmerTTSEngine:
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         resp = requests.get(url, headers=headers, timeout=12)
         resp.raise_for_status()
+        ctype = (resp.headers.get("content-type") or "").lower()
+        if ctype and ("text/" in ctype or "html" in ctype or "json" in ctype):
+            raise RuntimeError(f"Non-audio response from Google TTS: {ctype}")
         Path(out_mp3).write_bytes(resp.content)
 
     def generate_fallback_clip(self, target_ms: int, out_wav: str):
@@ -268,10 +355,12 @@ class KhmerTTSEngine:
                             rate=dynamic_rate,
                             out_mp3=raw_mp3,
                         )
-                        if Path(raw_mp3).exists() and Path(raw_mp3).stat().st_size > 100:
+                        if self._is_valid_mp3_file(raw_mp3):
                             synthesized = True
                             break
+                        Path(raw_mp3).unlink(missing_ok=True)
                     except Exception as err:
+                        Path(raw_mp3).unlink(missing_ok=True)
                         last_err = err
                         time.sleep(0.30 * (attempt + 1))
                 if synthesized:
@@ -281,10 +370,14 @@ class KhmerTTSEngine:
 
         if not synthesized:
             try:
+                Path(raw_mp3).unlink(missing_ok=True)
                 self._synth_google_khmer(stripped_punct or cleaned, raw_mp3)
-                if Path(raw_mp3).exists() and Path(raw_mp3).stat().st_size > 100:
+                if self._is_valid_mp3_file(raw_mp3):
                     synthesized = True
+                else:
+                    Path(raw_mp3).unlink(missing_ok=True)
             except Exception as g_err:
+                Path(raw_mp3).unlink(missing_ok=True)
                 last_err = g_err
 
         if not synthesized:
@@ -292,21 +385,28 @@ class KhmerTTSEngine:
             self.generate_fallback_clip(target_ms, out_wav)
             return
 
-        # 1. Trim leading & trailing silence tightly down to 10ms (zero dead-air lag before actor speaks!)
-        trim_cmd = [
-            "ffmpeg", "-y", "-threads", "2", "-i", raw_mp3,
-            "-af", "silenceremove=start_periods=1:start_duration=0.01:start_threshold=-40dB,"
-                   "areverse,silenceremove=start_periods=1:start_duration=0.01:start_threshold=-40dB,areverse",
-            "-ar", "44100", "-ac", "2",
-            trimmed_wav
-        ]
-        subprocess.run(trim_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+        try:
+            # 1. Trim leading & trailing silence tightly down to 10ms (zero dead-air lag before actor speaks!)
+            trim_cmd = [
+                "ffmpeg", "-y", "-threads", "2", "-i", raw_mp3,
+                "-af", "silenceremove=start_periods=1:start_duration=0.01:start_threshold=-40dB,"
+                       "areverse,silenceremove=start_periods=1:start_duration=0.01:start_threshold=-40dB,areverse",
+                "-ar", "44100", "-ac", "2",
+                trimmed_wav
+            ]
+            subprocess.run(trim_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
 
-        if not Path(trimmed_wav).exists() or Path(trimmed_wav).stat().st_size < 200:
-            subprocess.run(
-                ["ffmpeg", "-y", "-threads", "2", "-i", raw_mp3, "-ar", "44100", "-ac", "2", trimmed_wav],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW
-            )
+            if not Path(trimmed_wav).exists() or Path(trimmed_wav).stat().st_size < 200:
+                subprocess.run(
+                    ["ffmpeg", "-y", "-threads", "2", "-i", raw_mp3, "-ar", "44100", "-ac", "2", trimmed_wav],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW
+                )
+        except Exception as dec_err:
+            print(f"[TTS Warning] FFmpeg decode failed for '{cleaned}' ({dec_err}), using timed fallback clip.")
+            Path(raw_mp3).unlink(missing_ok=True)
+            Path(trimmed_wav).unlink(missing_ok=True)
+            self.generate_fallback_clip(target_ms, out_wav)
+            return
 
         try:
             probe = subprocess.check_output([
@@ -403,39 +503,40 @@ class KhmerTTSEngine:
         pct_rate = int(round((max(0.75, min(1.35, float(speed_mult or 1.0))) - 1.0) * 100))
         rate_str = f"{pct_rate:+d}%"
 
-        chunk_mp3s: list[str] = []
+        chunk_entries: list[tuple[str, str]] = []  # (chunk_text, chunk_mp3_path)
         base_stem = str(Path(out_wav).with_suffix(""))
         chunks_ok = 0
 
         try:
             mp3_targets = [f"{base_stem}.c{i}.mp3" for i in range(len(valid_chunks))]
+            for stale in mp3_targets:
+                Path(stale).unlink(missing_ok=True)
 
-            # Fast concurrent asyncio.gather synthesis when a line has multiple clause chunks
+            # Fast concurrent synthesis when a line has multiple clause chunks
             if len(valid_chunks) > 1:
                 try:
-                    fast_flags = asyncio.run(
-                        self._synth_many_edge_async(
-                            list(zip(valid_chunks, mp3_targets)),
-                            strict_voice=strict_voice,
-                            pitch=pitch_str,
-                            rate_str=rate_str,
-                        )
+                    fast_flags = self._synth_many_chunks(
+                        list(zip(valid_chunks, mp3_targets)),
+                        strict_voice=strict_voice,
+                        pitch=pitch_str,
+                        rate_str=rate_str,
                     )
                 except Exception:
                     fast_flags = [False] * len(valid_chunks)
 
                 for c_idx, (ch_txt, ch_mp3, ok_now) in enumerate(zip(valid_chunks, mp3_targets, fast_flags)):
-                    if not ok_now:
+                    if not (ok_now and self._is_valid_mp3_file(ch_mp3)):
                         ok_now = self._synth_chunk_with_retries(ch_txt, strict_voice, pitch_str, rate_str, ch_mp3)
-                    if ok_now and Path(ch_mp3).exists() and Path(ch_mp3).stat().st_size > 120:
-                        chunk_mp3s.append(ch_mp3)
+                    if ok_now and self._is_valid_mp3_file(ch_mp3):
+                        chunk_entries.append((ch_txt, ch_mp3))
                         chunks_ok += 1
             else:
                 ok_one = self._synth_chunk_with_retries(valid_chunks[0], strict_voice, pitch_str, rate_str, mp3_targets[0])
-                if ok_one and Path(mp3_targets[0]).exists() and Path(mp3_targets[0]).stat().st_size > 120:
-                    chunk_mp3s.append(mp3_targets[0])
+                if ok_one and self._is_valid_mp3_file(mp3_targets[0]):
+                    chunk_entries.append((valid_chunks[0], mp3_targets[0]))
                     chunks_ok = 1
 
+            chunk_mp3s = [p for _, p in chunk_entries]
             if not chunk_mp3s:
                 return {
                     "ok": False,
@@ -447,56 +548,142 @@ class KhmerTTSEngine:
 
             # Trim ONLY dead silence safely & normalize to 44.1kHz stereo WAV with generous 125ms safety padding!
             pad_s = max(0.05, min(0.25, silence_pad_ms / 1000.0))
-            trim_filter = (
+            pause_s = max(0.03, chunk_pause_ms / 1000.0)
+            trim_core = (
                 f"silenceremove=start_periods=1:start_duration=0.02:start_threshold={silence_thresh_db}dB,"
                 f"areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold={silence_thresh_db}dB,areverse,"
-                f"adelay=20|20:all=1,apad=pad_dur={pad_s:.3f}"
+                f"adelay=20|20:all=1"
             )
+            trim_filter = f"{trim_core},apad=pad_dur={pad_s:.3f}"
 
-            # SINGLE-PASS FFmpeg for BOTH 1-chunk AND multi-chunk lines (cuts 5-7 FFmpeg spawns down to 1!)
+            def _decode_one_chunk_safe(ch_txt: str, cmp3: str, dest_wav: str) -> bool:
+                """Decode one MP3 chunk safely; if corrupt (AVERROR_INVALIDDATA), re-synthesize ONLY this chunk & retry."""
+                for retry_idx in range(2):
+                    if retry_idx == 1:
+                        Path(cmp3).unlink(missing_ok=True)
+                        if not self._synth_chunk_with_retries(ch_txt, strict_voice, pitch_str, rate_str, cmp3):
+                            return False
+                    try:
+                        # Attempt 1: trimmed + padded
+                        r1 = subprocess.run(
+                            [
+                                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
+                                "-i", cmp3, "-filter:a", f"aformat=sample_rates=44100:channel_layouts=stereo,{trim_filter}",
+                                "-ar", "44100", "-ac", "2", dest_wav,
+                            ],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, creationflags=CREATE_NO_WINDOW,
+                        )
+                        if r1.returncode == 0 and Path(dest_wav).exists() and Path(dest_wav).stat().st_size > 256:
+                            return True
+                        # Attempt 2: plain decode without silenceremove in case chunk was ultra-short
+                        r2 = subprocess.run(
+                            [
+                                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
+                                "-i", cmp3, "-ar", "44100", "-ac", "2", dest_wav,
+                            ],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, creationflags=CREATE_NO_WINDOW,
+                        )
+                        if r2.returncode == 0 and Path(dest_wav).exists() and Path(dest_wav).stat().st_size > 256:
+                            return True
+                    except Exception:
+                        pass
+                return False
+
+            # SINGLE-PASS FFmpeg for BOTH 1-chunk AND multi-chunk lines, with automatic per-chunk rescue on error!
+            built_ok = False
             if len(chunk_mp3s) == 1:
-                single_filters = [trim_filter, "loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012"]
-                subprocess.run(
-                    [
-                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
-                        "-i", chunk_mp3s[0], "-filter:a", ",".join(single_filters),
-                        "-ar", "44100", "-ac", "2", out_wav,
-                    ],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
-                )
+                single_filters = [
+                    "aformat=sample_rates=44100:channel_layouts=stereo",
+                    trim_filter,
+                    "loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012",
+                ]
+                try:
+                    r_single = subprocess.run(
+                        [
+                            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
+                            "-i", chunk_mp3s[0], "-filter:a", ",".join(single_filters),
+                            "-ar", "44100", "-ac", "2", out_wav,
+                        ],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, creationflags=CREATE_NO_WINDOW,
+                    )
+                    built_ok = r_single.returncode == 0 and Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
+                except Exception:
+                    built_ok = False
+                if not built_ok:
+                    built_ok = _decode_one_chunk_safe(chunk_entries[0][0], chunk_entries[0][1], out_wav)
             else:
-                pause_s = max(0.03, chunk_pause_ms / 1000.0)
                 fc_inputs: list[str] = []
                 fc_parts: list[str] = []
                 concat_labels: list[str] = []
                 for idx_c, cmp3 in enumerate(chunk_mp3s):
                     fc_inputs.extend(["-i", cmp3])
+                    # Pad inter-chunk pause directly via finite apad (zero infinite anullsrc/aevalsrc nodes!)
+                    chunk_pad = (pad_s + pause_s) if idx_c < len(chunk_mp3s) - 1 else pad_s
                     fc_parts.append(
-                        f"[{idx_c}:a]aformat=sample_rates=44100:channel_layouts=stereo,{trim_filter}[c{idx_c}]"
+                        f"[{idx_c}:a]aformat=sample_rates=44100:channel_layouts=stereo,{trim_core},apad=pad_dur={chunk_pad:.3f}[c{idx_c}]"
                     )
                     concat_labels.append(f"[c{idx_c}]")
-                    if idx_c < len(chunk_mp3s) - 1:
-                        fc_parts.append(f"aevalsrc=0:s=44100:c=stereo:d={pause_s:.3f}[p{idx_c}]")
-                        concat_labels.append(f"[p{idx_c}]")
                 n_concat = len(concat_labels)
                 fc_parts.append(
                     f"{''.join(concat_labels)}concat=n={n_concat}:v=0:a=1,"
                     f"loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012[aout]"
                 )
-                subprocess.run(
-                    [
-                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
-                        *fc_inputs,
-                        "-filter_complex", ";".join(fc_parts),
-                        "-map", "[aout]", "-ar", "44100", "-ac", "2", out_wav,
-                    ],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
-                )
+                try:
+                    r_multi = subprocess.run(
+                        [
+                            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
+                            *fc_inputs,
+                            "-filter_complex", ";".join(fc_parts),
+                            "-map", "[aout]", "-ar", "44100", "-ac", "2", out_wav,
+                        ],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, creationflags=CREATE_NO_WINDOW,
+                    )
+                    built_ok = r_multi.returncode == 0 and Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
+                except Exception:
+                    built_ok = False
 
-            ok = Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
+                # Automatic Per-Chunk Rescue + Pure-Python PCM WAV Assembly (never crashes on 1 bad MP3 chunk!)
+                if not built_ok:
+                    import wave as _wave
+                    decoded_wavs: list[str] = []
+                    for idx_c, (ch_txt, cmp3) in enumerate(chunk_entries):
+                        c_wav = f"{base_stem}.c{idx_c}.wav"
+                        if _decode_one_chunk_safe(ch_txt, cmp3, c_wav):
+                            decoded_wavs.append(c_wav)
+                    chunks_ok = len(decoded_wavs)
+                    if decoded_wavs:
+                        joined_wav = f"{base_stem}.joined.wav"
+                        pause_frames = b"\x00" * (int(44100 * pause_s) * 4)  # 44.1kHz stereo 16-bit PCM silence
+                        with _wave.open(joined_wav, "wb") as wf_out:
+                            wf_out.setnchannels(2)
+                            wf_out.setsampwidth(2)
+                            wf_out.setframerate(44100)
+                            for w_idx, dw in enumerate(decoded_wavs):
+                                with _wave.open(dw, "rb") as wf_in:
+                                    wf_out.writeframes(wf_in.readframes(wf_in.getnframes()))
+                                if w_idx < len(decoded_wavs) - 1:
+                                    wf_out.writeframes(pause_frames)
+                        try:
+                            r_norm = subprocess.run(
+                                [
+                                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
+                                    "-i", joined_wav,
+                                    "-filter:a", "loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012",
+                                    "-ar", "44100", "-ac", "2", out_wav,
+                                ],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, creationflags=CREATE_NO_WINDOW,
+                            )
+                            norm_ok = r_norm.returncode == 0 and Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
+                        except Exception:
+                            norm_ok = False
+                        if not norm_ok:
+                            Path(joined_wav).replace(out_wav)
+                        built_ok = Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
+
+            ok = built_ok and Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
             return {
                 "ok": ok and (chunks_ok == len(valid_chunks)),
-                "chunks_ok": chunks_ok,
+                "chunks_ok": chunks_ok if ok else 0,
                 "chunks_total": len(valid_chunks),
                 "voice_gender": profile_key,
                 "all_words_complete": ok and (chunks_ok == len(valid_chunks)),

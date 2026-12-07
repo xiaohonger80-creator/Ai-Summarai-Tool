@@ -1,6 +1,6 @@
 # Ai Summarai Studio — Official GitHub Update Server
 
-Official repository and in-app auto-update distribution server for **Ai Summarai Studio** (`v313.2.8`).
+Official repository and in-app auto-update distribution server for **Ai Summarai Studio** (`v313.2.9`).
 
 ## Auto-Update Endpoints
 - **Manifest (`version.json`)**:

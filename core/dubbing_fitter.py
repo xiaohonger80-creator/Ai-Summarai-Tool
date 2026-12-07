@@ -505,16 +505,20 @@ class DubbingFitter:
                 chunk_lim = max(28, int(max_chunk_chars * (0.75 ** attempt)))
                 chunks = KhmerTextPreparator.split_at_natural_pauses(prepared, max_chunk_chars=chunk_lim)
                 rate_adj = float(speed_mult or 1.0) * (0.97 if attempt > 0 else 1.0)
-                synth_res = self.tts_engine.generate_complete_uncut_clip(
-                    chunks=chunks,
-                    profile_key=voice_key,
-                    out_wav=dest_wav,
-                    db=db,
-                    speed_mult=rate_adj,
-                    silence_pad_ms=int(self.cfg.get("tts_silence_pad_ms", 125)),
-                    silence_thresh_db=int(self.cfg.get("tts_silence_thresh_db", -45)),
-                    chunk_pause_ms=int(self.cfg.get("tts_chunk_pause_ms", 95)),
-                )
+                try:
+                    synth_res = self.tts_engine.generate_complete_uncut_clip(
+                        chunks=chunks,
+                        profile_key=voice_key,
+                        out_wav=dest_wav,
+                        db=db,
+                        speed_mult=rate_adj,
+                        silence_pad_ms=int(self.cfg.get("tts_silence_pad_ms", 125)),
+                        silence_thresh_db=int(self.cfg.get("tts_silence_thresh_db", -45)),
+                        chunk_pause_ms=int(self.cfg.get("tts_chunk_pause_ms", 95)),
+                    )
+                except Exception as synth_err:
+                    print(f"[DubbingFitter Warning] Uncut TTS retry {attempt + 1} failed: {synth_err}")
+                    synth_res = {"ok": False}
                 if not synth_res.get("ok"):
                     total_retries += 1
                     continue
@@ -673,14 +677,38 @@ class DubbingFitter:
         def _run_one(idx: int, task: Dict[str, Any]):
             if cancel_event is not None and cancel_event.is_set():
                 return idx, task, {}
-            res = self.synthesize_and_fit_segment(
-                seg=task["seg"],
-                voice_key=task.get("voice_key", "female"),
-                raw_out_wav=task["out_wav"],
-                db=task.get("db"),
-                speed_mult=float(task.get("speed_mult", 1.0)),
-            )
-            return idx, task, res
+            try:
+                res = self.synthesize_and_fit_segment(
+                    seg=task["seg"],
+                    voice_key=task.get("voice_key", "female"),
+                    raw_out_wav=task["out_wav"],
+                    db=task.get("db"),
+                    speed_mult=float(task.get("speed_mult", 1.0)),
+                )
+                return idx, task, res
+            except Exception as item_err:
+                seg = task.get("seg") or {}
+                out_w = str(task.get("out_wav") or "")
+                print(f"[DubbingFitter Warning] Segment #{seg.get('id', idx)} recovered from error: {item_err}")
+                try:
+                    dur_ms = max(250, int(seg.get("end_ms", 0)) - int(seg.get("start_ms", 0)))
+                    if out_w and self.tts_engine is not None and hasattr(self.tts_engine, "generate_fallback_clip"):
+                        self.tts_engine.generate_fallback_clip(dur_ms, out_w)
+                except Exception:
+                    pass
+                return idx, task, {
+                    "out_wav": out_w,
+                    "tts_text": str(seg.get("kh_text") or ""),
+                    "rewritten_text": "",
+                    "recognized_text": "",
+                    "stt_similarity": 0.0,
+                    "retries": 1,
+                    "final_start_ms": int(seg.get("start_ms", 0)),
+                    "final_end_ms": int(seg.get("end_ms", 0)),
+                    "stretch_ratio": 1.0,
+                    "strategy": "error_fallback",
+                    "status": "NEEDS REVIEW",
+                }
 
         completed = 0
         with ThreadPoolExecutor(max_workers=workers) as pool:
