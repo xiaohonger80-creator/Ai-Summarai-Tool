@@ -29,13 +29,22 @@ class SpeechTranscriber:
     _model_cache: dict = {}
 
     @classmethod
+    def unload_model(cls, model_size: str = "") -> None:
+        """Release cached faster-whisper models from RAM/CPU immediately after Scan completes (AI Rest)."""
+        if model_size:
+            cls._model_cache.pop(model_size, None)
+        else:
+            cls._model_cache.clear()
+        gc.collect()
+
+    @classmethod
     def _get_whisper_model(cls, model_size: str = "base"):
-        """រក្សាទុក Model ក្នុង RAM (Cache) កុំឱ្យ Reload ឡើងវិញរៀងរាល់ 10 នាទី — គ្រប់គ្រង Thread សមស្របសម្រាប់កុំព្យូទ័រ Spech តូច"""
+        """រក្សាទុក Model ក្នុង RAM (Cache) កុំឱ្យ Reload ឡើងវិញរៀងរាល់ 10 នាទី — បត់បែនតាមកម្លាំង CPU/GPU"""
         if model_size not in cls._model_cache:
             from faster_whisper import WhisperModel
-            cpu_cores = os.cpu_count() or 4
-            # បែងចែក Threads សមរម្យ (ត្រឹមតែ 2 Cores ការពារកុំឲ្យ CPU ឡើង 95%-100% លើកុំព្យូទ័រ Spech ទាប)
-            threads = max(1, min(2, cpu_cores // 2 if cpu_cores >= 4 else 1))
+            from core.system_monitor import get_hardware_profile
+            hw = get_hardware_profile()
+            threads = max(2, int(hw.get("whisper_threads") or 2))
             try:
                 import torch
                 has_cuda = torch.cuda.is_available()
@@ -43,8 +52,7 @@ class SpeechTranscriber:
                 has_cuda = False
             device = "cuda" if has_cuda else "cpu"
             compute_type = "float16" if has_cuda else "int8"
-            # CPU mode ប្រើ num_workers=1 ដើម្បីសន្សំ RAM (< 600MB) និងកាត់បន្ថយ CPU Load
-            num_workers = 1 if not has_cuda else 2
+            num_workers = 2 if (has_cuda or hw.get("tier") == "high") else 1
             cls._model_cache[model_size] = WhisperModel(
                 model_size,
                 device=device,
@@ -256,7 +264,7 @@ class SpeechTranscriber:
         clean_wav: str,
         existing_items: list,
         model,
-        max_slices: int = 12,
+        max_slices: int = 16,
     ) -> list:
         """
         Ensures 100% start-to-end speech scan coverage: compares acoustic VAD speech regions
@@ -311,7 +319,7 @@ class SpeechTranscriber:
                 segs_gap, _ = model.transcribe(
                     norm_clip,
                     language="zh",
-                    beam_size=2,
+                    beam_size=1,
                     best_of=1,
                     vad_filter=False,
                     word_timestamps=False,
@@ -342,7 +350,7 @@ class SpeechTranscriber:
         recovered.sort(key=lambda x: int(x["start_ms"]))
         return recovered
 
-    def transcribe_local(self, wav_path: str, model_size: str = "base", word_timestamps: bool = True, use_demucs: bool = False):
+    def transcribe_local(self, wav_path: str, model_size: str = "base", word_timestamps: bool = False, use_demucs: bool = False):
         if not wav_path or not Path(wav_path).exists() or Path(wav_path).stat().st_size < 44:
             return []
         asr_in_wav = wav_path

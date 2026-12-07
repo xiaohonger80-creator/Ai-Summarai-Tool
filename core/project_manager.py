@@ -24,7 +24,7 @@ class ProjectManager:
     Handles serialization and deserialization of `.vfxproj` studio project files.
     """
 
-    FORMAT_VERSION = "1.7.8"
+    FORMAT_VERSION = "3.0.0"
 
     @classmethod
     def save_project(

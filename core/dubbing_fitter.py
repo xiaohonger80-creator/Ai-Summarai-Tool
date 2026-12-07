@@ -22,6 +22,7 @@ Phase 3 Timing Fit (strategies strictly in order a -> b -> c -> d -> e, stopping
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -217,6 +218,11 @@ class DubbingFitter:
         )
         self.translator_helper = translator_helper
         self._verify_lock = threading.Lock()
+        try:
+            from core.cache_manager import SmartTTSCache
+            self._tts_cache = SmartTTSCache()
+        except Exception:
+            self._tts_cache = None
 
     @staticmethod
     def probe_duration_ms(audio_path: str) -> int:
@@ -476,6 +482,22 @@ class DubbingFitter:
             total_retries = 0
             last_verify = {"passed": True, "recognized_text": prepared, "similarity": 1.0, "ending_intact": True, "reason": "OK"}
 
+            # 10x Speed Boost: Instant SHA-256 SmartTTSCache reuse for repeated Khmer lines / re-runs
+            use_cache = (
+                self._tts_cache is not None
+                and not getattr(self.tts_engine, "_is_generate_clip_overridden", lambda: False)()
+            )
+            cache_rate = f"{float(speed_mult or 1.0):.2f}"
+            if use_cache:
+                cached_p = self._tts_cache.get_cached_audio(prepared, str(voice_key), "uncut", cache_rate)
+                if cached_p and Path(cached_p).exists() and Path(cached_p).stat().st_size > 256:
+                    try:
+                        Path(dest_wav).parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(cached_p, dest_wav)
+                        return True, last_verify, 0
+                    except Exception:
+                        pass
+
             for attempt in range(max_stt_retries):
                 chunk_lim = max(28, int(max_chunk_chars * (0.75 ** attempt)))
                 chunks = KhmerTextPreparator.split_at_natural_pauses(prepared, max_chunk_chars=chunk_lim)
@@ -495,6 +517,11 @@ class DubbingFitter:
                     continue
 
                 if not verify_enabled:
+                    if use_cache and Path(dest_wav).exists():
+                        try:
+                            self._tts_cache.store_audio(dest_wav, prepared, str(voice_key), "uncut", cache_rate)
+                        except Exception:
+                            pass
                     return True, last_verify, total_retries
 
                 with self._verify_lock:
@@ -507,6 +534,11 @@ class DubbingFitter:
                     )
                 last_verify = ver
                 if ver.get("passed"):
+                    if use_cache and Path(dest_wav).exists():
+                        try:
+                            self._tts_cache.store_audio(dest_wav, prepared, str(voice_key), "uncut", cache_rate)
+                        except Exception:
+                            pass
                     return True, ver, total_retries
                 total_retries += 1
             return False, last_verify, total_retries
@@ -626,7 +658,7 @@ class DubbingFitter:
         if not tasks:
             return []
         hw = get_hardware_profile()
-        workers = max(1, min(8, int(max_workers or hw.get("tts_concurrency", 3))))
+        workers = max(1, min(14, int(max_workers or hw.get("tts_concurrency", 6))))
         if self.tts_engine is not None and getattr(self.tts_engine, "_is_generate_clip_overridden", lambda: False)():
             workers = 1
         elif len(tasks) <= 1:

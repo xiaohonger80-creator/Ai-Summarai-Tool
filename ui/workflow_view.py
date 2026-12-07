@@ -40,21 +40,21 @@ PIPELINE_STAGES = [
     {
         "key": "scan",
         "num": "02",
-        "icon": "🔍",
-        "title_kh": "ស្កេនសំឡេងពេញ 00:00→End",
-        "title_en": "Complete Scan 00:00→End + VAD",
-        "desc_kh": "ស្កេនសំឡេងទាំងអស់ពីដើមដល់ចប់ + Gap Recovery",
-        "desc_en": "Full Whisper VAD + Missed Gap Recovery + Clean",
+        "icon": "🎧",
+        "title_kh": "ក្រុមស្តាប់សំឡេង ៥ រូប → សម្រាក CPU",
+        "title_en": "5 Audio Scan Listeners + CPU Rest",
+        "desc_kh": "ទាញសំឡេង + VADខ្សឹប + Whisper + Gap Rescue + ញែកភេទ → ដក RAM",
+        "desc_en": "5 Audio Listeners 00:00→End + Unload Model & CPU Rest",
         "accent": "#00E5FF",
     },
     {
         "key": "translate",
         "num": "03",
         "icon": "🤖",
-        "title_kh": "វិភាគសាច់រឿង + អ្នកជំនាញ ៥ នាក់",
-        "title_en": "Story Analyst + 5 ZH→KH Experts",
-        "desc_kh": "ផ្គុំសាច់រឿង + Glossary + អ្នកជំនាញចិន-ខ្មែរទាំង ៥",
-        "desc_en": "Plot Assembly + Glossary + 5 Built-In Free Experts",
+        "title_kh": "ក្រុមពណ៌នារឿង ៥ រូប → អ្នកបកប្រែ ៥ រូប",
+        "title_en": "5 Story Descriptors → 5 ZH→KH Experts",
+        "desc_kh": "ពណ៌នាសាច់រឿង & Glossary → សម្រាក → បកប្រែលឿន 10x → សម្រាក CPU",
+        "desc_en": "5 Movie Descriptors → Rest → 5 Translators (10x) → Rest",
         "accent": "#A78BFA",
     },
     {
@@ -94,12 +94,12 @@ def infer_stage_from_message(msg: str, default_stage: str = "export") -> str:
     """Infers the active pipeline stage key from live v2/legacy worker progress messages."""
     m = (msg or "").lower()
     if any(k in m for k in (
-        "stage 0", "clean & merge", "step 1/5", "step 2/5", "ស្កេន", "ocr", "whisper",
-        "transcrib", "extract", "asr", "vad", "សម្អាត",
+        "stage 0", "clean & merge", "step 1/5", "step 2/5", "ស្កេន", "ក្រុមស្តាប់សំឡេង", "audio 5-ai",
+        "scan 5-ai", "ocr", "whisper", "transcrib", "extract", "asr", "vad", "សម្អាត",
     )):
         return "scan"
     if any(k in m for k in (
-        "stage 1", "stage 2", "stage 3", "stage 4", "stage 5", "story bible",
+        "stage 1", "stage 2", "stage 3", "stage 4", "stage 5", "story bible", "ក្រុមពណ៌នាសាច់រឿង",
         "understanding intent", "rewriting natural", "auto checks", "critic",
         "v2 translation", "step 3/5", "បកប្រែ", "translat", "glossary", "recap", "api pool",
     )):
@@ -110,7 +110,7 @@ def infer_stage_from_message(msg: str, default_stage: str = "export") -> str:
     )):
         return "dub"
     if any(k in m for k in (
-        "renderspec", "exact frame", "preview audio", "preview (", "anti-copyright",
+        "renderspec", "exact frame", "preview audio", "preview (", "preview", "anti-copyright",
         "copyright", "blur", "sfx", "bgm", "vocal", "lut", "mask", "effect", "កាត់ផ្តាច់",
     )):
         return "fx"

@@ -2,7 +2,7 @@
 """
 tests/test_low_spec_all_features.py
 ================================================================================
-End-to-End Low-Spec PC Stress & Smoothness Verification Suite (v1.7.8)
+End-to-End Low-Spec PC Stress & Smoothness Verification Suite (v3.0.0)
 Verifies that EVERY feature runs smoothly on Low-Spec PCs (8GB RAM / 4GB VRAM / 2-Thread CPU Cap)
 with zero crashes, zero UI freezes, sub-0.5s frame previews, and sequential VRAM/RAM cleanup.
 ================================================================================
@@ -234,6 +234,6 @@ class LowSpecAllFeaturesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     print("=" * 74)
-    print("  Ai Summarai v1.7.8 — Low-Spec PC End-to-End Smoothness Benchmark")
+    print("  Ai Summarai v3.0.0 — Low-Spec PC End-to-End Smoothness Benchmark")
     print("=" * 74)
     unittest.main(verbosity=2)

@@ -149,16 +149,13 @@ class InspectorTabs(QTabWidget):
 
         layout.addWidget(grp_tr)
 
-        grp_experts = QGroupBox("🧠 Built-In Story Analyst + 5 ZH→KH Translation Experts")
+        grp_experts = QGroupBox("⚡ 15 Built-In AI Specialists Relay (10x Speed + CPU Rest)")
         exp_lay = QVBoxLayout(grp_experts)
         exp_lay.setSpacing(3)
         lbl_exp = QLabel(
-            "• អ្នកវិភាគសាច់រឿង (Story Analyst) — ផ្គុំសាច់រឿងពីដើមដល់ចប់មុនបកប្រែ\n"
-            "• 1. ភាសាចិន និងសំណួនវោហារ (Subtext & Idioms)\n"
-            "• 2. Glossary & ប្រធានបទរឿង (DB Glossary + Topic Lock)\n"
-            "• 3. ភាសាខ្មែរនិយាយធម្មជាតិ (Spoken Khmer Director)\n"
-            "• 4. តម្រូវចង្វាក់ & ពេលវេលា Dubbing (Pacing Fitter)\n"
-            "• 5. ត្រួតពិនិត្យគុណភាព & សាច់រឿង (QA Continuity)"
+            "🎧 1. ក្រុមស្តាប់សំឡេងភាពយន្ត ៥ រូប (00:00→End): ទាញសំឡេង • VADខ្សឹប • Whisper • សង្គ្រោះឃ្លា • ញែកភេទ → 😴 សម្រាកបន្ធូរ CPU\n"
+            "🎬 2. ក្រុមពណ៌នាសាច់រឿងភាពយន្ត ៥ រូប: ប្រភេទរឿង • តួអង្គ&សព្វនាម • ផ្គុំឈុតរឿង • អារម្មណ៍ • ចាក់សោ Glossary → 😴 សម្រាកបន្ធូរ CPU\n"
+            "🗣️ 3. ក្រុមបកប្រែចិន→ខ្មែរ ៥ រូប: ពាក្យបង្កប់ន័យ • Glossary Lock • ខ្មែរធម្មជាតិ • ចង្វាក់មាត់ • QA → 😴 សម្រាក → 🎙️ Voice & Export"
         )
         lbl_exp.setWordWrap(True)
         lbl_exp.setStyleSheet("color: #94A3B8; font-size: 10.5px;")

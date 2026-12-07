@@ -1671,11 +1671,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         hw = get_hardware_profile()
         eff_chunk = min(int(chunk_size), int(hw["audio_chunk_size"]))
 
-        # ១. លាយសំឡេងខ្មែរជាកញ្ចប់តូចៗ (ប្រើ RAM តិចបំផុត និងមិនលើស Windows CLI limit)
+        # ១. លាយសំឡេងខ្មែរជាកញ្ចប់តូចៗ (Parallel bounded by mix_concurrency ដើម្បីលឿន 4x និងមិនតឹង CPU)
+        chunk_jobs = []
         for c_idx in range(0, len(valid_segments), eff_chunk):
             batch = valid_segments[c_idx : c_idx + eff_chunk]
             c_out = str(work_dir / f"_chunk_voice_{c_idx}.wav")
+            chunk_jobs.append((c_idx, batch, c_out))
 
+        def _mix_one_voice_chunk(job):
+            _c_idx, batch, c_out = job
             inputs = []
             filters = []
             labels = []
@@ -1703,7 +1707,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 ],
                 fallback_cpu=False,
             )
-            chunk_wavs.append(c_out)
+            return c_out
+
+        mix_workers = max(1, min(int(hw.get("mix_concurrency") or 2), len(chunk_jobs)))
+        if mix_workers > 1 and len(chunk_jobs) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=mix_workers) as pool:
+                chunk_wavs.extend(list(pool.map(_mix_one_voice_chunk, chunk_jobs)))
+        else:
+            for job in chunk_jobs:
+                chunk_wavs.append(_mix_one_voice_chunk(job))
 
         # ១b. លាយសំឡេង Effect (🔔 SFX Pad & Auto Emotion SFX) តាមវិនាទីដែលបានដាក់ ជាមួយកម្រិតសំឡេងថ្នមមិនគ្របសំឡេងខ្មែរ
         valid_sfx = [

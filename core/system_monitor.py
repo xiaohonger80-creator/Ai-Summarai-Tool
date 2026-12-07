@@ -33,30 +33,42 @@ def get_hardware_profile() -> dict:
         if total_ram_gb <= 4.5 or cores <= 2:
             ff_threads = 1 if cores <= 2 else 2
             audio_chunk_size = 25
-            tts_concurrency = 2
+            tts_concurrency = 3
             batch_concurrency = 2
+            whisper_threads = 2
+            translate_concurrency = 3
+            mix_concurrency = 1
             label = f"🟢 Ultra Low-Spec Safe ({cores}C / {total_ram_gb:.0f}GB)"
         else:
             ff_threads = max(1, min(3, cores - 1 if cores > 2 else cores))
             audio_chunk_size = 35
-            tts_concurrency = 3
+            tts_concurrency = 4
             batch_concurrency = 3
+            whisper_threads = max(2, min(3, cores - 1))
+            translate_concurrency = 4
+            mix_concurrency = 1
             label = f"🟢 Low-Spec Safe Mode ({cores}C / {total_ram_gb:.0f}GB)"
         priority_flags = CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS
     elif cores <= 8 or total_ram_gb <= 16.5:
         tier = "mid"
         ff_threads = max(2, min(6, cores - 1))
         audio_chunk_size = 50
-        tts_concurrency = 5
+        tts_concurrency = 8
         batch_concurrency = 4
+        whisper_threads = max(3, min(5, cores // 2))
+        translate_concurrency = 6
+        mix_concurrency = 2
         priority_flags = CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
         label = f"🔵 Balanced Mode ({cores}C / {total_ram_gb:.0f}GB)"
     else:
         tier = "high"
         ff_threads = max(4, min(12, cores - 2))
         audio_chunk_size = 80
-        tts_concurrency = min(8, max(5, cores // 2))
+        tts_concurrency = min(14, max(8, cores // 2))
         batch_concurrency = min(6, max(4, cores // 2))
+        whisper_threads = min(8, max(4, cores // 2))
+        translate_concurrency = min(10, max(6, cores // 2))
+        mix_concurrency = min(4, max(2, cores // 4))
         priority_flags = CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
         label = f"🚀 High-Spec Boost ({cores}C / {total_ram_gb:.0f}GB)"
 
@@ -68,6 +80,9 @@ def get_hardware_profile() -> dict:
         "audio_chunk_size": audio_chunk_size,
         "tts_concurrency": tts_concurrency,
         "batch_concurrency": batch_concurrency,
+        "whisper_threads": whisper_threads,
+        "translate_concurrency": translate_concurrency,
+        "mix_concurrency": mix_concurrency,
         "creationflags": priority_flags,
         "label": label,
     }

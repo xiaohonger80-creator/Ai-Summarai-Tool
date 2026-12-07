@@ -247,10 +247,22 @@ class StoryAnalystEngine:
             sc_num = sc["scene_id"]
             prev_ref = f"បន្តពីឈុតទី{sc_num - 1}" if idx > 0 else "ឈុតបើកឆាកដើម"
             next_ref = f"ភ្ជាប់ទៅឈុតទី{sc_num + 1}" if idx + 1 < len(scenes) else "ឈុតបិទបញ្ចប់ភាគ"
+            ex_txt = sc["excerpt"]
+            if any(k in ex_txt for k in ("滚", "找死", "混蛋", "闭嘴", "敢", "恨")):
+                sc_emo = "angry_conflict"
+            elif any(k in ex_txt for k in ("爱", "喜欢", "想你", "结婚", "宝贝", "亲爱的")):
+                sc_emo = "romantic"
+            elif any(k in ex_txt for k in ("哭", "对不起", "死了", "别走", "求你", "心痛")):
+                sc_emo = "sad_emotional"
+            elif any(k in ex_txt for k in ("怎么可能", "天哪", "不可能", "竟然", "居然")):
+                sc_emo = "dramatic_shock"
+            else:
+                sc_emo = "narrative_tension"
             scene_arcs.append({
                 "scene_id": sc_num,
                 "time_range": sc["time_range"],
                 "topic": f"ឈុតទី {sc_num} ({sc['line_count']} ជួរ)",
+                "emotion": sc_emo,
                 "plot_summary_kh": f"{prev_ref} — ការសន្ទនាបន្តសាច់រឿង ({sc['time_range']})។",
                 "plot_summary_en": sc["excerpt"][:180],
                 "continuity_link": f"{prev_ref} -> {next_ref}",
@@ -276,12 +288,14 @@ class StoryAnalystEngine:
             "central_conflict": existing_bible.setting if (existing_bible and existing_bible.setting) else story_arc_en,
             "story_arc_kh": story_arc_kh,
             "story_arc_en": story_arc_en,
+            "movie_description_kh": story_arc_kh,
+            "movie_description_en": story_arc_en,
             "scene_arcs": scene_arcs,
             "characters": [c.model_dump() for c in char_map.values()],
             "relationships": [r.model_dump() for r in (existing_bible.relationships if existing_bible else [])],
             "honorifics": [h.model_dump() for h in (existing_bible.honorifics if existing_bible else [])],
             "glossary": locked_glossary,
-            "engine": "built_in_local_analyst",
+            "engine": "built_in_5_story_descriptors",
         }
 
     @classmethod
@@ -349,9 +363,12 @@ class StoryAnalystEngine:
         allow_llm = (low_m != "google-free" and low_u != "google-free")
         if allow_llm and sampled_script:
             prompt = (
-                "You are the Lead Story Analyst & Plot Assembler for a Chinese-to-Khmer Drama Dubbing Studio.\n"
-                "Analyze the COMPLETE scanned dialogue script from opening scene to ending BEFORE translation begins, "
-                "stitch every scene together so translators never lose the plot or go off-topic.\n\n"
+                "You are a team of 5 Experienced Movie Story-Descriptor Specialists for a Chinese-to-Khmer Dubbing Studio:\n"
+                "  [Descriptor 1 - Genre, Era & World]: Identify movie genre, historical/modern era, setting & tone.\n"
+                "  [Descriptor 2 - Character & Pronouns]: Identify every character (female/male) and Khmer pronoun pairs.\n"
+                "  [Descriptor 3 - Scene-by-Scene Movie Describer]: Describe the complete movie plot 00:00->End and stitch every scene.\n"
+                "  [Descriptor 4 - Emotion & Climax Director]: Tag central conflict and emotion per scene (romantic, shock, angry, sad, tension).\n"
+                "  [Descriptor 5 - Glossary & Topic Guardian]: Lock ALL existing DB Glossary terms + story terms so translation never drifts off-topic.\n\n"
                 f"Existing Mandatory DB Glossary (MUST preserve & keep matching the story):\n{gloss_block}\n\n"
                 f"{('Past Translation Memory:\n' + tm_hints + '\n\n') if tm_hints else ''}"
                 f"Scene Timeline Breakdown:\n" + "\n".join(scene_digest_lines) + "\n\n"
@@ -362,9 +379,9 @@ class StoryAnalystEngine:
                 '  "era": "modern|historical|fantasy|republic",\n'
                 '  "setting": "short setting description",\n'
                 '  "central_conflict": "1-sentence core conflict",\n'
-                '  "story_arc_kh": "2-4 sentences in natural Khmer summarizing the ENTIRE plot from start to end so translators stay on-topic",\n'
-                '  "story_arc_en": "2-3 sentences English plot overview connecting beginning -> climax -> end",\n'
-                '  "scene_arcs": [{"scene_id": 1, "topic": "short scene topic", "plot_summary_kh": "Khmer summary connected to prev/next scenes", "continuity_link": "how it leads to next scene"}],\n'
+                '  "story_arc_kh": "3-5 sentences in natural Khmer describing the ENTIRE movie from opening to ending so translators stay on-topic",\n'
+                '  "story_arc_en": "2-3 sentences English movie description connecting beginning -> climax -> end",\n'
+                '  "scene_arcs": [{"scene_id": 1, "topic": "short scene topic", "emotion": "romantic|dramatic_shock|angry_conflict|sad_emotional|narrative_tension", "plot_summary_kh": "Khmer description connected to prev/next scenes", "continuity_link": "how it leads to next scene"}],\n'
                 '  "characters": [{"name": "char name", "gender": "female|male|unknown", "role": "role", "default_register": "casual|warm|intimate|formal|cold|aggressive"}],\n'
                 '  "relationships": [{"speaker_a": "A", "speaker_b": "B", "relation_type": "romance_couple|friends_peers|family_parent_child|siblings|boss_subordinate|hostile_stranger_rivals|period_royalty|inner_thought", "pronouns_a_to_b": "បង/អូន", "pronouns_b_to_a": "អូន/បង"}],\n'
                 '  "honorifics": [{"source_term": "哥", "khmer_rendering": "បង", "context_note": "older male"}],\n'
@@ -406,10 +423,14 @@ class StoryAnalystEngine:
                         if lsc:
                             if str(lsc.get("topic") or "").strip():
                                 sc["topic"] = str(lsc["topic"]).strip()
+                            if str(lsc.get("emotion") or "").strip():
+                                sc["emotion"] = str(lsc["emotion"]).strip()
                             if str(lsc.get("plot_summary_kh") or "").strip():
                                 sc["plot_summary_kh"] = str(lsc["plot_summary_kh"]).strip()
                             if str(lsc.get("continuity_link") or "").strip():
                                 sc["continuity_link"] = str(lsc["continuity_link"]).strip()
+                    base_analysis["movie_description_kh"] = base_analysis.get("story_arc_kh", "")
+                    base_analysis["movie_description_en"] = base_analysis.get("story_arc_en", "")
 
                     if isinstance(parsed.get("characters"), list) and parsed["characters"]:
                         base_analysis["characters"] = parsed["characters"]

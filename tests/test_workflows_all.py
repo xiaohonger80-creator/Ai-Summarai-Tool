@@ -1033,6 +1033,147 @@ class WorkflowAllTests(unittest.TestCase):
             finally:
                 self._cleanup_window(win)
 
+    def test_13_fifteen_builtin_ai_relay_cpu_rest_and_turbo_cache(self):
+        """Verify 5 Audio Listeners + 5 Movie Descriptors + 5 Translators, sequential AI Relay CPU rest/unload, and 10x caches."""
+        import wave
+        import numpy as np
+        from core.ai_relay_orchestrator import (
+            ALL_BUILTIN_AI_SPECIALISTS,
+            AudioScanListeningCouncil,
+            BuiltInAIRelay,
+            FIVE_AUDIO_SCAN_LISTENERS,
+            FIVE_MOVIE_STORY_DESCRIPTORS,
+            MovieStoryDescriptorCouncil,
+        )
+        from core.dubbing_fitter import DubbingFitter, STTVerifier
+        from core.long_video_engine import LongVideoStreamEngine
+        from core.system_monitor import get_hardware_profile
+        from core.transcriber import SpeechTranscriber
+        from core.translator import ZHtoKHTranslator
+        from core.cache_manager import SmartTTSCache
+
+        # 1. Verify all 15 Built-In AI Specialists + new workspace skills exist
+        self.assertEqual(len(FIVE_AUDIO_SCAN_LISTENERS), 5)
+        self.assertEqual(len(FIVE_MOVIE_STORY_DESCRIPTORS), 5)
+        self.assertEqual(len(ALL_BUILTIN_AI_SPECIALISTS), 15)
+        self.assertTrue((ROOT / ".agents" / "skills" / "audio-scan-listeners" / "SKILL.md").exists())
+        self.assertTrue((ROOT / ".agents" / "skills" / "movie-story-descriptors" / "SKILL.md").exists())
+
+        hw = get_hardware_profile()
+        for key in ("whisper_threads", "translate_concurrency", "tts_concurrency", "mix_concurrency"):
+            self.assertIn(key, hw)
+            self.assertGreaterEqual(int(hw[key]), 1)
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            relay = BuiltInAIRelay(cooldown_ms=30, max_wait_ms=120)
+            emitted_msgs = []
+
+            # 2. Team 1 (5 Audio Listeners) -> runs scan, unloads Whisper cache, rests CPU, hands off to Team 2
+            SpeechTranscriber._model_cache["base"] = object()
+            fake_scanned = [
+                {"id": 1, "start_ms": 0, "end_ms": 1800, "zh_text": "林总：快把合同给我，别废话！", "voice_override": "female"},
+                {"id": 2, "start_ms": 2000, "end_ms": 3800, "zh_text": "顾寒：我爱你，怎么可能害你？", "voice_override": "male"},
+                {"id": 3, "start_ms": 65000, "end_ms": 67500, "zh_text": "林总：滚！我再也不信你了。", "voice_override": "female"},
+            ]
+            with patch.object(LongVideoStreamEngine, "stream_voice_long_video", return_value=fake_scanned):
+                items, scan_ho = AudioScanListeningCouncil.run_complete_scan(
+                    video_path=str(td_p / "dummy.mp4"),
+                    work_dir=str(td_p / "work"),
+                    extract_mode="voice",
+                    whisper_model="base",
+                    progress_cb=lambda p, m: emitted_msgs.append(m),
+                    relay=relay,
+                )
+            self.assertEqual(len(items), 3)
+            self.assertEqual(len(SpeechTranscriber._model_cache), 0, "Whisper model MUST unload during Scan AI rest!")
+            self.assertEqual(relay.stage_states["scan_team"], "resting")
+            self.assertEqual(scan_ho.from_stage, "scan_team")
+            self.assertEqual(scan_ho.to_stage, "story_team")
+            self.assertTrue(any("សម្រាកបន្ធូរ CPU" in m for m in emitted_msgs))
+
+            # 3. Team 2 (5 Movie Story Descriptors) -> describes movie, emotions, glossary -> rests -> hands off to Team 3
+            db_gl = [{"src_term": "林总", "kh_term": "អ្នកនាង លីន"}]
+            analysis, story_ho = MovieStoryDescriptorCouncil.describe_movie_from_scan(
+                items,
+                db_glossary=db_gl,
+                bible_path=td_p / "story_bible_v2.json",
+                analysis_path=td_p / "story_analysis_v2.json",
+                api_url="google-free",
+                model="google-free",
+                progress_cb=lambda p, m: emitted_msgs.append(m),
+                relay=relay,
+            )
+            self.assertEqual(relay.stage_states["story_team"], "resting")
+            self.assertEqual(story_ho.from_stage, "story_team")
+            self.assertEqual(story_ho.to_stage, "translate_team")
+            self.assertTrue(bool(analysis.get("movie_description_kh")))
+            self.assertEqual(len(analysis.get("descriptor_team") or []), 5)
+            self.assertTrue(all(sc.get("emotion") for sc in (analysis.get("scene_arcs") or [])))
+            self.assertEqual(analysis.get("glossary", {}).get("林总"), "អ្នកនាង លីន")
+
+            # 4. Team 3 Turbo 10x Parallel Translation + SHA-256 Cache (0 mirror calls on 2nd pass)
+            old_cache_path = ZHtoKHTranslator._TRANSLATE_CACHE_PATH
+            try:
+                ZHtoKHTranslator._TRANSLATE_CACHE_PATH = td_p / "tr_cache.json"
+                ZHtoKHTranslator.clear_translation_cache()
+                call_counter = [0]
+
+                def _mock_mirror(q, retries=3):
+                    call_counter[0] += 1
+                    lines = [ln for ln in str(q).split("\n") if ln.strip()]
+                    return "\n".join(f"{ln} សួស្តី" for ln in lines)
+
+                segs_30 = [
+                    {"id": i + 1, "start_ms": i * 1500, "end_ms": i * 1500 + 1200, "zh_text": f"测试第{i + 1}句"}
+                    for i in range(30)
+                ]
+                tr = ZHtoKHTranslator(api_key="", base_url="google-free", model="google-free", glossary=db_gl, story_analysis=analysis)
+                with patch.object(ZHtoKHTranslator, "_query_free_mirrors", side_effect=_mock_mirror):
+                    out1 = tr.translate_batch(segs_30)
+                    first_calls = call_counter[0]
+                    out2 = tr.translate_batch(segs_30)
+                    second_calls = call_counter[0] - first_calls
+                self.assertEqual(len(out1), 30)
+                self.assertEqual(len(out2), 30)
+                self.assertGreater(first_calls, 0)
+                self.assertEqual(second_calls, 0, "Second pass must hit SHA-256 translation cache with 0 network calls!")
+            finally:
+                ZHtoKHTranslator._TRANSLATE_CACHE_PATH = old_cache_path
+                ZHtoKHTranslator._TRANSLATE_CACHE_LOADED = False
+                ZHtoKHTranslator._TRANSLATE_CACHE.clear()
+
+            # 5. Team 4 SmartTTSCache inside DubbingFitter (0 synth calls on repeated Khmer line)
+            synth_calls = [0]
+
+            class DummyTTS:
+                def _is_generate_clip_overridden(self):
+                    return False
+
+                def generate_complete_uncut_clip(self, chunks, profile_key, out_wav, **kwargs):
+                    synth_calls[0] += 1
+                    sr = 16000
+                    pcm = (np.sin(2 * np.pi * 300 * np.linspace(0, 0.8, int(sr * 0.8))) * 8000).astype(np.int16)
+                    Path(out_wav).parent.mkdir(parents=True, exist_ok=True)
+                    with wave.open(str(out_wav), "wb") as wf:
+                        wf.setnchannels(1)
+                        wf.setsampwidth(2)
+                        wf.setframerate(sr)
+                        wf.writeframes(pcm.tobytes())
+                    return {"ok": True, "chunks_ok": len(chunks)}
+
+            fitter = DubbingFitter(
+                tts_engine=DummyTTS(),
+                verifier=STTVerifier(backend="none"),
+                pipeline_cfg={"enable_stt_verify": False},
+            )
+            fitter._tts_cache = SmartTTSCache(str(td_p / "tts_cache"))
+            seg_a = {"id": 1, "start_ms": 0, "end_ms": 1000, "kh_text": "សួស្តីបងប្រុស"}
+            fitter.synthesize_and_fit_segment(seg_a, "female", str(td_p / "v1.wav"))
+            fitter.synthesize_and_fit_segment(seg_a, "female", str(td_p / "v2.wav"))
+            self.assertEqual(synth_calls[0], 1, "Repeated Khmer line MUST reuse SmartTTSCache without re-synthesizing!")
+            self.assertTrue((td_p / "v2.wav").exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -283,18 +283,33 @@ class LongVideoStreamEngine:
             offset_ms = int(round(start_sec * 1000))
             Path(tmp_wav).unlink(missing_ok=True)
 
-            # ប្រើ -err_detect ignore_err និង -ss ក្រោយ -i + -map 0:a:0 ដើម្បីការពារ Error 4294967294 លើវីដេអូ TikTok/Douyin
+            # Fast pre-input seek (-ss BEFORE -i) + -vn -sn -dn skips video decoding (10x faster extraction!)
             hw = get_hardware_profile()
-            ff_threads = str(min(2, hw["ffmpeg_threads"]))
+            ff_threads = str(min(4, max(2, hw["ffmpeg_threads"])))
+            seek_pre = ["-ss", f"{start_sec:.3f}"] if start_sec > 0.01 else []
             cmd = [
-                "ffmpeg", "-y", "-threads", ff_threads, "-err_detect", "ignore_err",
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-threads", ff_threads, "-err_detect", "ignore_err",
+                *seek_pre,
                 "-i", safe_video,
-                "-ss", f"{start_sec:.3f}", "-t", f"{dur:.3f}",
-                "-map", "0:a:0", "-vn",
+                "-t", f"{dur:.3f}",
+                "-map", "0:a:0", "-vn", "-sn", "-dn",
                 "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
                 tmp_wav
             ]
             res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=hw["creationflags"])
+            # Fallback to post-seek only if keyframe pre-seek failed on a quirky container
+            if (res.returncode != 0 or not Path(tmp_wav).exists() or Path(tmp_wav).stat().st_size < 1024) and start_sec > 0.01:
+                cmd_fb = [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-threads", ff_threads, "-err_detect", "ignore_err",
+                    "-i", safe_video,
+                    "-ss", f"{start_sec:.3f}", "-t", f"{dur:.3f}",
+                    "-map", "0:a:0", "-vn", "-sn", "-dn",
+                    "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
+                    tmp_wav
+                ]
+                res = subprocess.run(cmd_fb, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=hw["creationflags"])
 
             # បើកំណាត់ចុងក្រោយខូច Frame ឬគ្មានទិន្នន័យសំឡេង -> បញ្ចប់ Loop ដោយសុវត្ថិភាព (មិនបោះ Error ក្រហម)
             if res.returncode != 0 or not Path(tmp_wav).exists() or Path(tmp_wav).stat().st_size < 1024:

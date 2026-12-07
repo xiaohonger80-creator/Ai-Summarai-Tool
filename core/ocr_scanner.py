@@ -35,20 +35,41 @@ except ImportError:
 
 
 class SubtitleOCRScanner:
+    _active_instances: list = []
+
     def __init__(self):
-        # កំណត់ Parameter ច្បាស់លាស់បំផុតសម្រាប់ចាប់អក្សរចិន និងកំណត់ Threads = 2 ការពារ CPU 100%
+        # កំណត់ Parameter ច្បាស់លាស់បំផុតសម្រាប់ចាប់អក្សរចិន និងកំណត់ Threads តាមកម្លាំង CPU
+        from core.system_monitor import get_hardware_profile
+        hw = get_hardware_profile()
+        ocr_t = 4 if hw.get("tier") == "high" else (3 if hw.get("tier") == "mid" else 2)
         ocr_params = {
             "Det.box_thresh": 0.22,
             "Det.unclip_ratio": 2.2,
             "Global.text_score": 0.32,
-            "EngineConfig.onnxruntime.intra_op_num_threads": 2,
+            "EngineConfig.onnxruntime.intra_op_num_threads": ocr_t,
             "EngineConfig.onnxruntime.inter_op_num_threads": 1,
-            "EngineConfig.openvino.inference_num_threads": 2,
+            "EngineConfig.openvino.inference_num_threads": ocr_t,
         }
         if _IS_RAPIDOCR_V3:
             self.ocr = RapidOCR(params=ocr_params)
         else:
             self.ocr = RapidOCR(box_thresh=0.22, unclip_ratio=2.2)
+        SubtitleOCRScanner._active_instances.append(self)
+
+    def unload(self) -> None:
+        """Release ONNX/RapidOCR runtime from RAM when Scan AI Team enters rest state."""
+        self.ocr = None
+        gc.collect()
+
+    @classmethod
+    def unload_all(cls) -> None:
+        for inst in list(cls._active_instances):
+            try:
+                inst.ocr = None
+            except Exception:
+                pass
+        cls._active_instances.clear()
+        gc.collect()
 
     @staticmethod
     def _clean_text(text: str) -> str:

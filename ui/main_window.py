@@ -3018,65 +3018,35 @@ class MainWindow(QMainWindow):
                 (work_dir / "_tmp_preview.mp4").unlink(missing_ok=True)
                 (work_dir / "preview_muxed.mp4").unlink(missing_ok=True)
 
-            if mode == "hybrid":
-                emit(12, "Scanning Hybrid (OCR + Voice Speech + Real Actor VAD Alignment)...")
-                crop_y = int(self.db.get_setting("ocr_y_pct", "72")) / 100.0
-                crop_h = int(self.db.get_setting("ocr_h_pct", "28")) / 100.0
-                from core.ocr_scanner import SubtitleOCRScanner
-                from core.transcriber import SpeechTranscriber
-                items = LongVideoStreamEngine.stream_hybrid_long_video(
-                    video_path=self.video_path,
-                    work_dir=str(work_dir),
-                    scanner=SubtitleOCRScanner(),
-                    transcriber=SpeechTranscriber(),
-                    mode="local",
-                    api_cfg={"api_key": "", "base_url": api_url, "whisper_model": whisper_model},
-                    fps=2,
-                    crop_ratio=crop_h,
-                    crop_y_offset=crop_y,
-                    progress_cb=lambda p, msg: emit(12 + int(p * 0.78), msg),
-                    stop_event=self._cancel_event,
-                )
-            elif mode == "voice":
-                emit(15, "Streaming complete speech 00:00→End (VAD + Gap Recovery)...")
-                from core.transcriber import SpeechTranscriber
-                asr = SpeechTranscriber()
-                items = LongVideoStreamEngine.stream_voice_long_video(
-                    video_path=self.video_path,
-                    work_dir=str(work_dir),
-                    transcriber=asr,
-                    mode="local",
-                    api_cfg={"api_key": "", "base_url": api_url, "whisper_model": whisper_model},
-                    progress_cb=lambda p, msg: emit(15 + int(p * 0.76), msg),
-                    stop_event=self._cancel_event,
-                )
-            else:
-                emit(15, "Streaming subtitle area in 10-minute windows (2 FPS)...")
-                crop_y = int(self.db.get_setting("ocr_y_pct", "72")) / 100.0
-                crop_h = int(self.db.get_setting("ocr_h_pct", "28")) / 100.0
-                from core.ocr_scanner import SubtitleOCRScanner
-                scanner = SubtitleOCRScanner()
-                items = LongVideoStreamEngine.stream_ocr_long_video(
-                    video_path=self.video_path,
-                    work_dir=str(work_dir),
-                    scanner=scanner,
-                    fps=2,
-                    crop_ratio=crop_h,
-                    crop_y_offset=crop_y,
-                    progress_cb=lambda p, msg: emit(15 + int(p * 0.76), msg),
-                    stop_event=self._cancel_event,
-                )
+            from core.ai_relay_orchestrator import (
+                AudioScanListeningCouncil,
+                BuiltInAIRelay,
+                MovieStoryDescriptorCouncil,
+            )
+            relay = BuiltInAIRelay()
+            crop_y = int(self.db.get_setting("ocr_y_pct", "72")) / 100.0
+            crop_h = int(self.db.get_setting("ocr_h_pct", "28")) / 100.0
+            items, _scan_handoff = AudioScanListeningCouncil.run_complete_scan(
+                video_path=self.video_path,
+                work_dir=str(work_dir),
+                extract_mode=mode,
+                whisper_model=whisper_model,
+                api_url=api_url,
+                crop_y=crop_y,
+                crop_h=crop_h,
+                progress_cb=lambda p, msg: emit(10 + int(p * 0.78), msg),
+                stop_event=self._cancel_event,
+                relay=relay,
+            )
             self.db.insert_segments(self.project_id, items)
             self.db.fix_all_overlaps(self.project_id)
 
-            emit(94, "🧠 កំពុងវិភាគ & ផ្គុំសាច់រឿងចូលគ្នា (Story Analyst + Glossary Lock)...")
             scene_cnt = 0
             try:
-                from core.translators.five_experts import StoryAnalystEngine
                 ckpt_dir = work_dir / "checkpoints"
                 ckpt_dir.mkdir(parents=True, exist_ok=True)
                 all_scanned = self.db.get_segments(self.project_id)
-                analysis = StoryAnalystEngine.analyze_full_story(
+                analysis, _story_handoff = MovieStoryDescriptorCouncil.describe_movie_from_scan(
                     all_scanned,
                     db_glossary=self.db.get_glossary(),
                     bible_path=ckpt_dir / "story_bible_v2.json",
@@ -3085,11 +3055,15 @@ class MainWindow(QMainWindow):
                     api_key="",
                     model=model_id,
                     force_rebuild=True,
+                    progress_cb=lambda p, m: emit(88 + int(p * 0.10), m),
+                    stop_event=self._cancel_event,
+                    relay=relay,
                 )
                 scene_cnt = len(analysis.get("scene_arcs") or [])
             except Exception as _ana_err:
-                print(f"[StoryAnalyst Post-Scan Info] {_ana_err}")
-            return f"Done — {len(items)} lines scanned (00:00→End) & {scene_cnt} story scenes assembled."
+                print(f"[StoryDescriptor Post-Scan Info] {_ana_err}")
+            self._last_relay_handoffs = list(relay.handoffs)
+            return f"Done — 5 Audio Listeners scanned {len(items)} lines (00:00→End) & 5 Movie Descriptors assembled {scene_cnt} scenes."
 
         def on_extract_done():
             if getattr(self, "active_series_profile_id", 0) > 0:
@@ -3916,9 +3890,10 @@ class MainWindow(QMainWindow):
         translate_diag = {"ok_count": 0, "total": len(target_segs), "error": "", "empty_fail": False}
 
         def task(emit):
-            # ជំហានទី ៣៖ វិភាគសាច់រឿង + អ្នកជំនាញ ៥ រូប បកប្រែ ចិន -> ខ្មែរ រក្សាទុកចូល SQLite
+            # ជំហានទី ៣៖ ក្រុមពណ៌នាសាច់រឿង ៥ រូប (Rest) → ក្រុមអ្នកជំនាញបកប្រែ ៥ រូប (Rest)
             from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
-            from core.translators.five_experts import StoryAnalystEngine
+            from core.ai_relay_orchestrator import BuiltInAIRelay, MovieStoryDescriptorCouncil
+            relay = BuiltInAIRelay()
             work_dir = Path(f"data/workspace/proj_{self.project_id}")
             ckpt_dir = work_dir / "checkpoints"
             ckpt_dir.mkdir(parents=True, exist_ok=True)
@@ -3935,12 +3910,11 @@ class MainWindow(QMainWindow):
             if getattr(self, "active_series_profile_id", 0) > 0:
                 self._seed_project_bible_from_series(self.project_id, self.active_series_profile_id)
 
-            emit(3, "🧠 កំពុងវិភាគ & ផ្គុំសាច់រឿង (Story Analyst + Glossary Lock)...")
             glossary = self.db.get_glossary()
             all_ctx_segs = self.db.get_segments(self.project_id)
             story_analysis = {}
             try:
-                story_analysis = StoryAnalystEngine.analyze_full_story(
+                story_analysis, _story_ho = MovieStoryDescriptorCouncil.describe_movie_from_scan(
                     all_ctx_segs,
                     db_glossary=glossary,
                     bible_path=ckpt_dir / "story_bible_v2.json",
@@ -3949,11 +3923,16 @@ class MainWindow(QMainWindow):
                     api_key=api_key,
                     model=model,
                     force_rebuild=bool(force_all),
+                    progress_cb=lambda p, m: emit(2 + int(p * 0.06), m),
+                    stop_event=self._cancel_event,
+                    relay=relay,
                 )
                 self._sync_story_bible_to_project_and_speakers(self.project_id, overwrite_segments=False)
                 glossary = self.db.get_glossary()
             except Exception as _ana_err:
-                print(f"[StoryAnalyst Pre-Translate Info] {_ana_err}")
+                print(f"[StoryDescriptor Pre-Translate Info] {_ana_err}")
+
+            t_tr_start = relay.mark_working("translate_team", emit_cb=lambda m: emit(9, m))
 
             dub_style = self.combo_trans_style.currentData() if hasattr(self, "combo_trans_style") else "multi_pass"
             is_multipass_mode = dub_style in ("multi_pass", "legacy_multi_pass")
@@ -4020,6 +3999,14 @@ class MainWindow(QMainWindow):
                         self.db.update_segment(seg_id, kh_text=clean_kh, status="Ready", tts_audio_path="")
 
             self._sync_story_bible_to_project_and_speakers(self.project_id, overwrite_segments=False)
+            relay.rest_and_handoff(
+                "translate_team",
+                to_stage="voice_team",
+                started_at=t_tr_start,
+                emit_cb=lambda m: emit(99, m),
+                cancel_event=self._cancel_event,
+            )
+            self._last_relay_handoffs = list(relay.handoffs)
 
             target_ids = {int(s["id"]) for s in target_segs if s.get("id")}
             cur_rows = self.db.get_segments(self.project_id)
@@ -4250,6 +4237,9 @@ class MainWindow(QMainWindow):
                 else:
                     generated_count[0] += 1
 
+            from core.ai_relay_orchestrator import BuiltInAIRelay
+            voice_relay = BuiltInAIRelay()
+            t_v_start = voice_relay.mark_working("voice_team", emit_cb=lambda m: emit(8, m))
             if parallel_tasks:
                 import threading as _th
                 db_lock = _th.Lock()
@@ -4285,6 +4275,13 @@ class MainWindow(QMainWindow):
                     cancel_event=self._cancel_event,
                     on_item_done=_on_dub_item_done,
                 )
+            voice_relay.rest_and_handoff(
+                "voice_team",
+                to_stage="render_team",
+                started_at=t_v_start,
+                emit_cb=lambda m: emit(92, m),
+                cancel_event=self._cancel_event,
+            )
 
             try:
                 DubbingReporter.write_reports(
@@ -5668,62 +5665,45 @@ class MainWindow(QMainWindow):
                 self.db.update_project_edits(proj_id, edits_dict=ep_preset)
                 edits = self.db.get_project_edits(proj_id)
 
-        # --- [Step 1/5] Scan Chinese Dialogue ---
+        # --- [Step 1/5] Built-In AI Relay Team 1: 5 Audio-Scan Listeners -> Rest/Unload -> Handoff ---
+        from core.ai_relay_orchestrator import (
+            AudioScanListeningCouncil,
+            BuiltInAIRelay,
+            MovieStoryDescriptorCouncil,
+        )
+        relay = BuiltInAIRelay()
         if self._cancel_event.is_set():
             raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 1/5។")
         existing = self.db.get_segments(proj_id)
         if not existing:
-            _sub_emit(5, "[Step 1/5] កំពុងស្រង់សំឡេងពេញរឿង 00:00→ចប់ + Actor VAD (Scan ZH)...")
             whisper_model = str(cfg.get("whisper_model") or ("small" if asr_mode == 1 else ("tiny" if asr_mode == 2 else "base")))
-            if extract_mode == "hybrid":
-                from core.ocr_scanner import SubtitleOCRScanner
-                from core.transcriber import SpeechTranscriber
-                items = LongVideoStreamEngine.stream_hybrid_long_video(
-                    video_path=vid_path,
-                    work_dir=str(work_dir),
-                    scanner=SubtitleOCRScanner(),
-                    transcriber=SpeechTranscriber(),
-                    mode="local",
-                    api_cfg={"api_key": "", "base_url": api_url, "whisper_model": whisper_model},
-                    fps=2,
-                    crop_ratio=crop_h,
-                    crop_y_offset=crop_y,
-                    progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.22), f"[Step 1/5] {m}"),
-                    stop_event=self._cancel_event,
-                )
-            elif extract_mode == "voice":
-                from core.transcriber import SpeechTranscriber
-                asr = SpeechTranscriber()
-                items = LongVideoStreamEngine.stream_voice_long_video(
-                    video_path=vid_path,
-                    work_dir=str(work_dir),
-                    transcriber=asr,
-                    mode="local",
-                    api_cfg={"api_key": "", "base_url": api_url, "whisper_model": whisper_model},
-                    progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.22), f"[Step 1/5] {m}"),
-                    stop_event=self._cancel_event,
-                )
-            else:
-                from core.ocr_scanner import SubtitleOCRScanner
-                scanner = SubtitleOCRScanner()
-                items = LongVideoStreamEngine.stream_ocr_long_video(
-                    video_path=vid_path,
-                    work_dir=str(work_dir),
-                    scanner=scanner,
-                    fps=2,
-                    crop_ratio=crop_h,
-                    crop_y_offset=crop_y,
-                    progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.22), f"[Step 1/5] {m}"),
-                    stop_event=self._cancel_event,
-                )
+            items, _scan_handoff = AudioScanListeningCouncil.run_complete_scan(
+                video_path=vid_path,
+                work_dir=str(work_dir),
+                extract_mode=extract_mode,
+                whisper_model=whisper_model,
+                api_url=api_url,
+                crop_y=crop_y,
+                crop_h=crop_h,
+                progress_cb=lambda p, m: _sub_emit(5 + int(p * 0.22), f"[Step 1/5] {m}"),
+                stop_event=self._cancel_event,
+                relay=relay,
+            )
             self.db.insert_segments(proj_id, items)
         else:
-            _sub_emit(24, f"[Step 1/5] មានអត្ថបទចិនស្រាប់ ({len(existing)} ជួរ) — បន្តទៅជំហានបន្ទាប់...")
+            relay.rest_and_handoff(
+                "scan_team",
+                to_stage="story_team",
+                payload={"line_count": len(existing), "reused_existing": True},
+                unload_callbacks=[AudioScanListeningCouncil.unload_scan_models],
+                emit_cb=lambda m: _sub_emit(24, f"[Step 1/5] {m}"),
+                cancel_event=self._cancel_event,
+            )
 
-        # --- [Step 2/5] Clean Noise, Fix Overlaps & Whole-Story Analysis ---
+        # --- [Step 2/5] Clean Noise + Built-In AI Relay Team 2: 5 Movie Story Descriptors -> Rest -> Handoff ---
         if self._cancel_event.is_set():
             raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 2/5។")
-        _sub_emit(28, "[Step 2/5] កំពុងសម្អាតជួរសំរាម & Watermark (Clean Noise)...")
+        _sub_emit(27, "[Step 2/5] កំពុងសម្អាតជួរសំរាម & Watermark (Clean Noise)...")
         removed = self.db.clean_noise_segments(proj_id)
         self.db.fix_all_overlaps(proj_id)
         if prof and prof.get("default_voice_map"):
@@ -5731,13 +5711,11 @@ class MainWindow(QMainWindow):
 
         story_analysis = {}
         try:
-            _sub_emit(31, "[Step 2/5] 🧠 កំពុងវិភាគ & ផ្គុំសាច់រឿងចូលគ្នា + ចាក់សោ Glossary...")
-            from core.translators.five_experts import StoryAnalystEngine
             ckpt_dir = work_dir / "checkpoints"
             ckpt_dir.mkdir(parents=True, exist_ok=True)
             if active_sp_id > 0:
                 self._seed_project_bible_from_series(proj_id, active_sp_id)
-            story_analysis = StoryAnalystEngine.analyze_full_story(
+            story_analysis, _story_handoff = MovieStoryDescriptorCouncil.describe_movie_from_scan(
                 self.db.get_segments(proj_id),
                 db_glossary=self.db.get_glossary(),
                 bible_path=ckpt_dir / "story_bible_v2.json",
@@ -5745,16 +5723,20 @@ class MainWindow(QMainWindow):
                 api_url=api_url,
                 api_key=api_key,
                 model=model,
+                progress_cb=lambda p, m: _sub_emit(28 + int(p * 0.05), f"[Step 2/5] {m}"),
+                stop_event=self._cancel_event,
+                relay=relay,
             )
             self._sync_story_bible_to_project_and_speakers(proj_id, overwrite_segments=False)
         except Exception as _ana_err:
-            print(f"[StoryAnalyst AutoPipeline Info] {_ana_err}")
+            print(f"[StoryDescriptor AutoPipeline Info] {_ana_err}")
 
-        _sub_emit(33, f"[Step 2/5] សម្អាតរួច (លុប {removed} ជួរសំរាម) & ផ្គុំសាច់រឿង {len(story_analysis.get('scene_arcs') or [])} ឈុតរួចរាល់!")
+        _sub_emit(33, f"[Step 2/5] ក្រុមពណ៌នាសាច់រឿង ៥ រូប ផ្គុំ {len(story_analysis.get('scene_arcs') or [])} ឈុតរួច (លុប {removed} សំរាម)!")
 
-        # --- [Step 3/5] 5-Expert Built-In AI Translation to Natural Khmer ---
+        # --- [Step 3/5] Built-In AI Relay Team 3: 5 ZH->KH Translation Experts -> Rest -> Handoff ---
         if self._cancel_event.is_set():
             raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 3/5។")
+        t_tr_auto = relay.mark_working("translate_team", emit_cb=lambda m: _sub_emit(34, f"[Step 3/5] {m}"))
         segs = self.db.get_segments(proj_id)
         pending_tr = [s for s in segs if (s.get("zh_text") or "").strip() and not re.search(r"[\u1780-\u17ff]", s.get("kh_text") or "")]
         from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
@@ -5836,10 +5818,19 @@ class MainWindow(QMainWindow):
                     self.db.update_segment(s["id"], kh_text=clean_k)
 
         self._sync_story_bible_to_project_and_speakers(proj_id, overwrite_segments=False)
+        relay.rest_and_handoff(
+            "translate_team",
+            to_stage="voice_team",
+            started_at=t_tr_auto,
+            payload={"translated_count": len(pending_tr)},
+            emit_cb=lambda m: _sub_emit(61, f"[Step 3/5] {m}"),
+            cancel_event=self._cancel_event,
+        )
 
-        # --- [Step 4/5] Synthesize Complete Uncut Khmer Voices & Fit Actor Timing ---
+        # --- [Step 4/5] Built-In AI Relay Team 4: Khmer Voice Dubbing & Actor Timing Fit -> Rest -> Handoff ---
         if self._cancel_event.is_set():
             raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 4/5។")
+        t_voice_auto = relay.mark_working("voice_team", emit_cb=lambda m: _sub_emit(62, f"[Step 4/5] {m}"))
         from core.tts_engine import KhmerTTSEngine
         from core.khmer_text_prep import KhmerTextPreparator
         from core.dubbing_fitter import DubbingFitter, STTVerifier
@@ -5935,10 +5926,19 @@ class MainWindow(QMainWindow):
             )
         except Exception:
             pass
+        relay.rest_and_handoff(
+            "voice_team",
+            to_stage="render_team",
+            started_at=t_voice_auto,
+            payload={"voiced_count": done_cnt[0]},
+            emit_cb=lambda m: _sub_emit(89, f"[Step 4/5] {m}"),
+            cancel_event=self._cancel_event,
+        )
 
-        # --- [Step 5/5] Build Dubbed Preview Video Ready for Human Review (Stops Before Export) ---
+        # --- [Preview] Built-In AI Relay Team 5: Fast Preview Build -> Final CPU Rest (Stops Before Export) ---
         if self._cancel_event.is_set():
-            raise InterruptedError("⏹ បានបញ្ឈប់នៅ Step 5/5។")
+            raise InterruptedError("⏹ បានបញ្ឈប់នៅដំណាក់កាល Preview។")
+        t_prev_auto = relay.mark_working("render_team", emit_cb=lambda m: _sub_emit(90, f"[Preview] {m}"))
         segs = self.db.get_segments(proj_id)
         sfx_list = self.db.get_sfx_events(proj_id)
         edits = self.db.get_project_edits(proj_id)
@@ -5951,7 +5951,7 @@ class MainWindow(QMainWindow):
 
         if vid_path and Path(vid_path).exists():
             try:
-                _sub_emit(90, "[Step 5/5] កំពុងរៀបចំសំឡេងខ្មែរចូល Preview ដើម្បីត្រៀមពិនិត្យ...")
+                _sub_emit(92, "[Preview] កំពុងរៀបចំសំឡេងខ្មែរចូល Preview ដើម្បីត្រៀមពិនិត្យ...")
                 MediaEngine.build_fast_preview_video(
                     vid_path,
                     segs,
@@ -5963,6 +5963,14 @@ class MainWindow(QMainWindow):
                 )
             except Exception:
                 pass
+        relay.rest_and_handoff(
+            "render_team",
+            to_stage="done",
+            started_at=t_prev_auto,
+            emit_cb=lambda m: _sub_emit(98, f"[Preview] {m}"),
+            cancel_event=self._cancel_event,
+        )
+        self._last_relay_handoffs = list(relay.handoffs)
 
         return {
             "segs": self.db.get_segments(proj_id),
@@ -5970,6 +5978,7 @@ class MainWindow(QMainWindow):
             "sfx_list": sfx_list,
             "eff_bgm_vol": eff_bgm_vol,
             "keep_bgm_only": keep_bgm_only,
+            "relay_handoffs": list(relay.handoffs),
         }
 
     def _collect_auto_pipeline_cfg(self) -> dict:

@@ -1,4 +1,4 @@
-# 🎬 Ai Summarai v1.7.8 — មគ្គុទ្ទេសក៍ប្រើប្រាស់ពេញលេញ (Complete User Guide KH / EN)
+# 🎬 Ai Summarai v3.0.0 — មគ្គុទ្ទេសក៍ប្រើប្រាស់ពេញលេញ (Complete User Guide KH / EN)
 **All-in-One AI Video, Dubbing, Story Recap & VideoFX Studio (Low-Spec & High-Spec PC Ready)**
 
 ---

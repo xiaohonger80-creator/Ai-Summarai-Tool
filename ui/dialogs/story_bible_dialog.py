@@ -106,10 +106,10 @@ class StoryBibleDialog(QDialog):
         v_arc = QVBoxLayout(w_arc)
         v_arc.setSpacing(8)
         arc_top = QHBoxLayout()
-        lbl_analyst = QLabel(f"{BUILT_IN_STORY_ANALYST['role_kh']} — សាច់រឿងរួមពីដើមដល់ចប់ (Plot Arc):")
+        lbl_analyst = QLabel("🎬 ក្រុមពណ៌នាសាច់រឿងភាពយន្ត ៥ រូប (5 Movie Story Descriptors) — សាច់រឿងរួម 00:00→ចប់:")
         lbl_analyst.setStyleSheet("font-weight:700; color:#93C5FD;")
         arc_top.addWidget(lbl_analyst, 1)
-        self.btn_reanalyze_story = QPushButton("🧠 វិភាគ & ផ្គុំសាច់រឿងឡើងវិញ (Analyze Story)")
+        self.btn_reanalyze_story = QPushButton("🎬 ពណ៌នា & ផ្គុំសាច់រឿងឡើងវិញ (5 Descriptors)")
         self.btn_reanalyze_story.setStyleSheet("background:#2563EB; color:#FFFFFF; border:none; border-radius:6px; padding:5px 12px; font-weight:700;")
         self.btn_reanalyze_story.clicked.connect(self._on_reanalyze_story)
         self.btn_reanalyze_story.setEnabled(bool(self._segments))
@@ -131,8 +131,11 @@ class StoryBibleDialog(QDialog):
         self.tbl_scenes.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         v_arc.addWidget(self.tbl_scenes, 1)
 
+        from core.ai_relay_orchestrator import FIVE_MOVIE_STORY_DESCRIPTORS
         experts_lbl = QLabel(
-            "អ្នកជំនាញបកប្រែចិន-ខ្មែរទាំង ៥ នៅក្នុង Tool៖ "
+            "🎬 អ្នកពណ៌នារឿង ៥ រូប៖ "
+            + " • ".join(e["role_kh"] for e in FIVE_MOVIE_STORY_DESCRIPTORS)
+            + "\n🗣️ អ្នកបកប្រែចិន-ខ្មែរ ៥ រូប៖ "
             + " • ".join(e["role_kh"] for e in FIVE_ZH_KH_EXPERTS)
         )
         experts_lbl.setWordWrap(True)
@@ -263,7 +266,8 @@ class StoryBibleDialog(QDialog):
     def _on_reanalyze_story(self) -> None:
         if not self._segments:
             return
-        self.story_analysis = StoryAnalystEngine.analyze_full_story(
+        from core.ai_relay_orchestrator import MovieStoryDescriptorCouncil
+        self.story_analysis, _ho = MovieStoryDescriptorCouncil.describe_movie_from_scan(
             self._segments,
             db_glossary=self._db_glossary,
             bible_path=self.bible_path,
@@ -274,7 +278,7 @@ class StoryBibleDialog(QDialog):
         )
         self.bible = load_story_bible(self.bible_path) or self.bible
         self._populate()
-        QMessageBox.information(self, "Story Analyst", "🧠 បានវិភាគ និងផ្គុំសាច់រឿងពីដើមដល់ចប់រួចរាល់!")
+        QMessageBox.information(self, "Movie Story Descriptors (5 AI)", "🎬 ក្រុមពណ៌នាសាច់រឿង ៥ រូប បានវិភាគ និងផ្គុំសាច់រឿងពីដើមដល់ចប់រួចរាល់!")
 
     def _on_save(self) -> None:
         self.bible.genre = self.ed_genre.text().strip() or "drama"

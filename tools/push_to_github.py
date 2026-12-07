@@ -124,14 +124,7 @@ def update_version_files(new_ver: str, changelog: str):
         text = re.sub(r'APP_VERSION\s*=\s*["\'][^"\']+["\']', f'APP_VERSION = "{new_ver}"', text, count=1)
         UPDATER_PY.write_text(text, encoding="utf-8")
 
-    # 2. tools/sync_and_pack.py
-    sp = ROOT_DIR / "tools" / "sync_and_pack.py"
-    if sp.exists():
-        st = sp.read_text(encoding="utf-8")
-        st = re.sub(r'APP_VERSION\s*=\s*["\'][^"\']+["\']', f'APP_VERSION = "{new_ver}"', st, count=1)
-        sp.write_text(st, encoding="utf-8")
-
-    # 3. updater_config.json
+    # 2. updater_config.json
     cfg = {
         "app_version": new_ver,
         "update_provider": "github",
@@ -240,13 +233,17 @@ def update_version_files(new_ver: str, changelog: str):
     dist_dir = ROOT_DIR / "dist" / "AiSummarai"
     if dist_dir.exists():
         _sync_tree_packages(dist_dir)
+        if (dist_dir / "_internal").exists():
+            _sync_tree_packages(dist_dir / "_internal")
         for fn in ("version.json", "updater_config.json", "main.py", "video_fx_main.py", "USER_GUIDE_KH_EN.md"):
             sp = ROOT_DIR / fn
             if sp.exists():
-                try:
-                    shutil.copy2(sp, dist_dir / fn)
-                except Exception:
-                    pass
+                for target_dir in (dist_dir, dist_dir / "_internal"):
+                    if target_dir.exists():
+                        try:
+                            shutil.copy2(sp, target_dir / fn)
+                        except Exception:
+                            pass
 
     # Sync to installed program directory if present
     installed_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ai Summarai"
