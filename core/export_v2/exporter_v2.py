@@ -224,7 +224,12 @@ def export_video_v2(
     if not spec.output_path:
         raise ValueError("RenderSpec.output_path is required for export.")
     if not spec.source_path or not Path(spec.source_path).exists():
-        raise FileNotFoundError(f"Source video missing: {spec.source_path}")
+        from core.source_locator import locate_moved_video
+        relocated = locate_moved_video(spec.source_path) if spec.source_path else ""
+        if relocated and Path(relocated).exists():
+            spec.source_path = relocated
+        else:
+            raise FileNotFoundError(f"Source video missing: {spec.source_path}")
 
     acquired = _EXPORT_JOB_LOCK.acquire(blocking=False)
     if not acquired:

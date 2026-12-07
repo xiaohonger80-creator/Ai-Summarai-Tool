@@ -1861,6 +1861,62 @@ class MainWindow(QMainWindow):
         elif len(files) > 1:
             self._merge_multiple_videos_into_workspace(files)
 
+    def _on_source_video_relinked(self, new_path: str) -> None:
+        """Persist a relinked (moved/renamed) source video for the current project everywhere."""
+        if not new_path:
+            return
+        self.video_path = str(new_path)
+        if self.project_id and self.db:
+            try:
+                self.db.update_project_video_path(self.project_id, self.video_path)
+            except Exception as e:
+                print(f"[Relink Source Warning] {e}")
+        try:
+            self._set_short_filename(Path(self.video_path).name)
+        except Exception:
+            pass
+        if hasattr(self, "status_lbl"):
+            self.status_lbl.setText(f"🔗 បានភ្ជាប់វីដេអូដើមឡើងវិញដោយស្វ័យប្រវត្តិ: {self.video_path}")
+
+    def _ensure_source_video_available(self, interactive: bool = True) -> bool:
+        """
+        Make sure the project's source video still exists before Export / Make Dubbing.
+        If the file was moved (e.g. into a sub-folder), find it automatically by name;
+        otherwise ask the user to locate it once and save the new path to the project.
+        """
+        cur = str(self.video_path or "").strip()
+        if cur and Path(cur).exists():
+            return True
+        if not self.project_id:
+            return False
+        from core.source_locator import locate_moved_video
+        found = locate_moved_video(cur) if cur else ""
+        if not found and interactive:
+            QMessageBox.warning(
+                self,
+                "Ai Summarai",
+                "រកមិនឃើញវីដេអូដើមនៅទីតាំងចាស់ទេ (ប្រហែលជាបានផ្លាស់ទី ឬប្តូរឈ្មោះ):\n"
+                f"{cur or '(គ្មានទីតាំង)'}\n\n"
+                "សូមជ្រើសរើសវីដេអូដើមម្តងទៀត ដើម្បីភ្ជាប់ទៅ Project វិញ (ទិន្នន័យបកប្រែ និងសំឡេងខ្មែរនៅដដែល)។",
+            )
+            start_dir = Path(cur).parent if cur else Path.home()
+            hops = 0
+            while not start_dir.exists() and start_dir != start_dir.parent and hops < 5:
+                start_dir = start_dir.parent
+                hops += 1
+            new_path, _ = QFileDialog.getOpenFileName(
+                self,
+                "ជ្រើសរើសវីដេអូដើម (Locate Original Video)",
+                str(start_dir),
+                "Videos (*.mp4 *.mkv *.mov *.avi *.flv *.webm)",
+            )
+            if new_path and Path(new_path).exists():
+                found = new_path
+        if not found:
+            return False
+        self._on_source_video_relinked(found)
+        return True
+
     def _browse_video(self):
         files, _ = QFileDialog.getOpenFileNames(
             self, tr(self.lang, "btn_open"), "", "Videos (*.mp4 *.mkv *.mov *.avi *.flv)"
@@ -2185,7 +2241,13 @@ class MainWindow(QMainWindow):
         self.project_id = proj["id"]
         raw_video_path = proj.get("video_path") or ""
 
-        # If the original video moved, let the user relink it immediately
+        # If the original video moved, find it automatically by name, else let the user relink it
+        if raw_video_path and not Path(raw_video_path).exists():
+            from core.source_locator import locate_moved_video
+            auto_found = locate_moved_video(raw_video_path)
+            if auto_found:
+                raw_video_path = auto_found
+                self.db.update_project_video_path(self.project_id, auto_found)
         if raw_video_path and not Path(raw_video_path).exists():
             QMessageBox.warning(self, tr(self.lang, "proj_dlg_title"), tr(self.lang, "proj_video_missing"))
             new_path, _ = QFileDialog.getOpenFileName(
@@ -4404,7 +4466,7 @@ class MainWindow(QMainWindow):
         ស្កេន និងបកប្រែចន្លោះទំនេរលើ Timeline (Fill Missing Gaps)
         target_gap=(start_ms, end_ms) បើចង់ស្កេនតែចន្លោះជាក់លាក់មួយ ឬ None បើស្កេនគ្រប់ចន្លោះ >= 1.8s
         """
-        if not self.project_id or not self.video_path or not Path(self.video_path).exists():
+        if not self.project_id or not self._ensure_source_video_available():
             QMessageBox.information(self, "Ai Summarai", "សូមបើកវីដេអូជាមុនសិន!")
             return
 
@@ -5960,6 +6022,9 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Ai Summarai", "កំពុងដំណើរការកិច្ចការមួយផ្សេងទៀត! សូមរង់ចាំ ឬចុច 'Stop' ជាមុនសិន។")
             return
 
+        if self.project_id and self.video_path and not Path(self.video_path).exists():
+            if not self._ensure_source_video_available():
+                return
         if not self.video_path or not Path(self.video_path).exists():
             self._browse_video()
             if not self.video_path or not Path(self.video_path).exists() or not self.project_id:
@@ -6155,7 +6220,8 @@ class MainWindow(QMainWindow):
                     pid = self.db.create_project(Path(vf).stem, vf, extract_mode)
                     result_holder["last_proj_id"] = pid
                     result_holder["last_video"] = vf
-                    safe_stem = "".join(c for c in Path(vf).stem if c.isalnum() or c in ("-", "_", " ")).strip() or f"ep_{idx_f:02d}"
+                    safe_stem = "".join(c for c in Path(vf).stem if c.isalnum() or c in ("-", "_", " ")).strip()
+                    safe_stem = " ".join(safe_stem.split())[:80].strip() or f"ep_{idx_f:02d}"
                     dest = str(Path(out_target_dir) / f"{idx_f:02d}_{safe_stem}_KhmerDub.mp4")
                     _process_single_project(
                         emit, pid, vf, dest,
@@ -6379,7 +6445,7 @@ class MainWindow(QMainWindow):
 
     def _run_export_video(self):
         """Step 5: Open Video Export Studio Dialog with live preview and 2K/1080p/720p resolution options."""
-        if not self.project_id or not self.video_path or not Path(self.video_path).exists():
+        if not self.project_id or not self._ensure_source_video_available():
             QMessageBox.warning(self, "Ai Summarai", "សូមបើកវីដេអូជាមុនសិន!")
             return
 
@@ -6451,7 +6517,7 @@ class MainWindow(QMainWindow):
 
     def _run_export_split_episodes(self):
         """Step 5B: Export split episodes by chapter markers into a folder."""
-        if not self.project_id or not self.video_path or not Path(self.video_path).exists():
+        if not self.project_id or not self._ensure_source_video_available():
             QMessageBox.warning(self, "Ai Summarai", "សូមបើកវីដេអូជាមុនសិន!")
             return
 
@@ -6518,7 +6584,7 @@ class MainWindow(QMainWindow):
 
     def _open_export_with_anti_copyright(self):
         """Enable Anti-Copyright and open Export Video Dialog."""
-        if not self.project_id or not self.video_path or not Path(self.video_path).exists():
+        if not self.project_id or not self._ensure_source_video_available():
             QMessageBox.warning(self, "Ai Summarai", "សូមបើកវីដេអូជាមុនសិន!")
             return
         if hasattr(self, "video_editor") and hasattr(self.video_editor, "edits"):
@@ -6536,7 +6602,7 @@ class MainWindow(QMainWindow):
 
     def _apply_anti_copyright_preset(self, level: str):
         """Applies chosen AI anti-copyright preset and prompts to preview immediately."""
-        if not self.project_id or not self.video_path or not Path(self.video_path).exists():
+        if not self.project_id or not self._ensure_source_video_available():
             QMessageBox.warning(self, "Ai Summarai", "សូមបើកវីដេអូជាមុនសិន!")
             return
 

@@ -416,6 +416,15 @@ class Database:
                 finally:
                     cur.close()
 
+    def update_project_video_path(self, project_id: int, video_path: str) -> None:
+        """Relink a project's source video after the file/folder was moved or renamed."""
+        with self._lock:
+            with self.conn:
+                self.conn.execute(
+                    "UPDATE projects SET video_path=? WHERE id=?",
+                    (str(video_path or ""), int(project_id)),
+                )
+
     def list_projects(self, limit: int = 30) -> List[Dict[str, Any]]:
         with self._lock:
             cur = self.conn.cursor()

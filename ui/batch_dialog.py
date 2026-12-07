@@ -142,8 +142,10 @@ class BatchDubbingWorker(QThread):
                 self.row_status.emit(idx, "4/4 Exporting MP4 + SRT...")
                 self.overall_progress.emit(base_pct + 20, f"[{idx+1}/{total}] Exporting: {vfile.name}")
                 self.out_dir.mkdir(parents=True, exist_ok=True)
-                out_mp4 = str(self.out_dir / f"{vfile.stem}_KH.mp4")
-                out_srt = str(self.out_dir / f"{vfile.stem}_KH.srt")
+                safe_batch_stem = "".join(c for c in vfile.stem if c.isalnum() or c in ("-", "_", " ")).strip()
+                safe_batch_stem = " ".join(safe_batch_stem.split())[:80].strip() or f"video_{idx + 1:02d}"
+                out_mp4 = str(self.out_dir / f"{safe_batch_stem}_KH.mp4")
+                out_srt = str(self.out_dir / f"{safe_batch_stem}_KH.srt")
 
                 final_segs = db.get_segments(proj_id)
                 MediaEngine.render_final_video(

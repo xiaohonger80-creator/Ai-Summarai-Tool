@@ -210,7 +210,33 @@ class MediaEngine:
         if rc == 0:
             return 0
 
-        if fallback_cpu:
+        # If a source video input (-i <path>) was moved to a subfolder mid-export, auto-relocate and retry once
+        missing_input = False
+        if "no such file or directory" in (err_tail or "").lower():
+            from core.source_locator import locate_moved_video
+            patched_cmd = list(cmd)
+            relocated_any = False
+            i = 0
+            while i < len(patched_cmd) - 1:
+                if patched_cmd[i] == "-i":
+                    cand = str(patched_cmd[i + 1] or "")
+                    if cand and not cand.startswith(("anullsrc", "color=", "sine=", "pipe:", "http://", "https://")) and not Path(cand).exists():
+                        found = locate_moved_video(cand)
+                        if found and Path(found).exists():
+                            patched_cmd[i + 1] = found
+                            relocated_any = True
+                        else:
+                            missing_input = True
+                    i += 2
+                    continue
+                i += 1
+            if relocated_any:
+                cmd = patched_cmd
+                rc, err_tail = _exec_once(cmd)
+                if rc == 0:
+                    return 0
+
+        if fallback_cpu and not missing_input:
             cpu_cmd = cls._build_cpu_fallback_cmd(cmd, quality_preset=quality_preset)
             if cpu_cmd:
                 if progress_cb:
@@ -223,6 +249,21 @@ class MediaEngine:
 
         err_msg = err_tail[-600:] if err_tail else f"FFmpeg exited with code {rc}"
         raise RuntimeError(f"FFmpeg Error (code {rc}):\n{err_msg}")
+
+    @classmethod
+    def _resolve_existing_video_path(cls, video_path: str) -> str:
+        """Return an existing source video path, auto-relocating if the file was moved to a nearby folder."""
+        raw = str(video_path or "").strip()
+        if raw and Path(raw).exists():
+            return raw
+        if raw:
+            from core.source_locator import locate_moved_video
+            found = locate_moved_video(raw)
+            if found and Path(found).exists():
+                return found
+        raise FileNotFoundError(
+            f"Source video missing (រកមិនឃើញវីដេអូដើមទេ — ប្រហែលជាបានផ្លាស់ទី): {raw}"
+        )
 
     @classmethod
     def detect_video_encoder(cls) -> List[str]:
@@ -1590,6 +1631,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         លាយសំឡេងខ្មែរម្តង 50 ជួរ (Chunked Mixing) ដើម្បីការពារកុំឲ្យអស់ RAM ឬគាំង FFmpeg
         នៅពេលមាន 300 - 1,000 ប្រយោគ (ពី 50 វីដេអូតភ្ជាប់គ្នា) ព្រមទាំងអនុវត្ត Auto-Ducking BGM និង SFX។
         """
+        video_path = cls._resolve_existing_video_path(video_path)
         edits = dict(edits or {})
         keep_bgm_only = bool(edits.get("keep_bgm_only", 0))
         if keep_bgm_only:
@@ -1846,6 +1888,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         បញ្ចូលសំឡេងខ្មែរ និង SFX ទៅក្នុងវីដេអូ Preview ដោយប្រើ Chunked Audio Mixing + '-c:v copy' (~0.5s, 0% CPU)
         ដើម្បីឲ្យ Player ចាក់រូបភាព និងសំឡេងព្រមគ្នាបានរលូន 100% ទោះមាន 50 វីដេអូ (500+ ជួរ) ក៏ដោយ!
         """
+        video_path = cls._resolve_existing_video_path(video_path)
         edits = dict(edits or {})
         keep_bgm_only = bool(edits.get("keep_bgm_only", 0))
         if keep_bgm_only:
@@ -2206,6 +2249,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         profile: Optional[str] = None,
         run_parity_check: bool = False,
     ):
+        video_path = cls._resolve_existing_video_path(video_path)
         edits = dict(edits or {})
         from core.export_v2.capabilities import load_export_config, resolve_export_engine, resolve_export_profile
 
@@ -2318,6 +2362,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if progress_cb:
             progress_cb(40, "កំពុងរៀបចំ Video Filter និងកំណត់កម្រិតច្បាស់ (Resolution)...")
 
+        video_path = cls._resolve_existing_video_path(video_path)
         inputs = ["-i", video_path, "-i", mixed_wav]
         filter_parts = []
         next_input_idx = 2
@@ -2804,6 +2849,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         អនុវត្ត Offset ពេលវេលា Subtitle និង Audio តាមម៉ោងចាប់ផ្តើមរបស់ភាគនីមួយៗ (seg_start - ep_start)
         ព្រមទាំងរក្សាទុក Subtitle Style, Blur Mask, Logo, និងលាយសំឡេងខ្មែរ 100% ស្អាត។
         """
+        video_path = cls._resolve_existing_video_path(video_path)
         edits = dict(edits or {})
         keep_bgm_only = bool(edits.get("keep_bgm_only", 0))
         if keep_bgm_only:

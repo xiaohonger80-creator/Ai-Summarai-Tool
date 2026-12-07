@@ -948,6 +948,91 @@ class WorkflowAllTests(unittest.TestCase):
             finally:
                 db.close()
 
+    def test_12_moved_source_video_auto_relink_before_export(self):
+        """A source video moved into a sub-folder (with long Chinese/# name) is relinked before FFmpeg export."""
+        import subprocess
+        from core.source_locator import locate_moved_video
+        from core.media_engine import MediaEngine
+        from ui.export_dialog import ExportVideoDialog
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            name = "《全集-下》我的家底不填坑  #马来西亚热点 #大马红人 #KL美食 #CutiCutiMalaysia#吉隆坡探店.mp4"
+            old_path = td_p / "3-TikTok" / name
+            new_dir = td_p / "3-TikTok" / "2"
+            new_dir.mkdir(parents=True)
+            moved = new_dir / name
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=160x120:d=0.6",
+                    "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=0.6",
+                    "-c:v", "libx264", "-c:a", "aac", "-shortest", str(moved),
+                ],
+                capture_output=True,
+                check=True,
+            )
+
+            self.assertFalse(old_path.exists())
+            self.assertEqual(Path(locate_moved_video(str(old_path))), moved)
+            self.assertEqual(locate_moved_video(str(td_p / "3-TikTok" / "missing_clip.mp4")), "")
+
+            # Real FFmpeg render using the STALE old_path + text loop watermark succeeds automatically via auto-relink
+            out_mp4 = td_p / "out_relinked.mp4"
+            MediaEngine.render_final_video(
+                video_path=str(old_path),
+                segments=[],
+                output_mp4=str(out_mp4),
+                bgm_volume=1.0,
+                edits={
+                    "text_wm_enabled": 1,
+                    "text_wm_text": "@ChannelKH",
+                    "anti_copyright_enabled": 0,
+                    "burn_subs": 0,
+                },
+                encoder_choice="cpu",
+                quality_preset="ultrafast",
+                engine_mode="legacy",
+            )
+            self.assertTrue(out_mp4.exists() and out_mp4.stat().st_size > 1000)
+
+            win = self._new_main_window(td_p)
+            try:
+                pid = win.db.create_project("moved_src", str(old_path), "voice")
+                win.project_id = pid
+                win.video_path = str(old_path)
+                with patch("ui.main_window.QMessageBox.warning") as mock_warn, \
+                        patch("ui.main_window.QFileDialog.getOpenFileName") as mock_pick:
+                    self.assertTrue(win._ensure_source_video_available())
+                    mock_warn.assert_not_called()
+                    mock_pick.assert_not_called()
+                self.assertEqual(Path(win.video_path), moved)
+                saved = [p for p in win.db.list_projects(50) if int(p["id"]) == int(pid)]
+                self.assertEqual(Path(saved[0]["video_path"]), moved)
+
+                # ExportVideoDialog also relinks moved files & caps ultra-long filenames safely under Windows MAX_PATH
+                dlg = ExportVideoDialog(
+                    parent=win, project_id=pid, video_path=str(old_path), db=win.db, lang="en"
+                )
+                try:
+                    self.assertTrue(dlg._ensure_source_video_for_export())
+                    self.assertEqual(Path(dlg.video_path), moved)
+                    dlg.video_path = str(td_p / ("全集" * 120 + ".mp4"))
+                    suggested = dlg._generate_default_output_path("1080p")
+                    self.assertLess(len(Path(suggested).name), 110)
+                finally:
+                    dlg.close()
+                    dlg.deleteLater()
+
+                # Truly missing file -> asks user once; cancelling blocks export cleanly
+                moved.unlink()
+                win.video_path = str(old_path)
+                with patch("ui.main_window.QMessageBox.warning") as mock_warn, \
+                        patch("ui.main_window.QFileDialog.getOpenFileName", return_value=("", "")):
+                    self.assertFalse(win._ensure_source_video_available())
+                    mock_warn.assert_called_once()
+            finally:
+                self._cleanup_window(win)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

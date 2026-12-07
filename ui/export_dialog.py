@@ -938,7 +938,8 @@ class ExportVideoDialog(QDialog):
         if not base_dir.exists():
             base_dir = Path(self.video_path).parent if self.video_path else Path.home()
         stem = Path(self.video_path).stem if self.video_path else "video"
-        clean_stem = "".join(c for c in stem if c.isalnum() or c in ("-", "_", " ")).strip() or "video"
+        clean_stem = "".join(c for c in stem if c.isalnum() or c in ("-", "_", " ")).strip()
+        clean_stem = " ".join(clean_stem.split())[:80].strip() or "video"
         return str(base_dir / f"{clean_stem}_KhmerDub_{res_code}.mp4")
 
     def _on_settings_changed(self):
@@ -1001,6 +1002,8 @@ class ExportVideoDialog(QDialog):
         # Pause & detach preview player handle cleanly so Windows releases file locks during FFmpeg export
         self.player.stop()
         self.player.setSource(QUrl())
+        if not self._ensure_source_video_for_export():
+            return
         if self.video_path and Path(self.video_path).exists():
             try:
                 if Path(out_path).resolve() == Path(self.video_path).resolve():
@@ -1145,6 +1148,51 @@ class ExportVideoDialog(QDialog):
         )
         dlg.exec()
 
+    def _ensure_source_video_for_export(self) -> bool:
+        """Re-check the source video right before FFmpeg runs; auto-relink if it was moved."""
+        cur = str(self.video_path or "").strip()
+        if cur and Path(cur).exists():
+            return True
+        from core.source_locator import locate_moved_video
+        found = locate_moved_video(cur) if cur else ""
+        if not found:
+            QMessageBox.warning(
+                self,
+                "Ai Summarai",
+                "រកមិនឃើញវីដេអូដើមទេ (ប្រហែលជាបានផ្លាស់ទី ឬប្តូរឈ្មោះ):\n"
+                f"{cur or '(គ្មានទីតាំង)'}\n\nសូមជ្រើសរើសវីដេអូដើមម្តងទៀត។",
+            )
+            start_dir = Path(cur).parent if cur else Path.home()
+            hops = 0
+            while not start_dir.exists() and start_dir != start_dir.parent and hops < 5:
+                start_dir = start_dir.parent
+                hops += 1
+            new_path, _ = QFileDialog.getOpenFileName(
+                self,
+                "ជ្រើសរើសវីដេអូដើម (Locate Original Video)",
+                str(start_dir),
+                "Videos (*.mp4 *.mkv *.mov *.avi *.flv *.webm)",
+            )
+            if new_path and Path(new_path).exists():
+                found = new_path
+        if not found:
+            self.lbl_status.setText("❌ គ្មានវីដេអូដើម — មិនអាច Export បានទេ។")
+            self.lbl_status.setStyleSheet("color: #EF4444; font-size: 11px;")
+            return False
+        self.video_path = str(found)
+        if self.preview_video_path == cur or not Path(str(self.preview_video_path or "")).exists():
+            self.preview_video_path = self.video_path
+        par = self.parent()
+        if par is not None and hasattr(par, "_on_source_video_relinked"):
+            try:
+                par._on_source_video_relinked(self.video_path)
+            except Exception as e:
+                print(f"[Export Relink Warning] {e}")
+        elif self.db and self.project_id and hasattr(self.db, "update_project_video_path"):
+            self.db.update_project_video_path(self.project_id, self.video_path)
+        self.lbl_status.setText(f"🔗 បានភ្ជាប់វីដេអូដើមឡើងវិញ: {self.video_path}")
+        return True
+
     def _on_export_failed(self, err_msg: str):
         self.progress_bar.setVisible(False)
         was_cancelled = self._cancel_event.is_set()
@@ -1157,6 +1205,13 @@ class ExportVideoDialog(QDialog):
         self.lbl_status.setText(f"❌ បរាជ័យក្នុងការ Export: {err_msg}")
         self.lbl_status.setStyleSheet("color: #EF4444; font-size: 11px;")
         self.workflow_failed.emit(err_msg)
+        low_err = str(err_msg or "").lower()
+        if "no such file or directory" in low_err or "source video missing" in low_err:
+            err_msg = (
+                "រកមិនឃើញឯកសារវីដេអូដើម ឬឯកសារបណ្តោះអាសន្នទេ (ប្រហែលជាបានផ្លាស់ទីកំឡុងពេល Export)។\n"
+                "សូមចុច Export ម្តងទៀត — Tool នឹងស្វែងរកវីដេអូដើមដោយស្វ័យប្រវត្តិ ឬសួរឲ្យអ្នកជ្រើសរើស។\n\n"
+                f"ព័ត៌មានលម្អិត:\n{err_msg[-400:]}"
+            )
         QMessageBox.critical(self, "Export Error", f"មានបញ្ហាក្នុងការ Render វីដេអូ:\n{err_msg}")
 
     def _open_output_folder(self):
