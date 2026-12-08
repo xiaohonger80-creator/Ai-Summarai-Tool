@@ -1052,13 +1052,14 @@ class WorkflowAllTests(unittest.TestCase):
         from core.translator import ZHtoKHTranslator
         from core.cache_manager import SmartTTSCache
 
-        # 1. Verify all 20 Built-In AI Specialists + new workspace skills exist
+        # 1. Verify all 25 Built-In AI Specialists + new workspace skills exist
         self.assertEqual(len(FIVE_AUDIO_SCAN_LISTENERS), 5)
         self.assertEqual(len(FIVE_MOVIE_STORY_DESCRIPTORS), 5)
-        self.assertEqual(len(ALL_BUILTIN_AI_SPECIALISTS), 20)
+        self.assertEqual(len(ALL_BUILTIN_AI_SPECIALISTS), 25)
         self.assertTrue((ROOT / ".agents" / "skills" / "audio-scan-listeners" / "SKILL.md").exists())
         self.assertTrue((ROOT / ".agents" / "skills" / "movie-story-descriptors" / "SKILL.md").exists())
         self.assertTrue((ROOT / ".agents" / "skills" / "khmer-voice-dub-team" / "SKILL.md").exists())
+        self.assertTrue((ROOT / ".agents" / "skills" / "qa-sync-inspectors" / "SKILL.md").exists())
 
         hw = get_hardware_profile()
         for key in ("whisper_threads", "translate_concurrency", "tts_concurrency", "mix_concurrency"):
@@ -1653,6 +1654,164 @@ class WorkflowAllTests(unittest.TestCase):
                     self.assertTrue(win.table.isRowHidden(1), "Voiced row must be hidden under Unvoiced filter!")
             finally:
                 self._cleanup_window(win)
+
+    def test_18_five_qa_sync_inspectors_zero_skip_and_orig_dub_timing_sync(self):
+        """Verify 5 QA & Timing-Sync AI Inspectors catch skipped translations, missing/silent voices, and original-vs-dub timing drift/overlaps."""
+        import re
+        import wave
+        import numpy as np
+        from core.ai_relay_orchestrator import (
+            ALL_BUILTIN_AI_SPECIALISTS,
+            FIVE_QA_SYNC_INSPECTORS,
+            RelaySharedContext,
+            UnifiedAIRelayHub,
+        )
+        from core.database import Database
+        from core.dubbing_fitter import DubbingFitter, STTVerifier
+        from core.translator import ZHtoKHTranslator
+
+        self.assertEqual(len(FIVE_QA_SYNC_INSPECTORS), 5)
+        self.assertEqual(len(ALL_BUILTIN_AI_SPECIALISTS), 25)
+
+        def _write_pcm_wav(path: Path, dur_s: float, amp: float = 0.28):
+            sr = 44100
+            n = int(sr * dur_s)
+            t = np.linspace(0, dur_s, n, dtype=np.float32)
+            pcm = (np.sin(2 * np.pi * 340 * t) * amp * 32767).astype(np.int16)
+            stereo = np.column_stack((pcm, pcm))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(path), "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(stereo.tobytes())
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            work_dir = td_p / "proj_qa_sync"
+            work_dir.mkdir(parents=True, exist_ok=True)
+            db = Database(str(td_p / "qa_sync.db"))
+            try:
+                pid = db.create_project("qa_sync_ep1", "", "voice")
+                db_gl = [{"src_term": "林总", "kh_term": "អ្នកនាង លីន"}]
+                db.insert_segments(
+                    pid,
+                    [
+                        {"start_ms": 1000, "end_ms": 2200, "zh_text": "你好林总", "kh_text": "សួស្តី អ្នកនាង លីន"},
+                        {"start_ms": 2500, "end_ms": 4000, "zh_text": "顾寒：我一直在等你。", "kh_text": ""},
+                        {"start_ms": 4200, "end_ms": 5500, "zh_text": "快点走吧", "kh_text": "快点走吧"},
+                        {"start_ms": 5800, "end_ms": 7200, "zh_text": "林总回家了", "kh_text": "林总 ទៅផ្ទះហើយ 你好"},
+                    ],
+                )
+                db.recompute_segment_timing_gaps(pid)
+                segs_init = db.get_segments(pid)
+                # Verify recompute_segment_timing_gaps populated target_start_ms and gap_after_ms cleanly
+                self.assertEqual(segs_init[1]["target_start_ms"], 2500)
+                self.assertEqual(segs_init[0]["gap_after_ms"], 300)
+
+                hub = UnifiedAIRelayHub.for_project(work_dir, duration_sec=60.0, cooldown_ms=10)
+                hub.ctx.locked_glossary["林总"] = "អ្នកនាង លីន"
+
+                # --- Part A: Inspectors 1 & 2 (Zero-Skip Translation & Khmer Character Integrity) ---
+                with patch.object(
+                    ZHtoKHTranslator,
+                    "_query_free_mirrors",
+                    side_effect=lambda q, retries=3: "\n".join("ខ្ញុំរង់ចាំឯងយូរហើយ" for _ in str(q).split("\n") if _.strip()),
+                ):
+                    rescued_map, tr_qa_stats, tr_qa_ho = hub.run_qa_translation_stage(
+                        segs_init,
+                        db_glossary=db_gl,
+                        api_url="google-free",
+                        model="google-free",
+                        on_row_fixed=lambda sid, ck: db.update_segment(sid, kh_text=ck, status="Ready"),
+                    )
+                self.assertEqual(tr_qa_stats["skipped_detected"], 2)
+                self.assertEqual(tr_qa_stats["rescued_count"], 2)
+                self.assertEqual(tr_qa_stats["chars_cleaned"], 1)
+                self.assertEqual(tr_qa_stats["still_missing"], 0)
+                self.assertEqual(tr_qa_stats["coverage_pct"], 100.0)
+                self.assertEqual(tr_qa_ho.from_stage, "qa_sync_team")
+
+                segs_after_tr = db.get_segments(pid)
+                for r in segs_after_tr:
+                    self.assertTrue(bool(re.search(r"[\u1780-\u17d3]", r["kh_text"])), f"Row {r['id']} missing Khmer!")
+                    self.assertFalse(bool(re.search(r"[\u4e00-\u9fff]", r["kh_text"])), f"Row {r['id']} still has CJK!")
+                self.assertIn("អ្នកនាង លីន", segs_after_tr[3]["kh_text"])
+
+                # --- Part B: Inspectors 3, 4 & 5 (Every-Row Voice Completeness + Original vs Dub Timing Sync) ---
+                clip_dir = work_dir / "tts"
+                c1 = clip_dir / f"seg_{segs_after_tr[0]['id']}.wav"
+                c2 = clip_dir / f"seg_{segs_after_tr[1]['id']}.wav"
+                c3 = clip_dir / f"seg_{segs_after_tr[2]['id']}.wav"
+                c4 = clip_dir / f"seg_{segs_after_tr[3]['id']}.wav"
+
+                # Row 1: OVERLONG audible clip (1.9s in 1.2s slot before Row 2 at 2500ms -> must pitch-safe tempo fit!)
+                _write_pcm_wav(c1, dur_s=1.95, amp=0.28)
+                db.update_segment(segs_after_tr[0]["id"], tts_audio_path=str(c1), status="Voiced", final_start_ms=1000, final_end_ms=2950)
+
+                # Row 2: DEAD-SILENT clip + DRIFTED final_start_ms=0 (classic 00:00 bug!) -> must rescue voice + snap to 2500ms!
+                _write_pcm_wav(c2, dur_s=0.90, amp=0.0)
+                db.update_segment(segs_after_tr[1]["id"], tts_audio_path=str(c2), status="Voiced", final_start_ms=0, final_end_ms=900)
+
+                # Row 3: MISSING clip file on disk -> must rescue voice + align to 4200ms!
+                db.update_segment(segs_after_tr[2]["id"], tts_audio_path="", status="Ready", final_start_ms=0, final_end_ms=0)
+
+                # Row 4: Clean already in-sync audible clip
+                _write_pcm_wav(c4, dur_s=1.10, amp=0.28)
+                db.update_segment(segs_after_tr[3]["id"], tts_audio_path=str(c4), status="Voiced", final_start_ms=5800, final_end_ms=6900)
+
+                rescued_voices = []
+
+                class MockRescueTTS:
+                    def _is_generate_clip_overridden(self):
+                        return False
+
+                    def generate_complete_uncut_clip(self, chunks, profile_key, out_wav, **kwargs):
+                        rescued_voices.append(profile_key)
+                        _write_pcm_wav(Path(out_wav), dur_s=0.95, amp=0.28)
+                        return {"ok": True, "chunks_ok": len(chunks), "chunks_total": len(chunks)}
+
+                fitter = DubbingFitter(
+                    tts_engine=MockRescueTTS(),
+                    verifier=STTVerifier(backend="none"),
+                    pipeline_cfg={"enable_stt_verify": False},
+                )
+                v_stats, v_ho = hub.run_qa_voice_sync_stage(
+                    db.get_segments(pid),
+                    clip_dir=clip_dir,
+                    fitter=fitter,
+                    default_voice="female",
+                    db=db,
+                    on_row_updated=lambda sid, upd: db.update_segment(sid, **upd),
+                )
+                self.assertEqual(v_ho.from_stage, "qa_sync_team")
+                self.assertEqual(v_ho.to_stage, "render_team")
+                self.assertEqual(v_stats["missing_voice_detected"], 2)
+                self.assertEqual(v_stats["missing_voice_rescued"], 2)
+                self.assertGreaterEqual(v_stats["tempo_resynced"], 1)
+                self.assertEqual(v_stats["in_sync_pct"], 100.0)
+                self.assertLessEqual(v_stats["avg_start_drift_ms"], 80)
+
+                synced = db.get_segments(pid)
+                # Row 1 stayed at 1000ms and was tempo-fitted so it finishes cleanly BEFORE Row 2 starts!
+                self.assertEqual(synced[0]["final_start_ms"], 1000)
+                self.assertLessEqual(synced[0]["final_end_ms"], synced[1]["final_start_ms"])
+                # Row 2 snapped back from 00:00 to 2500ms and has audible rescued audio!
+                self.assertEqual(synced[1]["final_start_ms"], 2500)
+                self.assertEqual(synced[1]["status"], "Voiced")
+                # Row 3 rescued from missing WAV and aligned to 4200ms!
+                self.assertEqual(synced[2]["final_start_ms"], 4200)
+                self.assertTrue(Path(synced[2]["tts_audio_path"]).exists())
+                # Row 4 remained locked at 5800ms with zero overlap!
+                self.assertEqual(synced[3]["final_start_ms"], 5800)
+                self.assertLessEqual(synced[2]["final_end_ms"], synced[3]["final_start_ms"])
+
+                # Verify Blackboard persisted both QA reports cleanly across restarts
+                reloaded = RelaySharedContext(work_dir=work_dir)
+                self.assertEqual(reloaded.qa_sync_report["translation"]["coverage_pct"], 100.0)
+                self.assertEqual(reloaded.qa_sync_report["voice_timing"]["in_sync_pct"], 100.0)
+            finally:
+                db.close()
 
 
 if __name__ == "__main__":

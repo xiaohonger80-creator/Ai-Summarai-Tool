@@ -190,6 +190,52 @@ FIVE_KHMER_VOICE_SPECIALISTS: List[Dict[str, str]] = [
     },
 ]
 
+# ---------------------------------------------------------------------------
+# TEAM 5 (QA): 5 Built-In QA, Completeness & Original-vs-Dub Timing Sync Inspectors
+# ---------------------------------------------------------------------------
+FIVE_QA_SYNC_INSPECTORS: List[Dict[str, str]] = [
+    {
+        "id": "qa_inspector_1_translation_completeness",
+        "num": "1",
+        "team": "qa_sync_team",
+        "role_kh": "1. អ្នកត្រួតពិនិត្យការបកប្រែគ្រប់ជួរ (Zero-Skip Translation Auditor & Rescuer)",
+        "role_en": "Zero-Skip Translation Completeness Auditor & Rescuer",
+        "focus": "Scans every row 1..N for skipped, empty, Chinese-leftover, or truncated translations and auto-rescues 100%.",
+    },
+    {
+        "id": "qa_inspector_2_khmer_script_and_glossary",
+        "num": "2",
+        "team": "qa_sync_team",
+        "role_kh": "2. អ្នកត្រួតពិនិត្យតួអក្សរខ្មែរ & វចនានុក្រម (Khmer Script & Glossary Integrity Inspector)",
+        "role_en": "Khmer Character Integrity & Locked Glossary Verifier",
+        "focus": "Verifies pure Khmer letters (\\u1780-\\u17D3), strips stray CJK/noise, and locks DB Glossary terms accurately.",
+    },
+    {
+        "id": "qa_inspector_3_voice_clip_completeness",
+        "num": "3",
+        "team": "qa_sync_team",
+        "role_kh": "3. អ្នកត្រួតពិនិត្យសំឡេងគ្រប់ជួរ (Every-Row Audible Voice Clip Auditor)",
+        "role_en": "Every-Row Audible Khmer Voice Completeness Inspector",
+        "focus": "Verifies every translated row has a real audible Male/Female WAV clip (not missing/silent/clipped) and rescues failures.",
+    },
+    {
+        "id": "qa_inspector_4_orig_vs_dub_timing_sync",
+        "num": "4",
+        "team": "qa_sync_team",
+        "role_kh": "4. អ្នកផ្ទៀងផ្ទាត់ម៉ោងសំឡេងដើម ធៀបនឹងសំឡេងបកប្រែ (Original vs Dubbed Timing Verifier)",
+        "role_en": "Original Speech vs Dubbed Voice Timing Drift Verifier",
+        "focus": "Compares original speech timestamps [start_ms, end_ms] against dubbed final_start_ms & actual WAV duration to catch drift.",
+    },
+    {
+        "id": "qa_inspector_5_resync_and_overlap_guard",
+        "num": "5",
+        "team": "qa_sync_team",
+        "role_kh": "5. អ្នកកែតម្រូវម៉ោង & ការពារសំឡេងជាន់គ្នា (Auto Re-Sync & Overlap Eliminator)",
+        "role_en": "Auto Timing Re-Sync, Pitch-Safe Tempo Fit & Overlap Guard",
+        "focus": "Snaps drifted rows back to original onset, pitch-safely fits overlong clips before next line, and guarantees zero overlap.",
+    },
+]
+
 BUILTIN_AI_RELAY_STAGES: List[Dict[str, Any]] = [
     {
         "stage_id": "scan_team",
@@ -224,8 +270,16 @@ BUILTIN_AI_RELAY_STAGES: List[Dict[str, Any]] = [
         "next_stage": "render_team",
     },
     {
-        "stage_id": "render_team",
+        "stage_id": "qa_sync_team",
         "order": 5,
+        "name_kh": "ក្រុម AI ត្រួតពិនិត្យភាពពេញលេញ & ផ្ទៀងផ្ទាត់ម៉ោងសំឡេង (៥ នាក់)",
+        "name_en": "QA Completeness & Original-vs-Dub Timing Sync Team (5 Inspectors)",
+        "specialists": FIVE_QA_SYNC_INSPECTORS,
+        "next_stage": "render_team",
+    },
+    {
+        "stage_id": "render_team",
+        "order": 6,
         "name_kh": "ក្រុម AI រៀបចំ Preview ល្បឿនលឿន",
         "name_en": "Fast Preview & Render Prep Team",
         "specialists": [],
@@ -238,6 +292,7 @@ ALL_BUILTIN_AI_SPECIALISTS: List[Dict[str, str]] = (
     + list(FIVE_MOVIE_STORY_DESCRIPTORS)
     + list(FIVE_ZH_KH_EXPERTS)
     + list(FIVE_KHMER_VOICE_SPECIALISTS)
+    + list(FIVE_QA_SYNC_INSPECTORS)
 )
 
 
@@ -908,6 +963,7 @@ class RelaySharedContext:
         self.locked_glossary: Dict[str, str] = {}
         self.translation_stats: Dict[str, Any] = {}
         self.voice_stats: Dict[str, Any] = {}
+        self.qa_sync_report: Dict[str, Any] = {}
         self.render_stats: Dict[str, Any] = {}
         self.handoff_log: List[Dict[str, Any]] = []
 
@@ -931,6 +987,7 @@ class RelaySharedContext:
                     self.locked_glossary = dict(dat.get("locked_glossary") or {})
                     self.translation_stats = dict(dat.get("translation_stats") or {})
                     self.voice_stats = dict(dat.get("voice_stats") or {})
+                    self.qa_sync_report = dict(dat.get("qa_sync_report") or {})
                     self.render_stats = dict(dat.get("render_stats") or {})
                     self.handoff_log = list(dat.get("handoff_log") or [])
             except Exception:
@@ -1091,6 +1148,7 @@ class RelaySharedContext:
                 "locked_glossary": self.locked_glossary,
                 "translation_stats": self.translation_stats,
                 "voice_stats": self.voice_stats,
+                "qa_sync_report": self.qa_sync_report,
                 "render_stats": self.render_stats,
                 "handoff_log": self.handoff_log,
             }
@@ -1221,6 +1279,538 @@ class TranslationExpertsCouncil:
             shared_ctx.record_handoff(handoff)
             shared_ctx.save()
         return result_data, stats, handoff
+
+
+class QASyncInspectorCouncil:
+    """
+    Team 5 (QA) — 5 Built-In QA, Completeness & Original-vs-Dub Audio Timing Sync Inspectors:
+      1. Inspector 1 — Zero-Skip Translation Auditor & Rescuer (catches every empty/skipped/CJK-leftover/truncated row)
+      2. Inspector 2 — Khmer Character & Locked Glossary Integrity Verifier
+      3. Inspector 3 — Every-Row Audible Voice Clip Auditor (catches missing/corrupt/silent/clipped WAVs & rescues)
+      4. Inspector 4 — Original Speech vs Dubbed Voice Timing Drift Verifier ([start_ms, end_ms] vs [final_start_ms, WAV dur])
+      5. Inspector 5 — Auto Re-Sync, Pitch-Safe Tempo Fit & Overlap Eliminator (keeps Khmer voice locked to original timing!)
+    Works cleanly with Shared Blackboard (`RelaySharedContext`) and rests CPU before handoff.
+    """
+
+    _KH_LETTER_RE = re.compile(r"[\u1780-\u17d3]")
+    _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
+    _SRC_MEANINGFUL_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbfA-Za-z0-9]")
+
+    @classmethod
+    def _has_real_khmer(cls, text: str) -> bool:
+        return bool(text and cls._KH_LETTER_RE.search(text))
+
+    @staticmethod
+    def _probe_wav_fast(wav_path: str) -> Tuple[bool, int, float]:
+        """
+        Ultra-fast (<0.2ms, zero FFmpeg spawn!) PCM WAV duration & audible RMS probe.
+        Returns `(valid, duration_ms, rms_norm_0_to_1)`.
+        """
+        import wave as _wave
+        p = Path(wav_path)
+        if not wav_path or not p.exists():
+            return False, 0, 0.0
+        try:
+            if p.stat().st_size <= 512:
+                return False, 0, 0.0
+            with _wave.open(str(p), "rb") as wf:
+                sr = wf.getframerate() or 44100
+                nframes = wf.getnframes()
+                sampw = wf.getsampwidth()
+                dur_ms = int(round((nframes / float(sr)) * 1000.0))
+                if dur_ms < 80 or nframes <= 0:
+                    return False, dur_ms, 0.0
+                # Sample up to first 6 seconds for fast RMS check
+                raw = wf.readframes(min(nframes, sr * 6))
+            if sampw == 2 and raw:
+                import numpy as _np
+                arr = _np.frombuffer(raw, dtype=_np.int16).astype(_np.float32) / 32768.0
+                rms = float(_np.sqrt(_np.mean(arr * arr))) if arr.size > 0 else 0.0
+            else:
+                rms = 0.05 if raw else 0.0
+            return True, dur_ms, round(rms, 5)
+        except Exception:
+            # Non-PCM fallback: check size via DubbingFitter probe
+            try:
+                from core.dubbing_fitter import DubbingFitter
+                d_ms = int(DubbingFitter.probe_duration_ms(str(p)) or 0)
+                return d_ms >= 80, d_ms, 0.05 if d_ms >= 80 else 0.0
+            except Exception:
+                return False, 0, 0.0
+
+    @classmethod
+    def audit_and_rescue_translations(
+        cls,
+        segments: List[Dict[str, Any]],
+        *,
+        db_glossary: Optional[List[Dict[str, Any]]] = None,
+        api_url: str = "built-in-smart",
+        model: str = "built-in-smart",
+        on_row_fixed: Optional[Callable[[int, str], None]] = None,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+        stop_event: Any = None,
+        relay: Optional[BuiltInAIRelay] = None,
+        shared_ctx: Optional[RelaySharedContext] = None,
+    ) -> Tuple[Dict[int, str], Dict[str, Any], RelayHandoff]:
+        """
+        Inspectors 1 & 2:
+          - Inspects EVERY row 1..N for skipped, empty, CJK-contaminated, or severely truncated translations.
+          - Rescues every missing row automatically using Built-In 5-Expert + 7-Mirror + clause-split + DB Glossary.
+          - Cleans & verifies pure Khmer characters on every row so ZERO rows are skipped before Voice Dubbing!
+        """
+        from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
+        from core.khmer_text_prep import KhmerTextPreparator
+
+        active_relay = relay or BuiltInAIRelay()
+        t0 = active_relay.mark_working(
+            "qa_sync_team",
+            emit_cb=(lambda m: progress_cb(2, m)) if progress_cb else None,
+        )
+
+        clean_url, clean_model = TranslationExpertsCouncil.sanitize_builtin_ai_route(api_url, model)
+        story_analysis = dict(shared_ctx.story_analysis) if (shared_ctx and shared_ctx.story_analysis) else {}
+        locked_gl_map: Dict[str, str] = {}
+        if shared_ctx and shared_ctx.locked_glossary:
+            locked_gl_map.update(shared_ctx.locked_glossary)
+        for g in (db_glossary or []):
+            if isinstance(g, dict):
+                s_t = str(g.get("src_term") or g.get("zh_term") or g.get("source") or "").strip()
+                k_t = str(g.get("kh_term") or g.get("target") or "").strip()
+                if s_t and k_t:
+                    locked_gl_map[s_t] = k_t
+
+        merged_gl_list = [{"src_term": k, "kh_term": v} for k, v in locked_gl_map.items()]
+        rescued_map: Dict[int, str] = {}
+        need_rescue: List[Dict[str, Any]] = []
+        chars_cleaned = 0
+        expected_spoken_rows = 0
+
+        if progress_cb:
+            progress_cb(
+                10,
+                f"🔍 [អ្នកត្រួតពិនិត្យ ១ & ២ / ៥] ពិនិត្យការបកប្រែគ្រប់ជួរ & តួអក្សរខ្មែរ ({len(segments)} ជួរ)...",
+            )
+
+        # Inspector 1 & 2 pass: audit every row 1..N
+        for idx, seg in enumerate(segments):
+            sid = int(seg.get("id") or (idx + 1))
+            zh_raw = str(seg.get("zh_text") or seg.get("text") or "").strip()
+            kh_raw = str(seg.get("kh_text") or seg.get("translated") or "").strip()
+            if not cls._SRC_MEANINGFUL_RE.search(zh_raw):
+                continue
+            expected_spoken_rows += 1
+
+            # Inspector 2: clean stray Chinese & enforce locked glossary if any Chinese term remains
+            kh_clean = kh_raw
+            if kh_clean and locked_gl_map:
+                for src_k in sorted(locked_gl_map.keys(), key=len, reverse=True):
+                    if src_k in kh_clean:
+                        kh_clean = kh_clean.replace(src_k, f" {locked_gl_map[src_k]} ")
+            kh_clean = KhmerTextPreparator.clean_unicode(strip_chinese_from_khmer(kh_clean))
+
+            zh_cjk_cnt = len(cls._CJK_RE.findall(zh_raw))
+            kh_let_cnt = len(cls._KH_LETTER_RE.findall(kh_clean))
+
+            is_missing = not cls._has_real_khmer(kh_clean)
+            is_severely_truncated = (zh_cjk_cnt >= 14 and kh_let_cnt < 4)
+            had_dirty_cjk = bool(cls._CJK_RE.search(kh_raw))
+
+            if is_missing or is_severely_truncated:
+                need_rescue.append(dict(seg, id=sid, kh_text=""))
+            elif kh_clean != kh_raw or had_dirty_cjk:
+                chars_cleaned += 1
+                rescued_map[sid] = kh_clean
+                if on_row_fixed:
+                    on_row_fixed(sid, kh_clean)
+
+        skipped_detected = len(need_rescue)
+        rescued_count = 0
+
+        # Inspector 1 Auto-Rescue Pass: batch + single-line clause-split rescue until 100% translated!
+        if need_rescue and not (stop_event and stop_event.is_set()):
+            if progress_cb:
+                progress_cb(
+                    30,
+                    f"🛠️ [អ្នកត្រួតពិនិត្យ ១ / ៥] រកឃើញ {len(need_rescue)} ជួរដែលរំលង/ខ្វះអក្សរខ្មែរ — កំពុងបកប្រែសង្គ្រោះ...",
+                )
+            rescue_tr = ZHtoKHTranslator(
+                api_key="",
+                base_url=clean_url,
+                model=clean_model,
+                glossary=merged_gl_list,
+                dub_style="literal",
+                story_analysis=story_analysis,
+            )
+            try:
+                batch_res = rescue_tr.translate_segments(
+                    need_rescue,
+                    progress_cb=(lambda p: progress_cb(30 + int(p * 0.55), f"🛠️ សង្គ្រោះជួរបកប្រែដែលរំលង... {p}%")) if progress_cb else None,
+                    stop_event=stop_event,
+                )
+            except Exception:
+                batch_res = {}
+
+            for r_seg in need_rescue:
+                if stop_event and stop_event.is_set():
+                    break
+                sid = int(r_seg["id"])
+                cand = str((batch_res or {}).get(sid) or "").strip()
+                if not cls._has_real_khmer(strip_chinese_from_khmer(cand)):
+                    cand = rescue_tr._translate_single_fallback(r_seg.get("zh_text") or "")
+                cand_clean = KhmerTextPreparator.clean_unicode(strip_chinese_from_khmer(cand))
+                if cls._has_real_khmer(cand_clean):
+                    rescued_map[sid] = cand_clean
+                    rescued_count += 1
+                    if on_row_fixed:
+                        on_row_fixed(sid, cand_clean)
+
+        still_missing = max(0, skipped_detected - rescued_count)
+        covered = max(0, expected_spoken_rows - still_missing)
+        coverage_pct = round((covered / float(max(1, expected_spoken_rows))) * 100.0, 1)
+
+        stats = {
+            "total_rows": len(segments),
+            "spoken_rows": expected_spoken_rows,
+            "skipped_detected": skipped_detected,
+            "rescued_count": rescued_count,
+            "chars_cleaned": chars_cleaned,
+            "still_missing": still_missing,
+            "coverage_pct": coverage_pct,
+        }
+        handoff = active_relay.rest_and_handoff(
+            "qa_sync_team",
+            to_stage="voice_team",
+            started_at=t0,
+            payload=dict(stats, inspectors_used=[FIVE_QA_SYNC_INSPECTORS[0]["id"], FIVE_QA_SYNC_INSPECTORS[1]["id"]]),
+            summary_kh=(
+                f"អ្នកត្រួតពិនិត្យការបកប្រែ ៥ រូប៖ គ្រប់ជួរ {coverage_pct:.1f}% "
+                f"(សង្គ្រោះជួររំលង {rescued_count}/{skipped_detected}, សម្អាតអក្សរ {chars_cleaned} ជួរ)"
+            ),
+            summary_en=(
+                f"QA Translation Inspectors: {coverage_pct:.1f}% coverage "
+                f"(rescued {rescued_count}/{skipped_detected} skipped rows, cleaned {chars_cleaned} rows)"
+            ),
+            emit_cb=(lambda m: progress_cb(99, m)) if progress_cb else None,
+            cancel_event=stop_event,
+        )
+        if shared_ctx is not None:
+            shared_ctx.qa_sync_report["translation"] = dict(stats)
+            shared_ctx.record_handoff(handoff)
+            shared_ctx.save()
+        return rescued_map, stats, handoff
+
+    @classmethod
+    def audit_and_resync_voices_and_timing(
+        cls,
+        segments: List[Dict[str, Any]],
+        *,
+        video_path: str = "",
+        clip_dir: Optional[str | Path] = None,
+        fitter: Any = None,
+        tts_engine: Any = None,
+        default_voice: str = "female",
+        db: Any = None,
+        speed_mult: float = 1.0,
+        on_row_updated: Optional[Callable[[int, Dict[str, Any]], None]] = None,
+        emit_cb: Optional[Callable[[str], None]] = None,
+        cancel_event: Any = None,
+        relay: Optional[BuiltInAIRelay] = None,
+        shared_ctx: Optional[RelaySharedContext] = None,
+    ) -> Tuple[Dict[str, Any], RelayHandoff]:
+        """
+        Inspectors 3, 4 & 5:
+          - Inspector 3: Audits EVERY row for missing/corrupt/silent/severely-clipped Khmer WAV & auto-rescues (Male/Female only).
+          - Inspector 4: Compares Original Speech timing [start_ms, end_ms] vs Dubbed Voice [final_start_ms, actual WAV duration].
+          - Inspector 5: Auto-resyncs drifted starts back to original speech onset, eliminates voice overlaps, and pitch-safely
+            fits overlong clips before the next speaker starts (NEVER cutting Khmer words!).
+        """
+        from core.dubbing_fitter import DubbingFitter
+
+        active_relay = relay or BuiltInAIRelay()
+        t0 = active_relay.mark_working("qa_sync_team", emit_cb=emit_cb)
+
+        sorted_segs = sorted(
+            [dict(s) for s in (segments or [])],
+            key=lambda x: (int(x.get("start_ms") or 0), int(x.get("seq_index") or 0), int(x.get("id") or 0)),
+        )
+        if not sorted_segs:
+            ho = active_relay.rest_and_handoff(
+                "qa_sync_team",
+                to_stage="render_team",
+                started_at=t0,
+                payload={"total_rows": 0, "in_sync_pct": 100.0},
+                emit_cb=emit_cb,
+                cancel_event=cancel_event,
+            )
+            return {"total_rows": 0, "in_sync_pct": 100.0}, ho
+
+        if emit_cb:
+            emit_cb(
+                f"🔍 [អ្នកត្រួតពិនិត្យ ៣-៥ / ៥] ពិនិត្យសំឡេងគ្រប់ជួរ & ផ្ទៀងផ្ទាត់ម៉ោងសំឡេងដើមធៀបសំឡេងបកប្រែ ({len(sorted_segs)} ជួរ)..."
+            )
+
+        clip_root = Path(clip_dir) if clip_dir else (
+            (shared_ctx.work_dir / "tts") if (shared_ctx and shared_ctx.work_dir) else Path("data/workspace/tts")
+        )
+        clip_root.mkdir(parents=True, exist_ok=True)
+
+        # Optional lightweight original speech onset verification when pre-extracted audio exists
+        orig_audio_wav = None
+        if shared_ctx and shared_ctx.work_dir:
+            cand_wav = shared_ctx.work_dir / "extracted_audio.wav"
+            if cand_wav.exists() and cand_wav.stat().st_size > 4096:
+                orig_audio_wav = str(cand_wav)
+
+        # --- Inspector 3: Every-Row Audible Voice Clip Completeness Audit & Auto-Rescue ---
+        missing_voice_tasks: List[Dict[str, Any]] = []
+        seg_by_id: Dict[int, Dict[str, Any]] = {}
+        wav_meta: Dict[int, Tuple[bool, int, float]] = {}
+
+        for idx, seg in enumerate(sorted_segs):
+            sid = int(seg.get("id") or (idx + 1))
+            seg["id"] = sid
+            seg_by_id[sid] = seg
+            kh_txt = str(seg.get("kh_text") or seg.get("translated") or "").strip()
+            if not cls._has_real_khmer(kh_txt):
+                continue
+
+            cpath = str(seg.get("tts_audio_path") or "").strip() or str(clip_root / f"seg_{sid}.wav")
+            valid_wav, dur_ms, rms = cls._probe_wav_fast(cpath)
+            wav_meta[sid] = (valid_wav, dur_ms, rms)
+
+            kh_letters = len(cls._KH_LETTER_RE.findall(kh_txt))
+            min_expected_ms = max(180, min(650, kh_letters * 22))
+            is_dead_silent = valid_wav and rms < 0.0018 and kh_letters >= 4
+            is_severely_clipped = valid_wav and kh_letters >= 10 and dur_ms < min_expected_ms
+
+            if (not valid_wav) or is_dead_silent or is_severely_clipped:
+                missing_voice_tasks.append({
+                    "seg": seg,
+                    "voice_key": seg.get("voice_override") or "",
+                    "out_wav": cpath,
+                    "db": db,
+                    "speed_mult": float(speed_mult or 1.0),
+                })
+
+        missing_detected = len(missing_voice_tasks)
+        missing_rescued = 0
+
+        if missing_voice_tasks and fitter is not None and not (cancel_event and cancel_event.is_set()):
+            if emit_cb:
+                emit_cb(
+                    f"🛠️ [អ្នកត្រួតពិនិត្យ ៣ / ៥] សង្គ្រោះសំឡេងខ្វះ/ស្ងាត់ {missing_detected} ជួរ (ប្រុស/ស្រី តែប៉ុណ្ណោះ)..."
+                )
+            for m_task in missing_voice_tasks:
+                if cancel_event and cancel_event.is_set():
+                    break
+                seg_m = m_task["seg"]
+                sid_m = int(seg_m["id"])
+                strict_v = (
+                    shared_ctx.resolve_segment_voice(seg_m, explicit_voice=m_task["voice_key"], default_voice=default_voice)
+                    if shared_ctx is not None
+                    else KhmerVoiceDubbingCouncil.strict_gender_voice(m_task["voice_key"], default_voice=default_voice)
+                )
+                try:
+                    f_res = fitter.synthesize_and_fit_segment(
+                        seg=seg_m,
+                        voice_key=strict_v,
+                        raw_out_wav=m_task["out_wav"],
+                        db=db,
+                        speed_mult=float(m_task["speed_mult"]),
+                    )
+                    v_ok, v_dur, v_rms = cls._probe_wav_fast(m_task["out_wav"])
+                    if v_ok and v_rms >= 0.0018:
+                        seg_m["tts_audio_path"] = m_task["out_wav"]
+                        seg_m["status"] = "Voiced"
+                        seg_m["final_start_ms"] = int(f_res.get("final_start_ms", seg_m.get("start_ms", 0)))
+                        seg_m["final_end_ms"] = int(f_res.get("final_end_ms", seg_m.get("end_ms", 0)))
+                        wav_meta[sid_m] = (v_ok, v_dur, v_rms)
+                        missing_rescued += 1
+                except Exception:
+                    pass
+
+        # --- Inspectors 4 & 5: Original Speech Timing vs Dubbed Khmer Voice Sync & Overlap Guard ---
+        timing_drifted_fixed = 0
+        overlaps_fixed = 0
+        tempo_resynced = 0
+        drift_samples_ms: List[int] = []
+        in_sync_rows = 0
+        checked_voiced_rows = 0
+        prev_final_end_ms = -1000
+
+        # Precompute original speech onset regions if extracted audio is already present (fast RMS snap)
+        onset_snap_map: Dict[int, int] = {}
+        if orig_audio_wav and len(sorted_segs) <= 400:
+            try:
+                from core.vad_timing import RealSpeechTimingAligner
+                regions = RealSpeechTimingAligner.detect_speech_regions(orig_audio_wav)
+                if regions:
+                    for seg in sorted_segs:
+                        s_ms = int(seg.get("start_ms") or 0)
+                        e_ms = int(seg.get("end_ms") or (s_ms + 1000))
+                        # Find nearest real original speech onset within +-180ms of scanned start_ms
+                        best_reg = None
+                        best_diff = 181
+                        for reg in regions:
+                            r_s = int(reg.get("start_ms") or 0)
+                            diff = abs(r_s - s_ms)
+                            if diff < best_diff and r_s < e_ms:
+                                best_diff = diff
+                                best_reg = r_s
+                        if best_reg is not None and best_diff >= 25:
+                            onset_snap_map[int(seg["id"])] = best_reg
+            except Exception:
+                pass
+
+        for idx, seg in enumerate(sorted_segs):
+            if cancel_event and cancel_event.is_set():
+                break
+            sid = int(seg["id"])
+            orig_s = max(0, int(seg.get("start_ms") or 0))
+            orig_e = max(orig_s + 200, int(seg.get("end_ms") or (orig_s + 1200)))
+            true_orig_onset = onset_snap_map.get(sid, orig_s)
+
+            prev_orig_e = max(0, int(sorted_segs[idx - 1].get("end_ms") or 0)) if idx > 0 else 0
+            next_orig_s = int(sorted_segs[idx + 1].get("start_ms") or 0) if (idx + 1 < len(sorted_segs)) else 0
+            gap_before = max(0, orig_s - prev_orig_e) if idx > 0 else min(500, orig_s)
+            gap_after = max(0, next_orig_s - orig_e) if next_orig_s > orig_e else 1200
+
+            cpath = str(seg.get("tts_audio_path") or "").strip()
+            v_ok, dub_dur_ms, _v_rms = wav_meta.get(sid) or cls._probe_wav_fast(cpath)
+            if not v_ok or dub_dur_ms <= 0:
+                continue
+            checked_voiced_rows += 1
+
+            raw_fs = int(seg.get("final_start_ms") or 0)
+            raw_fe = int(seg.get("final_end_ms") or 0)
+            # Detect stale 00:00 final_start_ms or large drift (>220ms) away from original speech onset!
+            cur_fs = raw_fs if (raw_fe > raw_fs and (raw_fs > 0 or orig_s == 0)) else orig_s
+            orig_drift = abs(cur_fs - true_orig_onset)
+
+            # Anchor dubbed start cleanly to original speech onset without overlapping previous dubbed line
+            min_safe_start = (prev_final_end_ms + 30) if prev_final_end_ms > 0 else 0
+            synced_start = cur_fs
+
+            drifted_here = False
+            if orig_drift > 220:
+                synced_start = true_orig_onset
+                drifted_here = True
+            elif sid in onset_snap_map and abs(cur_fs - true_orig_onset) >= 40 and cur_fs >= min_safe_start:
+                synced_start = true_orig_onset
+                drifted_here = True
+
+            overlapped_here = False
+            if synced_start < min_safe_start:
+                synced_start = min_safe_start
+                overlapped_here = True
+
+            # Inspector 5: If dubbed Khmer clip overflows into next actor's speaking start, pitch-safely tempo-fit it!
+            applied_stretch = float(seg.get("stretch_ratio") or 1.0)
+            resynced_here = False
+            if next_orig_s > synced_start + 350:
+                max_allowed_ms = (next_orig_s - 35) - synced_start
+                if dub_dur_ms > max_allowed_ms + 40 and max_allowed_ms >= 320:
+                    needed_ratio = dub_dur_ms / float(max_allowed_ms)
+                    safe_ratio = max(1.03, min(1.45, needed_ratio))
+                    if safe_ratio >= 1.04 and cpath and Path(cpath).exists():
+                        tmp_sync = str(Path(cpath).with_suffix(".sync_fit.wav"))
+                        ok_st = DubbingFitter.time_stretch_pitch_kept(
+                            cpath, tmp_sync, tempo_ratio=safe_ratio, use_rubberband=False, fade_ms=12
+                        )
+                        if ok_st and Path(tmp_sync).exists() and Path(tmp_sync).stat().st_size > 512:
+                            Path(tmp_sync).replace(cpath)
+                            _ok2, new_dur, _rms2 = cls._probe_wav_fast(cpath)
+                            if _ok2 and new_dur > 0:
+                                dub_dur_ms = new_dur
+                                applied_stretch = round(applied_stretch * safe_ratio, 3)
+                                resynced_here = True
+                        else:
+                            Path(tmp_sync).unlink(missing_ok=True)
+
+            synced_end = synced_start + dub_dur_ms
+            prev_final_end_ms = synced_end
+
+            final_drift = abs(synced_start - true_orig_onset)
+            drift_samples_ms.append(final_drift)
+            if final_drift <= 250 and (next_orig_s <= 0 or synced_end <= next_orig_s + 120):
+                in_sync_rows += 1
+
+            if drifted_here:
+                timing_drifted_fixed += 1
+            if overlapped_here:
+                overlaps_fixed += 1
+            if resynced_here:
+                tempo_resynced += 1
+
+            # Persist aligned timing + verified Voiced status back to segment/DB
+            upd_fields = {
+                "tts_audio_path": cpath,
+                "status": "Voiced",
+                "target_start_ms": true_orig_onset,
+                "target_end_ms": orig_e,
+                "gap_before_ms": gap_before,
+                "gap_after_ms": gap_after,
+                "final_start_ms": int(synced_start),
+                "final_end_ms": int(synced_end),
+                "stretch_ratio": float(applied_stretch),
+            }
+            seg.update(upd_fields)
+            if on_row_updated and (
+                drifted_here
+                or overlapped_here
+                or resynced_here
+                or sid in [int(t["seg"]["id"]) for t in missing_voice_tasks]
+                or raw_fs != int(synced_start)
+                or raw_fe != int(synced_end)
+            ):
+                on_row_updated(sid, upd_fields)
+
+        avg_drift_ms = int(round(sum(drift_samples_ms) / float(len(drift_samples_ms)))) if drift_samples_ms else 0
+        max_drift_ms = max(drift_samples_ms) if drift_samples_ms else 0
+        in_sync_pct = round((in_sync_rows / float(max(1, checked_voiced_rows))) * 100.0, 1)
+
+        stats = {
+            "total_rows": len(sorted_segs),
+            "checked_voiced_rows": checked_voiced_rows,
+            "missing_voice_detected": missing_detected,
+            "missing_voice_rescued": missing_rescued,
+            "timing_drifted_fixed": timing_drifted_fixed,
+            "overlaps_fixed": overlaps_fixed,
+            "tempo_resynced": tempo_resynced,
+            "avg_start_drift_ms": avg_drift_ms,
+            "max_start_drift_ms": max_drift_ms,
+            "in_sync_pct": in_sync_pct,
+        }
+        handoff = active_relay.rest_and_handoff(
+            "qa_sync_team",
+            to_stage="render_team",
+            started_at=t0,
+            payload=dict(
+                stats,
+                inspectors_used=[
+                    FIVE_QA_SYNC_INSPECTORS[2]["id"],
+                    FIVE_QA_SYNC_INSPECTORS[3]["id"],
+                    FIVE_QA_SYNC_INSPECTORS[4]["id"],
+                ],
+            ),
+            summary_kh=(
+                f"អ្នកត្រួតពិនិត្យសំឡេង & ម៉ោង ៥ រូប៖ ត្រូវម៉ោង {in_sync_pct:.1f}% "
+                f"(សង្គ្រោះសំឡេង {missing_rescued}/{missing_detected}, កែឃ្លាតម៉ោង {timing_drifted_fixed}, "
+                f"ការពារជាន់សំឡេង {overlaps_fixed}, តម្រូវល្បឿន {tempo_resynced}, លម្អៀងមធ្យម {avg_drift_ms}ms)"
+            ),
+            summary_en=(
+                f"5 QA Voice & Timing Sync Inspectors: {in_sync_pct:.1f}% in-sync "
+                f"(rescued {missing_rescued}/{missing_detected} voices, fixed {timing_drifted_fixed} drifts, "
+                f"{overlaps_fixed} overlaps, {tempo_resynced} tempo resyncs, avg drift {avg_drift_ms}ms)"
+            ),
+            emit_cb=emit_cb,
+            cancel_event=cancel_event,
+        )
+        if shared_ctx is not None:
+            shared_ctx.qa_sync_report["voice_timing"] = dict(stats)
+            shared_ctx.record_handoff(handoff)
+            shared_ctx.save()
+        return stats, handoff
 
 
 class PreviewExportCouncil:
@@ -1445,6 +2035,60 @@ class UnifiedAIRelayHub:
             progress_cb=progress_cb,
             batch_done_cb=batch_done_cb,
             stop_event=stop_event,
+            relay=self.relay,
+            shared_ctx=self.ctx,
+        )
+
+    def run_qa_translation_stage(
+        self,
+        segments: List[Dict[str, Any]],
+        *,
+        db_glossary: Optional[List[Dict[str, Any]]] = None,
+        api_url: str = "built-in-smart",
+        model: str = "built-in-smart",
+        on_row_fixed: Optional[Callable[[int, str], None]] = None,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+        stop_event: Any = None,
+    ) -> Tuple[Dict[int, str], Dict[str, Any], RelayHandoff]:
+        return QASyncInspectorCouncil.audit_and_rescue_translations(
+            segments,
+            db_glossary=db_glossary,
+            api_url=api_url,
+            model=model,
+            on_row_fixed=on_row_fixed,
+            progress_cb=progress_cb,
+            stop_event=stop_event,
+            relay=self.relay,
+            shared_ctx=self.ctx,
+        )
+
+    def run_qa_voice_sync_stage(
+        self,
+        segments: List[Dict[str, Any]],
+        *,
+        video_path: str = "",
+        clip_dir: Optional[str | Path] = None,
+        fitter: Any = None,
+        tts_engine: Any = None,
+        default_voice: str = "female",
+        db: Any = None,
+        speed_mult: float = 1.0,
+        on_row_updated: Optional[Callable[[int, Dict[str, Any]], None]] = None,
+        emit_cb: Optional[Callable[[str], None]] = None,
+        cancel_event: Any = None,
+    ) -> Tuple[Dict[str, Any], RelayHandoff]:
+        return QASyncInspectorCouncil.audit_and_resync_voices_and_timing(
+            segments,
+            video_path=video_path or self.ctx.video_path,
+            clip_dir=clip_dir,
+            fitter=fitter,
+            tts_engine=tts_engine,
+            default_voice=default_voice,
+            db=db,
+            speed_mult=speed_mult,
+            on_row_updated=on_row_updated,
+            emit_cb=emit_cb,
+            cancel_event=cancel_event,
             relay=self.relay,
             shared_ctx=self.ctx,
         )

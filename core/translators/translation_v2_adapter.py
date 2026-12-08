@@ -137,11 +137,16 @@ class V2TranslationStrategy(BaseTranslator):
         done_map: Dict[int, str] = {}
         missing_rows: List[Dict[str, Any]] = []
 
+        import re as _re
+        from core.translator import strip_chinese_from_khmer
+
         for idx, orig in enumerate(segments, start=1):
             row = dict(orig)
             sid = int(orig.get("id") or idx)
             r = v2_by_id.get(sid)
-            kh_val = (r.kh_dub or r.kh_text or "").strip() if r is not None else ""
+            raw_kh = (r.kh_dub or r.kh_text or "").strip() if r is not None else ""
+            kh_val = strip_chinese_from_khmer(raw_kh) if raw_kh else ""
+            has_real_khmer = bool(kh_val and _re.search(r"[\u1780-\u17d3]", kh_val))
             if r is not None:
                 row["intent_en"] = r.intent_en
                 row["figurative_note"] = r.figurative_note
@@ -154,15 +159,15 @@ class V2TranslationStrategy(BaseTranslator):
                 row["target_graphemes"] = r.target_graphemes
                 row["cps"] = r.cps
                 row["needs_review"] = r.needs_review
-            row["kh_text"] = kh_val
-            row["translated"] = kh_val
-            if kh_val:
+            row["kh_text"] = kh_val if has_real_khmer else ""
+            row["translated"] = kh_val if has_real_khmer else ""
+            if has_real_khmer:
                 done_map[sid] = kh_val
             elif str(row.get("zh_text") or row.get("text") or "").strip():
                 missing_rows.append(row)
             out_segments.append(row)
 
-        # Fast batch fallback for any untranslated/LLM-failed lines (5-Expert Council + 7 Mirrors, never 1-by-1 hang)
+        # Fast batch fallback for any untranslated/LLM-failed/non-Khmer lines (5-Expert Council + 7 Mirrors, preserves timing!)
         if (
             missing_rows
             and self.legacy_translator is not None
@@ -193,6 +198,8 @@ class V2TranslationStrategy(BaseTranslator):
             batch_inputs = [
                 {
                     "id": int(m.get("id") or i),
+                    "start_ms": int(m.get("start_ms") or 0),
+                    "end_ms": int(m.get("end_ms") or 1500),
                     "zh_text": str(m.get("zh_text") or m.get("text") or ""),
                     "kh_text": "",
                 }

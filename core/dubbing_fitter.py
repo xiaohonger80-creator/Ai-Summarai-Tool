@@ -448,10 +448,19 @@ class DubbingFitter:
 
         raw_kh = str(seg.get("kh_text") or seg.get("translated") or "").strip()
         zh_text = str(seg.get("zh_text") or seg.get("text") or "").strip()
-        target_start_ms = int(seg.get("target_start_ms") if seg.get("target_start_ms") is not None else seg.get("start_ms", 0))
-        target_end_ms = int(seg.get("target_end_ms") if seg.get("target_end_ms") is not None else seg.get("end_ms", target_start_ms + 1500))
-        gap_before_ms = int(seg.get("gap_before_ms", 0))
-        gap_after_ms = int(seg.get("gap_after_ms", 400))
+        orig_start_ms = max(0, int(seg.get("start_ms") or 0))
+        orig_end_ms = max(orig_start_ms + 250, int(seg.get("end_ms") or (orig_start_ms + 1500)))
+        raw_ts = int(seg.get("target_start_ms") or 0)
+        raw_te = int(seg.get("target_end_ms") or 0)
+        # Guard against SQLite DEFAULT 0 rows (e.g. appended/split/edited segments) jumping to 00:00!
+        if raw_te > raw_ts and (raw_ts > 0 or orig_start_ms == 0):
+            target_start_ms = raw_ts
+            target_end_ms = raw_te
+        else:
+            target_start_ms = orig_start_ms
+            target_end_ms = orig_end_ms
+        gap_before_ms = max(0, int(seg.get("gap_before_ms") or 0))
+        gap_after_ms = max(0, int(seg.get("gap_after_ms") if seg.get("gap_after_ms") is not None else 400))
 
         if not raw_kh:
             slot_ms = max(250, target_end_ms - target_start_ms)

@@ -636,21 +636,26 @@ class Database:
                 self.conn.executemany(
                     """INSERT INTO segments (
                            project_id, seq_index, start_ms, end_ms,
-                           zh_text, kh_text, voice_override, status, tts_audio_path, bbox_json
+                           zh_text, kh_text, voice_override, status, tts_audio_path, bbox_json,
+                           target_start_ms, target_end_ms, final_start_ms, final_end_ms
                        )
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     [
                         (
                             project_id,
                             max_seq + idx,
-                            item.get("start_ms", 0),
-                            item.get("end_ms", 0),
+                            int(item.get("start_ms") or 0),
+                            int(item.get("end_ms") or 0),
                             item.get("zh_text", ""),
                             item.get("kh_text", ""),
                             item.get("voice_override", ""),
                             self.normalize_segment_status(item.get("status", "Ready"), item.get("tts_audio_path", "")),
                             item.get("tts_audio_path", ""),
                             item.get("bbox_json", ""),
+                            int(item.get("target_start_ms") if item.get("target_start_ms") is not None else (item.get("start_ms") or 0)),
+                            int(item.get("target_end_ms") if item.get("target_end_ms") is not None else (item.get("end_ms") or 0)),
+                            int(item.get("final_start_ms") if item.get("final_start_ms") is not None else (item.get("start_ms") or 0)),
+                            int(item.get("final_end_ms") if item.get("final_end_ms") is not None else (item.get("end_ms") or 0)),
                         )
                         for idx, item in enumerate(items, start=1)
                     ],
@@ -676,10 +681,11 @@ class Database:
                 cur = self.conn.execute(
                     """INSERT INTO segments (
                            project_id, seq_index, start_ms, end_ms,
-                           zh_text, kh_text, voice_override, status
+                           zh_text, kh_text, voice_override, status,
+                           target_start_ms, target_end_ms, final_start_ms, final_end_ms
                        )
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (project_id, max_seq + 1, start_ms, end_ms, zh_text, kh_text, voice_override, status),
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (project_id, max_seq + 1, start_ms, end_ms, zh_text, kh_text, voice_override, status, start_ms, end_ms, start_ms, end_ms),
                 )
                 return cur.lastrowid
 
@@ -723,6 +729,10 @@ class Database:
             fields["status"] = self.normalize_segment_status(
                 fields["status"], str(fields.get("tts_audio_path") or "")
             )
+        if "start_ms" in fields and "target_start_ms" not in fields:
+            fields["target_start_ms"] = int(fields["start_ms"])
+        if "end_ms" in fields and "target_end_ms" not in fields:
+            fields["target_end_ms"] = int(fields["end_ms"])
         cols = ", ".join(f"{k}=?" for k in fields)
         vals = [int(v) if isinstance(v, bool) else (str(v) if v is not None and not isinstance(v, (int, float)) else v) for v in fields.values()]
         vals.append(int(seg_id))
@@ -990,7 +1000,37 @@ class Database:
                                 fixed_count += 1
                 finally:
                     cur.close()
+            self.recompute_segment_timing_gaps(int(project_id))
             return fixed_count
+
+    def recompute_segment_timing_gaps(self, project_id: int) -> int:
+        """
+        Synchronizes `target_start_ms`, `target_end_ms`, `gap_before_ms`, and `gap_after_ms`
+        for every segment in `project_id` so original vs dubbed timing never drifts to 00:00.
+        """
+        with self._lock:
+            segs = self.get_segments(int(project_id))
+            if not segs:
+                return 0
+            updates = []
+            for idx, seg in enumerate(segs):
+                s_ms = max(0, int(seg.get("start_ms") or 0))
+                e_ms = max(s_ms + 150, int(seg.get("end_ms") or (s_ms + 1000)))
+                prev_e = max(0, int(segs[idx - 1].get("end_ms") or 0)) if idx > 0 else 0
+                next_s = int(segs[idx + 1].get("start_ms") or (e_ms + 800)) if idx + 1 < len(segs) else (e_ms + 1500)
+                gap_before = max(0, s_ms - prev_e) if idx > 0 else min(500, s_ms)
+                gap_after = max(0, next_s - e_ms)
+                raw_ts = int(seg.get("target_start_ms") or 0)
+                raw_te = int(seg.get("target_end_ms") or 0)
+                t_s = raw_ts if (raw_te > raw_ts and (raw_ts > 0 or s_ms == 0)) else s_ms
+                t_e = raw_te if (raw_te > raw_ts and (raw_ts > 0 or s_ms == 0)) else e_ms
+                updates.append((t_s, t_e, gap_before, gap_after, int(seg["id"])))
+            with self.conn:
+                self.conn.executemany(
+                    "UPDATE segments SET target_start_ms=?, target_end_ms=?, gap_before_ms=?, gap_after_ms=? WHERE id=?",
+                    updates,
+                )
+            return len(updates)
 
     def auto_split_long_segments(self, project_id: int, max_chars: int = 12, max_duration_ms: int = 3800) -> int:
         """កាត់បំបែកគ្រប់ប្រយោគវែងៗទាំងអស់ក្នុង Project ឲ្យនៅខ្លីៗដោយស្វ័យប្រវត្តិ"""

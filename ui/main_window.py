@@ -3966,6 +3966,23 @@ class MainWindow(QMainWindow):
                     if is_valid_khmer(clean_kh):
                         self.db.update_segment(seg_id, kh_text=clean_kh, status="Ready", tts_audio_path="")
 
+            # អ្នកត្រួតពិនិត្យ ១ & ២ / ៥៖ ពិនិត្យជួរដែលរំលង/ខ្វះអក្សរខ្មែរ/លាយអក្សរចិន និងសង្គ្រោះឲ្យគ្រប់ ១០០%
+            if not self._cancel_event.is_set():
+                target_ids_qa = {int(s["id"]) for s in target_segs if s.get("id")}
+                qa_rows = [
+                    r for r in self.db.get_segments(self.project_id)
+                    if not target_ids_qa or int(r.get("id") or 0) in target_ids_qa
+                ]
+                hub.run_qa_translation_stage(
+                    qa_rows,
+                    db_glossary=glossary,
+                    api_url=api_url,
+                    model=model,
+                    on_row_fixed=lambda sid, ck: self.db.update_segment(sid, kh_text=ck, status="Ready", tts_audio_path=""),
+                    progress_cb=lambda p, m: emit(94 + int(p * 0.05), m),
+                    stop_event=self._cancel_event,
+                )
+
             self._sync_story_bible_to_project_and_speakers(self.project_id, overwrite_segments=False)
             self._last_relay_handoffs = list(hub.relay.handoffs)
 
@@ -4241,6 +4258,7 @@ class MainWindow(QMainWindow):
                     cur_n = generated_count[0]
                 emit(int((cur_n / max(1, total)) * 90), f"🎙️ [5 Voice AI • ប្រុស/ស្រី] អានគ្រប់ពាក្យ ({cur_n}/{total})...")
 
+            self.db.recompute_segment_timing_gaps(self.project_id)
             voice_hub.run_voice_stage(
                 parallel_tasks,
                 fitter=fitter,
@@ -4248,8 +4266,24 @@ class MainWindow(QMainWindow):
                 default_voice=default_voice,
                 cancel_event=self._cancel_event,
                 on_item_done=_on_dub_item_done,
-                emit_cb=lambda m: emit(92, m),
+                emit_cb=lambda m: emit(90, m),
             )
+
+            # អ្នកត្រួតពិនិត្យ ៣-៥ / ៥៖ ផ្ទៀងផ្ទាត់សំឡេងគ្រប់ជួរ & តម្រូវម៉ោងសំឡេងដើមធៀបសំឡេងបកប្រែ
+            if not self._cancel_event.is_set():
+                voice_hub.run_qa_voice_sync_stage(
+                    self.db.get_segments(self.project_id),
+                    video_path=self.video_path or "",
+                    clip_dir=clip_dir,
+                    fitter=fitter,
+                    tts_engine=tts,
+                    default_voice=default_voice,
+                    db=self.db,
+                    speed_mult=getattr(self, "tts_speed_mult", 1.0),
+                    on_row_updated=lambda sid, upd: self.db.update_segment(sid, **upd),
+                    emit_cb=lambda m: emit(93, m),
+                    cancel_event=self._cancel_event,
+                )
 
             try:
                 DubbingReporter.write_reports(
@@ -4656,8 +4690,22 @@ class MainWindow(QMainWindow):
                             default_voice=default_voice,
                             cancel_event=self._cancel_event,
                             on_item_done=_on_gap_voice_done,
-                            emit_cb=lambda m: emit(92, m),
+                            emit_cb=lambda m: emit(90, m),
                         )
+                        if not self._cancel_event.is_set():
+                            gap_hub.run_qa_voice_sync_stage(
+                                self.db.get_segments(self.project_id),
+                                video_path=self.video_path or "",
+                                clip_dir=clip_dir,
+                                fitter=gap_fitter,
+                                tts_engine=tts,
+                                default_voice=default_voice,
+                                db=self.db,
+                                speed_mult=getattr(self, "tts_speed_mult", 1.0),
+                                on_row_updated=lambda sid, upd: self.db.update_segment(sid, **upd),
+                                emit_cb=lambda m: emit(93, m),
+                                cancel_event=self._cancel_event,
+                            )
 
                     emit(94, "កំពុងអាប់ដេតសំឡេងក្នុង Video Preview...")
                     try:
@@ -5816,16 +5864,20 @@ class MainWindow(QMainWindow):
             hub.ctx.record_handoff(ho_tr_skip)
             hub.ctx.save()
 
-        # Clean any stray Chinese characters from Khmer column cleanly
-        zh_pat = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\u3000-\u303f\uff00-\uffef]")
-        for s in self.db.get_segments(proj_id):
-            raw_k = s.get("kh_text") or ""
-            if zh_pat.search(raw_k):
-                clean_k = strip_chinese_from_khmer(raw_k)
-                if clean_k and clean_k != raw_k:
-                    self.db.update_segment(s["id"], kh_text=clean_k)
+        # អ្នកត្រួតពិនិត្យ ១ & ២ / ៥៖ ពិនិត្យគ្រប់ជួរ ០% រំលង + សម្អាតអក្សរចិន/ខ្មែរ មុនចូល Step 4 សំឡេង
+        if not self._cancel_event.is_set():
+            hub.run_qa_translation_stage(
+                self.db.get_segments(proj_id),
+                db_glossary=self.db.get_glossary(),
+                api_url=api_url,
+                model=model,
+                on_row_fixed=lambda sid, ck: self.db.update_segment(sid, kh_text=ck, status="Ready", tts_audio_path=""),
+                progress_cb=lambda p, m: _sub_emit(58 + int(p * 0.03), f"[Step 3/5] {m}"),
+                stop_event=self._cancel_event,
+            )
 
         self._sync_story_bible_to_project_and_speakers(proj_id, overwrite_segments=False)
+        self.db.recompute_segment_timing_gaps(proj_id)
 
         # --- [Step 4/5] UnifiedAIRelayHub Team 4: 5 Khmer Voice AI (Male/Female Only + Story Emotion Pacing) ---
         if self._cancel_event.is_set():
@@ -5923,8 +5975,24 @@ class MainWindow(QMainWindow):
             default_voice=default_voice,
             cancel_event=self._cancel_event,
             on_item_done=_on_auto_dub_done,
-            emit_cb=lambda m: _sub_emit(89, f"[Step 4/5] {m}"),
+            emit_cb=lambda m: _sub_emit(88, f"[Step 4/5] {m}"),
         )
+
+        # អ្នកត្រួតពិនិត្យ ៣-៥ / ៥៖ ពិនិត្យសំឡេងគ្រប់ជួរ & ផ្ទៀងផ្ទាត់ម៉ោងសំឡេងដើមធៀបសំឡេងបកប្រែ មុន Preview!
+        if not self._cancel_event.is_set():
+            hub.run_qa_voice_sync_stage(
+                self.db.get_segments(proj_id),
+                video_path=vid_path,
+                clip_dir=clip_dir,
+                fitter=fitter,
+                tts_engine=tts,
+                default_voice=default_voice,
+                db=self.db,
+                speed_mult=tts_speed_mult,
+                on_row_updated=lambda sid, upd: self.db.update_segment(sid, **upd),
+                emit_cb=lambda m: _sub_emit(90, f"[Step 4/5] {m}"),
+                cancel_event=self._cancel_event,
+            )
 
         try:
             DubbingReporter.write_reports(

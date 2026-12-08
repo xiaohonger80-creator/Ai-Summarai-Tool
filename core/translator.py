@@ -232,8 +232,11 @@ class ZHtoKHTranslator:
 
     @staticmethod
     def _is_khmer(text: str) -> bool:
-        """ផ្ទៀងផ្ទាត់ថាតើអត្ថបទមានតួអក្សរខ្មែរពិតប្រាកដឬទេ (Unicode Range: \u1780-\u17FF)"""
-        return bool(text and re.search(r"[\u1780-\u17ff]", text))
+        """ផ្ទៀងផ្ទាត់ថាតើអត្ថបទមានតួអក្សរខ្មែរពិតប្រាកដឬទេ (អក្សរខ្មែរ \u1780-\u17D3 មិនមែនតែសញ្ញា ឬអក្សរចិនលាយ)"""
+        if not text:
+            return False
+        cleaned = strip_chinese_from_khmer(text)
+        return bool(cleaned and re.search(r"[\u1780-\u17d3]", cleaned))
 
     strip_chinese_from_khmer = staticmethod(strip_chinese_from_khmer)
 
@@ -656,8 +659,15 @@ class ZHtoKHTranslator:
             if 1 in res_dict and self._is_khmer(res_dict[1]):
                 return self._polish_conversational_khmer(res_dict[1])
 
-        # 2. Local Ollama or OpenAI
-        if self.model.lower() != "google-free" and self.base_url.lower() != "google-free" and not self.is_gemini:
+        # 2. Local Ollama or OpenAI (skip built-in-smart / google-free / pollinations which aren't direct OpenAI base URLs)
+        low_b = (self.base_url or "").lower()
+        low_m = (self.model or "").lower()
+        if (
+            low_m not in ("google-free", "built-in-smart", "built-in-free", "free-ai")
+            and low_b not in ("google-free", "built-in-smart", "built-in-free", "")
+            and not self.is_gemini
+            and not self._is_free_llm_ai()
+        ):
             try:
                 single_resp = self.openai_client.chat.completions.create(
                     model=self.model,
@@ -673,9 +683,37 @@ class ZHtoKHTranslator:
             except Exception:
                 pass
 
-        # 3. Multi-Mirror Free Translators
-        free_txt = self._free_google_translate_single(text, retries=2)
-        return self._polish_conversational_khmer(free_txt) if self._is_khmer(free_txt) else ""
+        # 3. Multi-Mirror Free Translators with Glossary Token-Shielding + Clause-by-Clause Rescue (ZERO skipped lines!)
+        from core.translators.five_experts import FiveExpertCouncil, _clean_glossary_items
+        gmap = _clean_glossary_items(self.glossary)
+        shielded, tmap = FiveExpertCouncil.expert2_protect_glossary_tokens(text, gmap)
+        free_txt = self._free_google_translate_single(shielded, retries=3)
+        if self._is_khmer(free_txt):
+            restored = FiveExpertCouncil.expert2_restore_and_enforce_glossary(free_txt, tmap, gmap)
+            return self._polish_conversational_khmer(restored)
+
+        # 4. Retry raw text without shielding in case tokens confused mirror
+        if shielded != text:
+            free_raw = self._free_google_translate_single(text, retries=2)
+            if self._is_khmer(free_raw):
+                return self._polish_conversational_khmer(self._apply_glossary_replacements(free_raw))
+
+        # 5. Clause-by-clause rescue on Chinese/punctuation boundaries so stubborn long lines are NEVER skipped!
+        clauses = [c.strip() for c in re.split(r"[，。！？；、,!?;]+", text) if c.strip()]
+        if len(clauses) > 1:
+            rescued_parts = []
+            for cl in clauses:
+                cl_tr = self._free_google_translate_single(cl, retries=2)
+                if self._is_khmer(cl_tr):
+                    rescued_parts.append(self._polish_conversational_khmer(self._apply_glossary_replacements(cl_tr)))
+            if rescued_parts:
+                return " ".join(rescued_parts).strip()
+
+        # 6. Glossary-only direct substitution if entire source matches a glossary term
+        gl_only = self._apply_glossary_replacements(text)
+        if self._is_khmer(gl_only):
+            return self._polish_conversational_khmer(gl_only)
+        return ""
 
     _TRANSLATE_CACHE: Dict[str, str] = {}
     _TRANSLATE_CACHE_LOADED: bool = False
@@ -850,7 +888,6 @@ class ZHtoKHTranslator:
                 token_maps = [p[1] for p in protected_pairs]
                 joined_zh = "\n".join(shielded_lines)
 
-                batch_ok = False
                 if len(joined_zh) <= 1400 and len(remaining_chunk) > 1:
                     translated_block = self._free_google_translate_single(joined_zh, retries=2)
                     lines = [ln.strip() for ln in translated_block.split("\n") if ln.strip()]
@@ -864,10 +901,14 @@ class ZHtoKHTranslator:
                             audited, _, _ = FiveExpertCouncil.expert5_audit_line(s.get("zh_text", ""), fitted, glossary_map, dur_s)
                             if self._is_khmer(audited):
                                 chunk_map[sid] = audited
-                        batch_ok = True
 
-                # បើបកប្រែជាកញ្ចប់ខុសចំនួនជួរ ឬវែងពេក -> បកប្រែម្តងមួយជួរៗព្រមគ្នា (Parallel I/O)
-                if not batch_ok:
+                # ជួរណាដែលបរាជ័យ ឬមិនមានអក្សរខ្មែរគ្រប់គ្រាន់ក្នុងកញ្ចប់ -> បកប្រែសង្គ្រោះម្តងមួយជួរៗព្រមគ្នា (ZERO skipped rows!)
+                single_jobs = [
+                    (idx, s, src_zh, tok_map)
+                    for idx, (s, src_zh, tok_map) in enumerate(zip(remaining_chunk, shielded_lines, token_maps))
+                    if self._safe_seg_id(s, idx + 1) not in chunk_map
+                ]
+                if single_jobs:
                     def _do_single(row_tuple):
                         idx, s, src_zh, tok_map = row_tuple
                         if stop_event and stop_event.is_set():
@@ -882,12 +923,12 @@ class ZHtoKHTranslator:
                             audited, _, _ = FiveExpertCouncil.expert5_audit_line(s.get("zh_text", ""), fitted, glossary_map, dur_s)
                             if self._is_khmer(audited):
                                 return sid, audited
+                        # Last-resort single-line multi-strategy rescue (clause split + glossary)
+                        rescued = self._translate_single_fallback(s.get("zh_text", ""))
+                        if self._is_khmer(rescued):
+                            return sid, rescued
                         return None, ""
 
-                    single_jobs = [
-                        (idx, s, src_zh, tok_map)
-                        for idx, (s, src_zh, tok_map) in enumerate(zip(remaining_chunk, shielded_lines, token_maps))
-                    ]
                     if len(single_jobs) > 1 and io_workers > 1:
                         with ThreadPoolExecutor(max_workers=min(io_workers, len(single_jobs))) as sp:
                             for sid_out, aud_out in sp.map(_do_single, single_jobs):
@@ -1547,24 +1588,28 @@ class ZHtoKHTranslator:
             batch_done_cb=batch_done_cb,
             stop_event=stop_event,
         )
-        # ត្រួតពិនិត្យជុំទី ២ សម្រាប់ជួរណាដែលនៅសល់មិនទាន់បកប្រែ (Zero Un-translated Guarantee)
+        # ត្រួតពិនិត្យជុំទី ២ និងទី ៣ សម្រាប់ជួរណាដែលនៅសល់មិនទាន់បកប្រែ ឬនៅមានអក្សរចិនលាយ (Zero Un-translated Guarantee)
         if not (stop_event and stop_event.is_set()):
-            missed = [
-                s for idx, s in enumerate(pending)
-                if self._safe_seg_id(s, idx + 1) not in res
-                or not self._is_khmer(res.get(self._safe_seg_id(s, idx + 1), ""))
-            ]
-            for idx, s in enumerate(missed):
-                if stop_event and stop_event.is_set():
+            for rescue_round in range(2):
+                missed = [
+                    (idx, s) for idx, s in enumerate(pending)
+                    if self._safe_seg_id(s, idx + 1) not in res
+                    or not self._is_khmer(res.get(self._safe_seg_id(s, idx + 1), ""))
+                ]
+                if not missed:
                     break
-                sid = self._safe_seg_id(s, idx + 1)
-                kh = self._translate_single_fallback(s.get("zh_text", ""))
-                if self._is_khmer(kh):
-                    kh_clean = self._apply_glossary_replacements(kh)
-                    res[sid] = kh_clean
-                    if batch_done_cb:
-                        batch_done_cb({sid: kh_clean})
-                time.sleep(0.25)
+                for idx, s in missed:
+                    if stop_event and stop_event.is_set():
+                        break
+                    sid = self._safe_seg_id(s, idx + 1)
+                    kh = self._translate_single_fallback(s.get("zh_text", ""))
+                    if self._is_khmer(kh):
+                        kh_clean = strip_chinese_from_khmer(self._apply_glossary_replacements(kh))
+                        if self._is_khmer(kh_clean):
+                            res[sid] = kh_clean
+                            if batch_done_cb:
+                                batch_done_cb({sid: kh_clean})
+                    time.sleep(0.15 if rescue_round == 0 else 0.35)
         return res
 
     def translate_segments_multipass(

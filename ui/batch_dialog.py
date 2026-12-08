@@ -136,6 +136,17 @@ class BatchDubbingWorker(QThread):
                         if ck:
                             db.update_segment(seg_id, kh_text=ck, status="Ready")
 
+                # 3b. 5 QA Inspectors (1 & 2): Zero-Skip Translation Audit & Khmer Text Rescue
+                if not self._stop_requested:
+                    b_hub.run_qa_translation_stage(
+                        db.get_segments(proj_id),
+                        db_glossary=b_glossary,
+                        api_url=api_url,
+                        model=model,
+                        on_row_fixed=lambda sid, ck: db.update_segment(sid, kh_text=ck, status="Ready"),
+                    )
+                    db.recompute_segment_timing_gaps(proj_id)
+
                 if self._stop_requested:
                     self.row_status.emit(idx, "⏹ Stopped")
                     continue
@@ -176,11 +187,19 @@ class BatchDubbingWorker(QThread):
 
                 b_lock = _bth.Lock()
 
-                def _on_b_voice_done(t_info, _f_res, _d, _t):
+                def _on_b_voice_done(t_info, f_res, _d, _t):
                     cp = t_info["out_wav"]
                     if Path(cp).exists() and Path(cp).stat().st_size > 256:
+                        seg_b = t_info["seg"]
                         with b_lock:
-                            db.update_segment(t_info["seg"]["id"], tts_audio_path=cp, status="Voiced")
+                            db.update_segment(
+                                seg_b["id"],
+                                tts_audio_path=cp,
+                                status="Voiced",
+                                final_start_ms=int((f_res or {}).get("final_start_ms", seg_b.get("start_ms", 0))),
+                                final_end_ms=int((f_res or {}).get("final_end_ms", seg_b.get("end_ms", 0))),
+                                stretch_ratio=float((f_res or {}).get("stretch_ratio", 1.0)),
+                            )
 
                 b_hub.run_voice_stage(
                     b_tasks,
@@ -189,6 +208,20 @@ class BatchDubbingWorker(QThread):
                     default_voice=default_voice,
                     on_item_done=_on_b_voice_done,
                 )
+
+                # 4b. 5 QA Inspectors (3-5): Verify Every Row Has Voice + Original-vs-Dubbed Timing Sync!
+                if not self._stop_requested:
+                    b_hub.run_qa_voice_sync_stage(
+                        db.get_segments(proj_id),
+                        video_path=str(vfile),
+                        clip_dir=clip_dir,
+                        fitter=b_fitter,
+                        tts_engine=tts,
+                        default_voice=default_voice,
+                        db=db,
+                        speed_mult=1.0,
+                        on_row_updated=lambda sid, upd: db.update_segment(sid, **upd),
+                    )
 
                 if self._stop_requested:
                     self.row_status.emit(idx, "⏹ Stopped")
