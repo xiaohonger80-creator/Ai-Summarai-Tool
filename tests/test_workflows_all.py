@@ -1810,6 +1810,17 @@ class WorkflowAllTests(unittest.TestCase):
                 reloaded = RelaySharedContext(work_dir=work_dir)
                 self.assertEqual(reloaded.qa_sync_report["translation"]["coverage_pct"], 100.0)
                 self.assertEqual(reloaded.qa_sync_report["voice_timing"]["in_sync_pct"], 100.0)
+
+                # Verify Windows [WinError 5] Access is denied resilience during safe_replace_file
+                src_lock = td_p / "seg_64350_sfit.wav"
+                dst_lock = td_p / "seg_64350.wav"
+                _write_pcm_wav(src_lock, dur_s=0.4, amp=0.2)
+                _write_pcm_wav(dst_lock, dur_s=0.6, amp=0.2)
+                with patch.object(Path, "replace", side_effect=PermissionError(5, "Access is denied")), \
+                        patch("shutil.copyfile", side_effect=PermissionError(5, "Access is denied")):
+                    fallback_path = DubbingFitter.safe_replace_file(src_lock, dst_lock, retries=2)
+                self.assertEqual(Path(fallback_path), src_lock)
+                self.assertTrue(Path(fallback_path).exists())
             finally:
                 db.close()
 

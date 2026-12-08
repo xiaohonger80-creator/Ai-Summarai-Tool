@@ -1713,19 +1713,26 @@ class QASyncInspectorCouncil:
                     needed_ratio = dub_dur_ms / float(max_allowed_ms)
                     safe_ratio = max(1.03, min(1.45, needed_ratio))
                     if safe_ratio >= 1.04 and cpath and Path(cpath).exists():
-                        tmp_sync = str(Path(cpath).with_suffix(".sync_fit.wav"))
-                        ok_st = DubbingFitter.time_stretch_pitch_kept(
-                            cpath, tmp_sync, tempo_ratio=safe_ratio, use_rubberband=False, fade_ms=12
-                        )
-                        if ok_st and Path(tmp_sync).exists() and Path(tmp_sync).stat().st_size > 512:
-                            Path(tmp_sync).replace(cpath)
-                            _ok2, new_dur, _rms2 = cls._probe_wav_fast(cpath)
-                            if _ok2 and new_dur > 0:
-                                dub_dur_ms = new_dur
-                                applied_stretch = round(applied_stretch * safe_ratio, 3)
-                                resynced_here = True
-                        else:
-                            Path(tmp_sync).unlink(missing_ok=True)
+                        tmp_sync = str(Path(cpath).parent / f"{Path(cpath).stem}_sfit_{int(time.time() * 1000) % 100000}.wav")
+                        try:
+                            ok_st = DubbingFitter.time_stretch_pitch_kept(
+                                cpath, tmp_sync, tempo_ratio=safe_ratio, use_rubberband=False, fade_ms=12
+                            )
+                            if ok_st and Path(tmp_sync).exists() and Path(tmp_sync).stat().st_size > 512:
+                                cpath = DubbingFitter.safe_replace_file(tmp_sync, cpath)
+                                _ok2, new_dur, _rms2 = cls._probe_wav_fast(cpath)
+                                if _ok2 and new_dur > 0:
+                                    dub_dur_ms = new_dur
+                                    applied_stretch = round(applied_stretch * safe_ratio, 3)
+                                    resynced_here = True
+                            else:
+                                Path(tmp_sync).unlink(missing_ok=True)
+                        except Exception as sync_err:
+                            print(f"[QA Inspector 5 Warning] Stretch skipped for seg #{sid}: {sync_err}")
+                            try:
+                                Path(tmp_sync).unlink(missing_ok=True)
+                            except Exception:
+                                pass
 
             synced_end = synced_start + dub_dur_ms
             prev_final_end_ms = synced_end

@@ -677,7 +677,8 @@ class KhmerTTSEngine:
                         except Exception:
                             norm_ok = False
                         if not norm_ok:
-                            Path(joined_wav).replace(out_wav)
+                            from core.dubbing_fitter import DubbingFitter as _DF
+                            _DF.safe_replace_file(joined_wav, out_wav)
                         built_ok = Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
 
             ok = built_ok and Path(out_wav).exists() and Path(out_wav).stat().st_size > 256

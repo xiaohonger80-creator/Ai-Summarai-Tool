@@ -260,6 +260,39 @@ class DubbingFitter:
         parts.append(f"atempo={s:.4f}")
         return ",".join(parts)
 
+    @staticmethod
+    def safe_replace_file(src: str | Path, dst: str | Path, retries: int = 5) -> str:
+        """
+        Windows-safe atomic file replace immune to transient `[WinError 5] Access is denied`
+        and `[WinError 32]` sharing violations (Windows Defender, FFmpeg handle lag, or QMediaPlayer lock).
+        Returns the final usable path (`str(dst)` if replaced/copied, else `str(src)` so pipeline never crashes!).
+        """
+        src_p = Path(src)
+        dst_p = Path(dst)
+        if not src_p.exists():
+            return str(dst_p)
+        if src_p.resolve() == dst_p.resolve():
+            return str(dst_p)
+        dst_p.parent.mkdir(parents=True, exist_ok=True)
+        for attempt in range(max(1, int(retries))):
+            try:
+                src_p.replace(dst_p)
+                return str(dst_p)
+            except (PermissionError, OSError):
+                time.sleep(0.05 * (attempt + 1))
+        # Fallback 1: direct copy overwrite when rename is blocked on Windows NTFS
+        try:
+            shutil.copyfile(str(src_p), str(dst_p))
+            try:
+                src_p.unlink(missing_ok=True)
+            except Exception:
+                pass
+            return str(dst_p)
+        except Exception:
+            pass
+        # Fallback 2: destination strictly locked (e.g. active audio playback) -> keep fresh src path!
+        return str(src_p)
+
     @classmethod
     def time_stretch_pitch_kept(
         cls,
@@ -310,8 +343,8 @@ class DubbingFitter:
                     timeout=15.0,
                 )
                 if res.returncode == 0 and Path(tmp_out).exists() and Path(tmp_out).stat().st_size > 512:
-                    Path(tmp_out).replace(out_wav)
-                    return True
+                    final_p = cls.safe_replace_file(tmp_out, out_wav)
+                    return Path(final_p).exists() and Path(final_p).stat().st_size > 512
             except Exception:
                 Path(tmp_out).unlink(missing_ok=True)
         return False
@@ -628,12 +661,15 @@ class DubbingFitter:
                 fade_ms=int(self.cfg.get("tts_fade_ms", 15)),
             )
             if not stretched and Path(uncut_wav).exists():
-                Path(uncut_wav).replace(raw_out_wav)
+                raw_out_wav = self.safe_replace_file(uncut_wav, raw_out_wav)
             else:
-                Path(uncut_wav).unlink(missing_ok=True)
+                try:
+                    Path(uncut_wav).unlink(missing_ok=True)
+                except Exception:
+                    pass
         elif Path(uncut_wav).exists():
             # Already normalized, faded in, and safely tail-padded during generate_complete_uncut_clip -> instant zero-spawn move!
-            Path(uncut_wav).replace(raw_out_wav)
+            raw_out_wav = self.safe_replace_file(uncut_wav, raw_out_wav)
 
         final_dur_ms = self.probe_duration_ms(raw_out_wav) or tts_dur_ms
         final_start_ms = int(plan["final_start_ms"])
