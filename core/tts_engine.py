@@ -1,6 +1,7 @@
 import asyncio
 import re
 import subprocess
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -17,6 +18,9 @@ CREATE_NO_WINDOW = 0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
 
 
 class KhmerTTSEngine:
+    # Global Edge-TTS concurrency cap across ALL worker threads so Microsoft never 429-drops burst WebSockets!
+    _EDGE_SEMAPHORE = threading.Semaphore(5)
+
     # ៤ ប្រភេទសំឡេងគោល៖ មនុស្សស្រី (female), មនុស្សប្រុស (male), សំឡេងក្នុងចិត្ត (inner_thought) និង សំឡេងទូរស័ព្ទ (phone_call)
     VOICE_PROFILES = {
         "female": {
@@ -156,15 +160,16 @@ class KhmerTTSEngine:
         await asyncio.wait_for(communicate.save(out_mp3), timeout=12.0)
 
     def _synth_edge_tts(self, text: str, voice: str, pitch: str, rate: str, out_mp3: str):
-        asyncio.run(
-            self._synth_async(
-                text=text,
-                voice=voice,
-                pitch=pitch,
-                rate=rate,
-                out_mp3=out_mp3,
+        with self._EDGE_SEMAPHORE:
+            asyncio.run(
+                self._synth_async(
+                    text=text,
+                    voice=voice,
+                    pitch=pitch,
+                    rate=rate,
+                    out_mp3=out_mp3,
+                )
             )
-        )
 
     def _synth_chunk_with_retries(
         self,
@@ -176,12 +181,18 @@ class KhmerTTSEngine:
     ) -> bool:
         """
         Synthesize ONE Khmer chunk using STRICTLY the chosen gender voice (NEVER cross-switching Male<->Female!)
-        with retries + strict MP3 frame validation + Google Khmer fallback so ZERO words are skipped and ZERO corrupt MP3s survive.
+        with semaphore-throttled Edge-TTS retries + sub-clause split rescue + Multi-Mirror Google Khmer fallback
+        so ZERO lines are ever left silent!
         """
         candidates = [ch_txt]
         stripped = ch_txt.strip("។៕?!.,;:'\"«»()[]{}-— ")
         if stripped and stripped != ch_txt:
             candidates.append(stripped)
+        # Also prepare a simplified fallback with only Khmer/Latin/digits if weird symbols broke Edge-TTS
+        simple = re.sub(r"[^\u1780-\u17ffa-zA-Z0-9\s]", " ", stripped or ch_txt)
+        simple = " ".join(simple.split()).strip()
+        if simple and simple not in candidates:
+            candidates.append(simple)
 
         for cand in candidates:
             for attempt in range(3):
@@ -198,11 +209,43 @@ class KhmerTTSEngine:
                     Path(ch_mp3).unlink(missing_ok=True)
                 except Exception:
                     Path(ch_mp3).unlink(missing_ok=True)
-                    time.sleep(min(1.6, 0.22 * (2 ** attempt)))
+                    time.sleep(min(1.6, 0.25 * (2 ** attempt)))
 
+        # Sub-split rescue: if a long chunk (> 32 chars) failed Edge-TTS, split cleanly in half & concat!
+        base_str = simple or stripped or ch_txt
+        if len(base_str) > 32:
+            mid = len(base_str) // 2
+            sp_idx = base_str.rfind(" ", 8, mid + 10)
+            cut = sp_idx if sp_idx > 4 else mid
+            parts = [base_str[:cut].strip(), base_str[cut:].strip()]
+            part_mp3s = []
+            for p_i, p_txt in enumerate(parts):
+                if not p_txt:
+                    continue
+                p_out = f"{ch_mp3}.sub{p_i}.mp3"
+                try:
+                    self._synth_edge_tts(text=p_txt, voice=strict_voice, pitch=pitch, rate=rate_str, out_mp3=p_out)
+                    if self._is_valid_mp3_file(p_out):
+                        part_mp3s.append(p_out)
+                except Exception:
+                    Path(p_out).unlink(missing_ok=True)
+            if len(part_mp3s) == len([p for p in parts if p]):
+                try:
+                    raw_cat = b"".join(Path(pm).read_bytes() for pm in part_mp3s)
+                    Path(ch_mp3).write_bytes(raw_cat)
+                finally:
+                    for pm in part_mp3s:
+                        Path(pm).unlink(missing_ok=True)
+                if self._is_valid_mp3_file(ch_mp3):
+                    return True
+            else:
+                for pm in part_mp3s:
+                    Path(pm).unlink(missing_ok=True)
+
+        # Multi-mirror Google Khmer TTS fallback (ensures real audible Khmer speech even during Edge-TTS outage!)
         try:
             Path(ch_mp3).unlink(missing_ok=True)
-            self._synth_google_khmer(stripped or ch_txt, ch_mp3)
+            self._synth_google_khmer(base_str, ch_mp3)
             if self._is_valid_mp3_file(ch_mp3):
                 return True
             Path(ch_mp3).unlink(missing_ok=True)
@@ -217,18 +260,21 @@ class KhmerTTSEngine:
         pitch: str,
         rate_str: str,
     ) -> list[bool]:
-        """Concurrently synthesize all chunks of a multi-clause sentence in ONE asyncio event loop."""
+        """Concurrently synthesize chunks (capped to max 3 concurrent per line to avoid Edge-TTS 429 burst drops)."""
+        sem = asyncio.Semaphore(3)
+
         async def _one(txt: str, out_mp3: str) -> bool:
-            for attempt in range(2):
-                try:
-                    await self._synth_async(txt, strict_voice, pitch, rate_str, out_mp3)
-                    if self._is_valid_mp3_file(out_mp3):
-                        return True
-                    Path(out_mp3).unlink(missing_ok=True)
-                except Exception:
-                    Path(out_mp3).unlink(missing_ok=True)
-                    await asyncio.sleep(0.25 * (attempt + 1))
-            return False
+            async with sem:
+                for attempt in range(2):
+                    try:
+                        await self._synth_async(txt, strict_voice, pitch, rate_str, out_mp3)
+                        if self._is_valid_mp3_file(out_mp3):
+                            return True
+                        Path(out_mp3).unlink(missing_ok=True)
+                    except Exception:
+                        Path(out_mp3).unlink(missing_ok=True)
+                        await asyncio.sleep(0.28 * (attempt + 1))
+                return False
 
         return list(await asyncio.gather(*[_one(t, p) for t, p in chunk_specs]))
 
@@ -239,31 +285,46 @@ class KhmerTTSEngine:
         pitch: str,
         rate_str: str,
     ) -> list[bool]:
-        """Run concurrent Edge-TTS synthesis across all chunks of a multi-clause sentence."""
+        """Run rate-limited concurrent Edge-TTS synthesis across all chunks of a multi-clause sentence."""
         if "_synth_edge_tts" in getattr(self, "__dict__", {}):
             return [False] * len(chunk_specs)
-        return asyncio.run(
-            self._synth_many_edge_async(
-                chunk_specs,
-                strict_voice=strict_voice,
-                pitch=pitch,
-                rate_str=rate_str,
+        with self._EDGE_SEMAPHORE:
+            return asyncio.run(
+                self._synth_many_edge_async(
+                    chunk_specs,
+                    strict_voice=strict_voice,
+                    pitch=pitch,
+                    rate_str=rate_str,
+                )
             )
-        )
 
     @staticmethod
     def _synth_google_khmer(text: str, out_mp3: str):
-        url = (
-            "https://translate.googleapis.com/translate_tts"
-            f"?ie=UTF-8&client=tw-ob&tl=km&q={urllib.parse.quote(text[:200])}"
-        )
+        clean_q = (text or "").strip()[:180]
+        if not clean_q:
+            raise RuntimeError("Empty text for Google Khmer TTS")
+        mirrors = [
+            f"https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=km&q={urllib.parse.quote(clean_q)}",
+            f"https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=km&q={urllib.parse.quote(clean_q)}",
+            f"https://translate.google.com.hk/translate_tts?ie=UTF-8&client=tw-ob&tl=km&q={urllib.parse.quote(clean_q)}",
+            f"https://clients5.google.com/translate_tts?ie=UTF-8&client=dict-chrome-ex&tl=km&q={urllib.parse.quote(clean_q)}",
+        ]
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        resp = requests.get(url, headers=headers, timeout=12)
-        resp.raise_for_status()
-        ctype = (resp.headers.get("content-type") or "").lower()
-        if ctype and ("text/" in ctype or "html" in ctype or "json" in ctype):
-            raise RuntimeError(f"Non-audio response from Google TTS: {ctype}")
-        Path(out_mp3).write_bytes(resp.content)
+        last_err: Exception = RuntimeError("All Google Khmer TTS mirrors failed")
+        for url in mirrors:
+            try:
+                resp = requests.get(url, headers=headers, timeout=10)
+                resp.raise_for_status()
+                ctype = (resp.headers.get("content-type") or "").lower()
+                if ctype and ("text/" in ctype or "html" in ctype or "json" in ctype):
+                    raise RuntimeError(f"Non-audio response: {ctype}")
+                if len(resp.content) < 256:
+                    raise RuntimeError("Empty Google TTS body")
+                Path(out_mp3).write_bytes(resp.content)
+                return
+            except Exception as err:
+                last_err = err
+        raise last_err
 
     def generate_fallback_clip(self, target_ms: int, out_wav: str):
         target_sec = max(0.1, target_ms / 1000.0)
@@ -434,7 +495,7 @@ class KhmerTTSEngine:
         if cfg.get("fx"):
             filters.append(cfg["fx"])
 
-        filters.append("loudnorm=I=-16:TP=-1.5:LRA=11")
+        filters.append("dynaudnorm=f=100:g=7:p=0.90:m=10,alimiter=limit=0.95")
         target_sec = target_ms / 1000.0
         fade_out_st = max(0.015, target_sec - 0.012)
         filters.append(
@@ -552,7 +613,7 @@ class KhmerTTSEngine:
             trim_core = (
                 f"silenceremove=start_periods=1:start_duration=0.02:start_threshold={silence_thresh_db}dB,"
                 f"areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold={silence_thresh_db}dB,areverse,"
-                f"adelay=20|20:all=1"
+                f"asetpts=PTS-STARTPTS,adelay=20|20:all=1"
             )
             trim_filter = f"{trim_core},apad=pad_dur={pad_s:.3f}"
 
@@ -592,10 +653,12 @@ class KhmerTTSEngine:
             # SINGLE-PASS FFmpeg for BOTH 1-chunk AND multi-chunk lines, with automatic per-chunk rescue on error!
             built_ok = False
             if len(chunk_mp3s) == 1:
+                # Note: FFmpeg 8 loudnorm after areverse+adelay+apad zeroes short clips to RMS=0.0!
+                # Use dynaudnorm + alimiter for crisp broadcast speech at every clip length (0.15s -> 60s+).
                 single_filters = [
                     "aformat=sample_rates=44100:channel_layouts=stereo",
                     trim_filter,
-                    "loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012",
+                    "dynaudnorm=f=100:g=7:p=0.90:m=10,alimiter=limit=0.95,afade=t=in:d=0.012",
                 ]
                 try:
                     r_single = subprocess.run(
@@ -625,8 +688,8 @@ class KhmerTTSEngine:
                     concat_labels.append(f"[c{idx_c}]")
                 n_concat = len(concat_labels)
                 fc_parts.append(
-                    f"{''.join(concat_labels)}concat=n={n_concat}:v=0:a=1,"
-                    f"loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012[aout]"
+                    f"{''.join(concat_labels)}concat=n={n_concat}:v=0:a=1,asetpts=PTS-STARTPTS,"
+                    f"dynaudnorm=f=100:g=7:p=0.90:m=10,alimiter=limit=0.95,afade=t=in:d=0.012[aout]"
                 )
                 try:
                     r_multi = subprocess.run(
@@ -668,7 +731,7 @@ class KhmerTTSEngine:
                                 [
                                     "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
                                     "-i", joined_wav,
-                                    "-filter:a", "loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.012",
+                                    "-filter:a", "dynaudnorm=f=100:g=7:p=0.90:m=10,alimiter=limit=0.95,afade=t=in:d=0.012",
                                     "-ar", "44100", "-ac", "2", out_wav,
                                 ],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, creationflags=CREATE_NO_WINDOW,
@@ -682,8 +745,9 @@ class KhmerTTSEngine:
                         built_ok = Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
 
             ok = built_ok and Path(out_wav).exists() and Path(out_wav).stat().st_size > 256
+            # Never discard valid audible speech just because 1 rare punctuation chunk failed!
             return {
-                "ok": ok and (chunks_ok == len(valid_chunks)),
+                "ok": ok and (chunks_ok > 0),
                 "chunks_ok": chunks_ok if ok else 0,
                 "chunks_total": len(valid_chunks),
                 "voice_gender": profile_key,

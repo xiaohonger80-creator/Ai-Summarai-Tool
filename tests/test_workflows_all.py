@@ -1915,6 +1915,138 @@ class WorkflowAllTests(unittest.TestCase):
             finally:
                 self._cleanup_window(win)
 
+    def test_20_dub_all_rows_zero_silent_skips_and_best_audio_retention(self):
+        """Verify 100% every-row audible dubbing: safe worker cap, silent-cache rejection, best-audible retention, partial-chunk retention & short/imperfect rescue."""
+        import subprocess
+        import wave
+        import numpy as np
+        from core.ai_relay_orchestrator import QASyncInspectorCouncil, get_video_speed_profile
+        from core.cache_manager import SmartTTSCache
+        from core.dubbing_fitter import DubbingFitter, STTVerifier
+        from core.tts_engine import KhmerTTSEngine
+
+        # 1. Safe Edge-TTS concurrency cap (<= 6 workers) prevents Microsoft 429 burst drops on 20-core PCs
+        for dur, cnt in ((60.0, 20), (900.0, 200), (7200.0, 1500)):
+            sp = get_video_speed_profile(duration_sec=dur, line_count=cnt)
+            self.assertLessEqual(sp["tts_workers"], 6)
+
+        def _make_wav(path: Path, dur_s: float = 0.6, amp: float = 0.30):
+            sr = 44100
+            n = int(sr * dur_s)
+            t = np.linspace(0, dur_s, n, dtype=np.float32)
+            pcm = (np.sin(2 * np.pi * 340 * t) * amp * 32767).astype(np.int16)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(path), "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(np.column_stack((pcm, pcm)).tobytes())
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+
+            # 2. Partial-chunk retention: 4/5 chunks succeed -> MUST keep real audible WAV instead of returning ok=False!
+            valid_mp3 = td_p / "v24.mp3"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "sine=frequency=340:sample_rate=24000:duration=0.35",
+                    "-ar", "24000", "-ac", "1", "-b:a", "48k", str(valid_mp3),
+                ],
+                check=True,
+            )
+            vb = valid_mp3.read_bytes()
+            tts = KhmerTTSEngine()
+
+            def _mock_4_of_5(self_tts, specs, strict_voice, pitch, rate_str):
+                flags = []
+                for idx, (_t, out_p) in enumerate(specs):
+                    if idx < 4:
+                        Path(out_p).write_bytes(vb)
+                        flags.append(True)
+                    else:
+                        flags.append(False)
+                return flags
+
+            part_wav = str(td_p / "partial_4of5.wav")
+            with patch.object(KhmerTTSEngine, "_synth_many_chunks", _mock_4_of_5), \
+                    patch.object(KhmerTTSEngine, "_synth_chunk_with_retries", return_value=False):
+                res_p = tts.generate_complete_uncut_clip(["ក", "ខ", "គ", "ឃ", "ង"], "female", part_wav)
+            self.assertTrue(res_p["ok"], "4/5 audible chunks must be kept instead of discarded to silence!")
+            self.assertEqual(res_p["chunks_ok"], 4)
+            self.assertFalse(res_p["all_words_complete"])
+            self.assertTrue(DubbingFitter.is_audible_wav(part_wav))
+
+            # 3. Silent-cache rejection + best-audible WAV retention across failed retries
+            cache = SmartTTSCache(str(td_p / "tts_cache_silent"))
+            silent_poison = td_p / "poison_silent.wav"
+            _make_wav(silent_poison, dur_s=0.5, amp=0.0)
+            self.assertFalse(DubbingFitter.is_audible_wav(silent_poison))
+            cache.store_audio(str(silent_poison), "សួស្តី", "female", "uncut", "1.00")
+
+            attempt_n = [0]
+
+            class FlakyRetryTTS:
+                def _is_generate_clip_overridden(self):
+                    return False
+
+                def generate_complete_uncut_clip(self, chunks, profile_key, out_wav, **kwargs):
+                    attempt_n[0] += 1
+                    if attempt_n[0] == 1:
+                        _make_wav(Path(out_wav), dur_s=0.65, amp=0.30)
+                        return {"ok": True, "chunks_ok": len(chunks), "chunks_total": len(chunks)}
+                    # Later attempts fail/wipe dest_wav -> fitter MUST restore Attempt 1's audible WAV!
+                    Path(out_wav).unlink(missing_ok=True)
+                    return {"ok": False, "chunks_ok": 0, "chunks_total": len(chunks)}
+
+            class StrictFailVerifier:
+                def verify(self, **kwargs):
+                    return {"passed": False, "recognized_text": "", "similarity": 0.4, "ending_intact": False}
+
+            fitter = DubbingFitter(
+                tts_engine=FlakyRetryTTS(),
+                verifier=StrictFailVerifier(),
+                pipeline_cfg={"enable_stt_verify": True, "stt_max_retries": 3},
+            )
+            fitter._tts_cache = cache
+            out_kept = str(td_p / "seg_kept.wav")
+            fitter.synthesize_and_fit_segment(
+                {"id": 10, "start_ms": 0, "end_ms": 900, "kh_text": "សួស្តី"},
+                "female",
+                out_kept,
+            )
+            self.assertGreaterEqual(attempt_n[0], 1, "Dead-silent cached WAV MUST be rejected & re-synthesized!")
+            self.assertTrue(DubbingFitter.is_audible_wav(out_kept), "Best audible WAV from attempt 1 MUST be preserved!")
+
+            # 4. QA Inspector 3 rescues BOTH short 1-word silent rows AND untranslated rows (never leaves silent!)
+            short_sil = td_p / "short_sil.wav"
+            _make_wav(short_sil, dur_s=0.5, amp=0.0)
+            segs_qa = [
+                {"id": 1, "start_ms": 0, "end_ms": 700, "zh_text": "好", "kh_text": "បាទ", "status": "Voiced", "tts_audio_path": str(short_sil)},
+                {"id": 2, "start_ms": 900, "end_ms": 1700, "zh_text": "走吧", "kh_text": "", "status": "Ready", "tts_audio_path": ""},
+            ]
+
+            class RescueAllTTS:
+                def _is_generate_clip_overridden(self):
+                    return False
+
+                def generate_complete_uncut_clip(self, chunks, profile_key, out_wav, **kwargs):
+                    _make_wav(Path(out_wav), dur_s=0.55, amp=0.30)
+                    return {"ok": True, "chunks_ok": len(chunks), "chunks_total": len(chunks)}
+
+            fitter2 = DubbingFitter(
+                tts_engine=RescueAllTTS(),
+                verifier=STTVerifier(backend="none"),
+                pipeline_cfg={"enable_stt_verify": False},
+            )
+            qa_stats, _qa_ho = QASyncInspectorCouncil.audit_and_resync_voices_and_timing(
+                segs_qa, clip_dir=td_p / "tts_qa", fitter=fitter2, default_voice="female"
+            )
+            self.assertEqual(qa_stats["missing_voice_detected"], 2)
+            self.assertEqual(qa_stats["missing_voice_rescued"], 2)
+            self.assertTrue(DubbingFitter.is_audible_wav(short_sil))
+            self.assertTrue(DubbingFitter.is_audible_wav(td_p / "tts_qa" / "seg_2.wav"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -310,21 +310,21 @@ def get_video_speed_profile(duration_sec: float = 0.0, line_count: int = 0) -> D
         mode = "short"
         cooldown_ms = 35 if tier != "low" else 80
         translate_batch_size = 18
-        tts_workers = min(16, base_tts + (2 if tier != "low" else 0))
+        tts_workers = min(6, max(2, base_tts))
         gc_interval = 200
         prefetch_chunks = False
     elif duration_sec > 1800.0 or line_count > 400:
         mode = "long"
         cooldown_ms = 140 if tier == "high" else (200 if tier == "mid" else 280)
         translate_batch_size = 30
-        tts_workers = min(16, base_tts)
+        tts_workers = min(6, max(2, base_tts))
         gc_interval = 100
         prefetch_chunks = True
     else:
         mode = "medium"
         cooldown_ms = 90 if tier == "high" else (140 if tier == "mid" else 220)
         translate_batch_size = 24
-        tts_workers = min(16, base_tts + (1 if tier == "high" else 0))
+        tts_workers = min(6, max(2, base_tts))
         gc_interval = 140
         prefetch_chunks = True
 
@@ -793,8 +793,9 @@ class KhmerVoiceDubbingCouncil:
             t_copy = dict(raw_t)
             seg_copy = dict(t_copy.get("seg") or {})
             raw_kh = str(seg_copy.get("kh_text") or seg_copy.get("translated") or "").strip()
-            clean_kh = KhmerTextPreparator.clean_unicode(raw_kh)
-            prep_kh = KhmerTextPreparator.prepare_for_tts(clean_kh)
+            raw_zh = str(seg_copy.get("zh_text") or seg_copy.get("text") or "").strip()
+            clean_kh = KhmerTextPreparator.clean_unicode(raw_kh) or raw_kh or raw_zh
+            prep_kh = KhmerTextPreparator.prepare_for_tts(clean_kh) or clean_kh
             seg_copy["kh_text"] = clean_kh
             t_copy["seg"] = seg_copy
 
@@ -1571,7 +1572,9 @@ class QASyncInspectorCouncil:
             seg["id"] = sid
             seg_by_id[sid] = seg
             kh_txt = str(seg.get("kh_text") or seg.get("translated") or "").strip()
-            if not cls._has_real_khmer(kh_txt):
+            zh_txt = str(seg.get("zh_text") or seg.get("text") or "").strip()
+            spoken_txt = kh_txt or zh_txt
+            if not spoken_txt:
                 continue
 
             cpath = str(seg.get("tts_audio_path") or "").strip() or str(clip_root / f"seg_{sid}.wav")
@@ -1580,12 +1583,16 @@ class QASyncInspectorCouncil:
 
             kh_letters = len(cls._KH_LETTER_RE.findall(kh_txt))
             min_expected_ms = max(180, min(650, kh_letters * 22))
-            is_dead_silent = valid_wav and rms < 0.0018 and kh_letters >= 4
+            # Catch ANY dead-silent WAV even on short 1-word lines (zero skipped spoken lines!)
+            is_dead_silent = valid_wav and rms < 0.0018 and len(spoken_txt) >= 1
             is_severely_clipped = valid_wav and kh_letters >= 10 and dur_ms < min_expected_ms
 
             if (not valid_wav) or is_dead_silent or is_severely_clipped:
+                seg_fix = dict(seg)
+                if not seg_fix.get("kh_text") and zh_txt:
+                    seg_fix["kh_text"] = zh_txt
                 missing_voice_tasks.append({
-                    "seg": seg,
+                    "seg": seg_fix,
                     "voice_key": seg.get("voice_override") or "",
                     "out_wav": cpath,
                     "db": db,
@@ -1595,39 +1602,63 @@ class QASyncInspectorCouncil:
         missing_detected = len(missing_voice_tasks)
         missing_rescued = 0
 
-        if missing_voice_tasks and fitter is not None and not (cancel_event and cancel_event.is_set()):
+        if missing_voice_tasks and (fitter is not None or tts_engine is not None) and not (cancel_event and cancel_event.is_set()):
             if emit_cb:
                 emit_cb(
-                    f"🛠️ [អ្នកត្រួតពិនិត្យ ៣ / ៥] សង្គ្រោះសំឡេងខ្វះ/ស្ងាត់ {missing_detected} ជួរ (ប្រុស/ស្រី តែប៉ុណ្ណោះ)..."
+                    f"🛠️ [អ្នកត្រួតពិនិត្យ ៣ / ៥] សង្គ្រោះសំឡេងខ្វះ/ស្ងាត់ {missing_detected} ជួរ (បញ្ចូលគ្រប់ជួរ ១០០%)..."
                 )
             for m_task in missing_voice_tasks:
                 if cancel_event and cancel_event.is_set():
                     break
                 seg_m = m_task["seg"]
                 sid_m = int(seg_m["id"])
+                orig_seg = seg_by_id.get(sid_m, seg_m)
                 strict_v = (
                     shared_ctx.resolve_segment_voice(seg_m, explicit_voice=m_task["voice_key"], default_voice=default_voice)
                     if shared_ctx is not None
                     else KhmerVoiceDubbingCouncil.strict_gender_voice(m_task["voice_key"], default_voice=default_voice)
                 )
-                try:
-                    f_res = fitter.synthesize_and_fit_segment(
-                        seg=seg_m,
-                        voice_key=strict_v,
-                        raw_out_wav=m_task["out_wav"],
-                        db=db,
-                        speed_mult=float(m_task["speed_mult"]),
-                    )
-                    v_ok, v_dur, v_rms = cls._probe_wav_fast(m_task["out_wav"])
-                    if v_ok and v_rms >= 0.0018:
-                        seg_m["tts_audio_path"] = m_task["out_wav"]
-                        seg_m["status"] = "Voiced"
-                        seg_m["final_start_ms"] = int(f_res.get("final_start_ms", seg_m.get("start_ms", 0)))
-                        seg_m["final_end_ms"] = int(f_res.get("final_end_ms", seg_m.get("end_ms", 0)))
-                        wav_meta[sid_m] = (v_ok, v_dur, v_rms)
-                        missing_rescued += 1
-                except Exception:
-                    pass
+                f_res: Dict[str, Any] = {}
+                rescued_now = False
+                # Pass 1: Full fitter synthesis (uncut + pitch-safe fit)
+                if fitter is not None:
+                    try:
+                        f_res = fitter.synthesize_and_fit_segment(
+                            seg=seg_m,
+                            voice_key=strict_v,
+                            raw_out_wav=m_task["out_wav"],
+                            db=db,
+                            speed_mult=float(m_task["speed_mult"]),
+                        )
+                        v_ok, v_dur, v_rms = cls._probe_wav_fast(m_task["out_wav"])
+                        if v_ok and v_rms >= 0.0018:
+                            rescued_now = True
+                            wav_meta[sid_m] = (v_ok, v_dur, v_rms)
+                    except Exception:
+                        pass
+
+                # Pass 2: Direct single-shot TTS rescue if Pass 1 still produced silence/failure
+                if not rescued_now and tts_engine is not None and hasattr(tts_engine, "generate_clip"):
+                    try:
+                        slot_ms = max(450, int(seg_m.get("end_ms") or 1500) - int(seg_m.get("start_ms") or 0))
+                        spoken = str(seg_m.get("kh_text") or seg_m.get("zh_text") or "").strip()
+                        if spoken:
+                            tts_engine.generate_clip(
+                                spoken, strict_v, slot_ms, m_task["out_wav"], db=db, speed_mult=float(m_task["speed_mult"])
+                            )
+                            v_ok, v_dur, v_rms = cls._probe_wav_fast(m_task["out_wav"])
+                            if v_ok and v_rms >= 0.0018:
+                                rescued_now = True
+                                wav_meta[sid_m] = (v_ok, v_dur, v_rms)
+                    except Exception:
+                        pass
+
+                if rescued_now:
+                    orig_seg["tts_audio_path"] = m_task["out_wav"]
+                    orig_seg["status"] = "Voiced"
+                    orig_seg["final_start_ms"] = int(f_res.get("final_start_ms", orig_seg.get("start_ms", 0)))
+                    orig_seg["final_end_ms"] = int(f_res.get("final_end_ms", orig_seg.get("end_ms", 0)))
+                    missing_rescued += 1
 
         # --- Inspectors 4 & 5: Original Speech Timing vs Dubbed Khmer Voice Sync & Overlap Guard ---
         timing_drifted_fixed = 0

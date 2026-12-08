@@ -261,6 +261,33 @@ class DubbingFitter:
         return ",".join(parts)
 
     @staticmethod
+    def is_audible_wav(wav_path: str | Path, min_rms: float = 0.0018) -> bool:
+        """
+        Fast (<0.2ms, zero FFmpeg spawn) PCM WAV audibility check.
+        Returns False for missing, corrupt, tiny, or dead-silent fallback WAV files so
+        silent clips are NEVER cached or mistakenly skipped as already dubbed!
+        """
+        try:
+            p = Path(wav_path)
+            if not wav_path or not p.exists() or p.stat().st_size <= 512:
+                return False
+            with wave.open(str(p), "rb") as wf:
+                sr = wf.getframerate() or 44100
+                nframes = wf.getnframes()
+                sampw = wf.getsampwidth()
+                if nframes <= 0 or sr <= 0:
+                    return False
+                raw = wf.readframes(min(nframes, sr * 5))
+            if sampw == 2 and raw:
+                arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                if arr.size == 0:
+                    return False
+                return float(np.sqrt(np.mean(arr * arr))) >= float(min_rms)
+            return bool(raw)
+        except Exception:
+            return False
+
+    @staticmethod
     def safe_replace_file(src: str | Path, dst: str | Path, retries: int = 5) -> str:
         """
         Windows-safe atomic file replace immune to transient `[WinError 5] Access is denied`
@@ -481,6 +508,9 @@ class DubbingFitter:
 
         raw_kh = str(seg.get("kh_text") or seg.get("translated") or "").strip()
         zh_text = str(seg.get("zh_text") or seg.get("text") or "").strip()
+        # User directive: dub EVERY row even if translation was imperfect/untranslated (never leave silent!)
+        if not raw_kh and zh_text:
+            raw_kh = zh_text
         orig_start_ms = max(0, int(seg.get("start_ms") or 0))
         orig_end_ms = max(orig_start_ms + 250, int(seg.get("end_ms") or (orig_start_ms + 1500)))
         raw_ts = int(seg.get("target_start_ms") or 0)
@@ -523,11 +553,11 @@ class DubbingFitter:
         verify_enabled = bool(self.cfg.get("enable_stt_verify", True))
 
         def _synth_with_verify(kh_candidate: str, dest_wav: str) -> Tuple[bool, Dict[str, Any], int]:
-            prepared = KhmerTextPreparator.prepare_for_tts(kh_candidate)
+            prepared = KhmerTextPreparator.prepare_for_tts(kh_candidate) or str(kh_candidate or "").strip()
             total_retries = 0
             last_verify = {"passed": True, "recognized_text": prepared, "similarity": 1.0, "ending_intact": True, "reason": "OK"}
 
-            # 10x Speed Boost: Instant SHA-256 SmartTTSCache reuse for repeated Khmer lines / re-runs
+            # 10x Speed Boost: Instant SHA-256 SmartTTSCache reuse ONLY for verified AUDIBLE WAVs (never silent!)
             use_cache = (
                 self._tts_cache is not None
                 and not getattr(self.tts_engine, "_is_generate_clip_overridden", lambda: False)()
@@ -535,7 +565,7 @@ class DubbingFitter:
             cache_rate = f"{float(speed_mult or 1.0):.2f}"
             if use_cache:
                 cached_p = self._tts_cache.get_cached_audio(prepared, str(voice_key), "uncut", cache_rate)
-                if cached_p and Path(cached_p).exists() and Path(cached_p).stat().st_size > 256:
+                if cached_p and self.is_audible_wav(cached_p):
                     try:
                         Path(dest_wav).parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(cached_p, dest_wav)
@@ -543,53 +573,107 @@ class DubbingFitter:
                     except Exception:
                         pass
 
-            for attempt in range(max_stt_retries):
-                chunk_lim = max(28, int(max_chunk_chars * (0.75 ** attempt)))
-                chunks = KhmerTextPreparator.split_at_natural_pauses(prepared, max_chunk_chars=chunk_lim)
-                rate_adj = float(speed_mult or 1.0) * (0.97 if attempt > 0 else 1.0)
-                try:
-                    synth_res = self.tts_engine.generate_complete_uncut_clip(
-                        chunks=chunks,
-                        profile_key=voice_key,
-                        out_wav=dest_wav,
-                        db=db,
-                        speed_mult=rate_adj,
-                        silence_pad_ms=int(self.cfg.get("tts_silence_pad_ms", 125)),
-                        silence_thresh_db=int(self.cfg.get("tts_silence_thresh_db", -45)),
-                        chunk_pause_ms=int(self.cfg.get("tts_chunk_pause_ms", 95)),
-                    )
-                except Exception as synth_err:
-                    print(f"[DubbingFitter Warning] Uncut TTS retry {attempt + 1} failed: {synth_err}")
-                    synth_res = {"ok": False}
-                if not synth_res.get("ok"):
+            best_backup = f"{dest_wav}.best_audible.wav"
+            had_best_audible = False
+            best_sim = -1.0
+            try:
+                for attempt in range(max_stt_retries):
+                    chunk_lim = max(28, int(max_chunk_chars * (0.75 ** attempt)))
+                    chunks = KhmerTextPreparator.split_at_natural_pauses(prepared, max_chunk_chars=chunk_lim)
+                    if not chunks and prepared:
+                        chunks = [prepared]
+                    rate_adj = float(speed_mult or 1.0) * (0.97 if attempt > 0 else 1.0)
+                    try:
+                        synth_res = self.tts_engine.generate_complete_uncut_clip(
+                            chunks=chunks,
+                            profile_key=voice_key,
+                            out_wav=dest_wav,
+                            db=db,
+                            speed_mult=rate_adj,
+                            silence_pad_ms=int(self.cfg.get("tts_silence_pad_ms", 125)),
+                            silence_thresh_db=int(self.cfg.get("tts_silence_thresh_db", -45)),
+                            chunk_pause_ms=int(self.cfg.get("tts_chunk_pause_ms", 95)),
+                        )
+                    except Exception as synth_err:
+                        print(f"[DubbingFitter Warning] Uncut TTS retry {attempt + 1} failed: {synth_err}")
+                        synth_res = {"ok": False}
+
+                    # Preserve the best audible WAV achieved across attempts so later drops NEVER erase real speech!
+                    is_aud_now = self.is_audible_wav(dest_wav)
+                    if is_aud_now:
+                        if not had_best_audible:
+                            try:
+                                shutil.copy2(dest_wav, best_backup)
+                                had_best_audible = True
+                            except Exception:
+                                pass
+
+                    if not synth_res.get("ok"):
+                        total_retries += 1
+                        continue
+
+                    if not verify_enabled:
+                        if use_cache and is_aud_now:
+                            try:
+                                self._tts_cache.store_audio(dest_wav, prepared, str(voice_key), "uncut", cache_rate)
+                            except Exception:
+                                pass
+                        return True, last_verify, total_retries
+
+                    with self._verify_lock:
+                        ver = self.verifier.verify(
+                            wav_path=dest_wav,
+                            intended_text=prepared,
+                            threshold=stt_thresh,
+                            chunks_expected=len(chunks),
+                            chunks_synthesized=int(synth_res.get("chunks_ok", len(chunks))),
+                        )
+                    last_verify = ver
+                    sim_now = float(ver.get("similarity", 0.0))
+                    if is_aud_now and sim_now >= best_sim:
+                        best_sim = sim_now
+                        try:
+                            shutil.copy2(dest_wav, best_backup)
+                            had_best_audible = True
+                        except Exception:
+                            pass
+                    if ver.get("passed"):
+                        if use_cache and is_aud_now:
+                            try:
+                                self._tts_cache.store_audio(dest_wav, prepared, str(voice_key), "uncut", cache_rate)
+                            except Exception:
+                                pass
+                        return True, ver, total_retries
                     total_retries += 1
-                    continue
 
-                if not verify_enabled:
-                    if use_cache and Path(dest_wav).exists():
-                        try:
-                            self._tts_cache.store_audio(dest_wav, prepared, str(voice_key), "uncut", cache_rate)
-                        except Exception:
-                            pass
-                    return True, last_verify, total_retries
+                # Restore best real audible speech if final retry wiped/failed dest_wav
+                if not self.is_audible_wav(dest_wav) and had_best_audible and Path(best_backup).exists():
+                    self.safe_replace_file(best_backup, dest_wav)
 
-                with self._verify_lock:
-                    ver = self.verifier.verify(
-                        wav_path=dest_wav,
-                        intended_text=prepared,
-                        threshold=stt_thresh,
-                        chunks_expected=len(chunks),
-                        chunks_synthesized=int(synth_res.get("chunks_ok", len(chunks))),
-                    )
-                last_verify = ver
-                if ver.get("passed"):
-                    if use_cache and Path(dest_wav).exists():
-                        try:
-                            self._tts_cache.store_audio(dest_wav, prepared, str(voice_key), "uncut", cache_rate)
-                        except Exception:
-                            pass
-                    return True, ver, total_retries
-                total_retries += 1
+                # Last-resort Google Khmer multi-mirror direct speech synthesis so row is NEVER left silent!
+                if not self.is_audible_wav(dest_wav) and hasattr(self.tts_engine, "_synth_google_khmer"):
+                    g_mp3 = f"{dest_wav}.grescue.mp3"
+                    try:
+                        self.tts_engine._synth_google_khmer(prepared, g_mp3)
+                        if Path(g_mp3).exists() and Path(g_mp3).stat().st_size > 256:
+                            r_g = subprocess.run(
+                                [
+                                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
+                                    "-i", g_mp3, "-ar", "44100", "-ac", "2", dest_wav,
+                                ],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25, creationflags=CREATE_NO_WINDOW,
+                            )
+                            if r_g.returncode == 0 and self.is_audible_wav(dest_wav):
+                                return False, last_verify, total_retries
+                    except Exception:
+                        pass
+                    finally:
+                        Path(g_mp3).unlink(missing_ok=True)
+            finally:
+                try:
+                    Path(best_backup).unlink(missing_ok=True)
+                except Exception:
+                    pass
             return False, last_verify, total_retries
 
         # Phase 2 Run

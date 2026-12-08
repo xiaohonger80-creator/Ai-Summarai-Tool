@@ -4063,9 +4063,16 @@ class MainWindow(QMainWindow):
         if hasattr(self, "video_editor") and hasattr(self.video_editor, "player"):
             self.video_editor.pause()
 
+        from core.dubbing_fitter import DubbingFitter as _DFCheck
+
         def _is_unvoiced(s):
             w = s.get("tts_audio_path") or ""
-            return s.get("status") != "Voiced" or not w or not Path(w).exists() or Path(w).stat().st_size <= 512
+            has_txt = bool((s.get("kh_text") or s.get("zh_text") or "").strip())
+            if s.get("status") != "Voiced" or not w or not Path(w).exists() or Path(w).stat().st_size <= 512:
+                return True
+            if has_txt and not _DFCheck.is_audible_wav(w):
+                return True
+            return False
 
         unvoiced_count = sum(1 for s in segments if _is_unvoiced(s))
         if target_segment_ids is None:
@@ -4105,23 +4112,24 @@ class MainWindow(QMainWindow):
             else:
                 segs_to_process = segments
 
-            # ២. បកប្រែបន្ថែមដោយស្វ័យប្រវត្តិសម្រាប់ជួរណាដែលនៅខ្វះអត្ថបទខ្មែរ (ការពារកុំឲ្យមានចន្លោះមិនឮសំឡេង)
+            # ២. បកប្រែបន្ថែមដោយស្វ័យប្រវត្តិសម្រាប់ជួរណាដែលនៅខ្វះអត្ថបទខ្មែរ ដោយប្រើ Built-In Free AI ជានិច្ច
             missing_kh = [
                 s for s in segs_to_process
-                if (s.get("zh_text") or "").strip() and not re.search(r"[\u1780-\u17ff]", s.get("kh_text") or "")
+                if (s.get("zh_text") or "").strip() and not re.search(r"[\u1780-\u17d3]", s.get("kh_text") or "")
             ]
             if missing_kh:
-                emit(3, f"កំពុងបកប្រែបំពេញ {len(missing_kh)} ជួរដែលនៅខ្វះ...")
-                api_url = self.db.get_setting("api_url", "https://generativelanguage.googleapis.com/v1beta/openai/")
-                api_key = self.db.get_setting("api_key", "")
-                model = self.db.get_setting("model", "gemini-3.1-flash-lite")
-                from core.translator import ZHtoKHTranslator
-                auto_tr = ZHtoKHTranslator(api_key=api_key, base_url=api_url, model=model, glossary=self.db.get_glossary())
-                from core.translator import strip_chinese_from_khmer
+                emit(3, f"កំពុងបកប្រែបំពេញ {len(missing_kh)} ជួរដែលនៅខ្វះ (Built-In AI)...")
+                from core.ai_relay_orchestrator import TranslationExpertsCouncil
+                from core.translator import ZHtoKHTranslator, strip_chinese_from_khmer
+                api_url, model = TranslationExpertsCouncil.sanitize_builtin_ai_route(
+                    self.db.get_setting("api_url", "built-in-smart"),
+                    self.db.get_setting("model", "built-in-smart"),
+                )
+                auto_tr = ZHtoKHTranslator(api_key="", base_url=api_url, model=model, glossary=self.db.get_glossary())
                 filled_map = auto_tr.translate_segments(missing_kh, stop_event=self._cancel_event)
                 for sid, kht in filled_map.items():
                     clean_kht = strip_chinese_from_khmer(kht) if kht else ""
-                    if clean_kht and re.search(r"[\u1780-\u17ff]", clean_kht):
+                    if clean_kht and re.search(r"[\u1780-\u17d3]", clean_kht):
                         self.db.update_segment(sid, kh_text=clean_kht, status="Ready")
                 segments = self.db.get_segments(self.project_id)
                 if target_segment_ids is not None:
@@ -4207,11 +4215,13 @@ class MainWindow(QMainWindow):
                 clip_path = str(clip_dir / f"seg_{seg['id']}.wav")
                 raw_dur_ms = max(250, int(seg["end_ms"]) - int(seg["start_ms"]))
                 raw_kh = (seg.get("kh_text") or "").strip()
+                raw_zh = (seg.get("zh_text") or "").strip()
                 kh_text = KhmerTextPreparator.clean_unicode(raw_kh)
-                if kh_text != raw_kh:
+                if kh_text and kh_text != raw_kh:
                     self.db.update_segment(seg["id"], kh_text=kh_text)
+                spoken_text = kh_text or raw_kh or raw_zh
 
-                if not kh_text:
+                if not spoken_text:
                     if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
                         tts.generate_fallback_clip(raw_dur_ms, clip_path)
                     self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced", review_status="OK")
@@ -4226,11 +4236,15 @@ class MainWindow(QMainWindow):
                     or not existing_wav
                     or not Path(existing_wav).exists()
                     or Path(existing_wav).stat().st_size <= 512
+                    or not DubbingFitter.is_audible_wav(existing_wav)
                 )
                 if needs_synth:
                     chosen_voice = seg.get("voice_override") or ""
+                    seg_for_tts = dict(seg)
+                    if not (seg_for_tts.get("kh_text") or "").strip():
+                        seg_for_tts["kh_text"] = spoken_text
                     parallel_tasks.append({
-                        "seg": seg,
+                        "seg": seg_for_tts,
                         "voice_key": chosen_voice,
                         "out_wav": clip_path,
                         "db": self.db,
@@ -4245,7 +4259,7 @@ class MainWindow(QMainWindow):
 
             def _on_dub_item_done(task_info, fit_res, done_n, tot_n):
                 seg = task_info["seg"]
-                clip_path = task_info["out_wav"]
+                clip_path = str((fit_res or {}).get("out_wav") or task_info["out_wav"])
                 raw_dur_ms = task_info["raw_dur_ms"]
                 if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
                     tts.generate_fallback_clip(raw_dur_ms, clip_path)
@@ -5965,22 +5979,27 @@ class MainWindow(QMainWindow):
             clip_path = str(clip_dir / f"seg_{seg['id']}.wav")
             dur_ms = max(250, int(seg["end_ms"]) - int(seg["start_ms"]))
             kh_text = KhmerTextPreparator.clean_unicode(seg.get("kh_text") or "")
+            spoken_txt = kh_text or (seg.get("kh_text") or "").strip() or (seg.get("zh_text") or "").strip()
             existing_wav = seg.get("tts_audio_path") or ""
             needs_tts = (
                 seg.get("status") != "Voiced"
                 or not existing_wav
                 or not Path(existing_wav).exists()
                 or Path(existing_wav).stat().st_size <= 512
+                or (bool(spoken_txt) and not DubbingFitter.is_audible_wav(existing_wav))
             )
             if needs_tts:
-                if not kh_text:
+                if not spoken_txt:
                     tts.generate_fallback_clip(dur_ms, clip_path)
                     self.db.update_segment(seg["id"], tts_audio_path=clip_path, status="Voiced")
                     done_cnt[0] += 1
                 else:
                     chosen_v = seg.get("voice_override") or ""
+                    seg_auto = dict(seg)
+                    if not (seg_auto.get("kh_text") or "").strip():
+                        seg_auto["kh_text"] = spoken_txt
                     auto_tasks.append({
-                        "seg": seg,
+                        "seg": seg_auto,
                         "voice_key": chosen_v,
                         "out_wav": clip_path,
                         "db": self.db,
@@ -5996,7 +6015,7 @@ class MainWindow(QMainWindow):
 
         def _on_auto_dub_done(task_info, fit_res, _d, _t):
             seg = task_info["seg"]
-            clip_path = task_info["out_wav"]
+            clip_path = str((fit_res or {}).get("out_wav") or task_info["out_wav"])
             dur_ms = task_info["dur_ms"]
             if not Path(clip_path).exists() or Path(clip_path).stat().st_size <= 512:
                 tts.generate_fallback_clip(dur_ms, clip_path)

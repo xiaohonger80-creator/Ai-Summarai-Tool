@@ -174,11 +174,14 @@ class BatchDubbingWorker(QThread):
                 )
                 b_tasks = []
                 for seg in db.get_segments(proj_id):
-                    kh_text = (seg.get("kh_text") or "").strip()
-                    if not kh_text:
+                    spoken_txt = (seg.get("kh_text") or "").strip() or (seg.get("zh_text") or "").strip()
+                    if not spoken_txt:
                         continue
+                    seg_b = dict(seg)
+                    if not (seg_b.get("kh_text") or "").strip():
+                        seg_b["kh_text"] = spoken_txt
                     b_tasks.append({
-                        "seg": seg,
+                        "seg": seg_b,
                         "voice_key": seg.get("voice_override") or "",
                         "out_wav": str(clip_dir / f"seg_{seg['id']}.wav"),
                         "db": db,
