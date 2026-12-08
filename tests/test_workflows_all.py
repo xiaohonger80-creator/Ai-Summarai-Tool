@@ -1824,6 +1824,97 @@ class WorkflowAllTests(unittest.TestCase):
             finally:
                 db.close()
 
+    def test_19_dubbed_preview_mutes_original_audio_and_never_bleeds_both(self):
+        """Verify dubbed preview contains ONLY Khmer dubbed audio (zero original audio bleed), even with stale orig_volume or Keep BGM toggles."""
+        import subprocess
+        import wave
+        import numpy as np
+        from core.media_engine import MediaEngine
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_p = Path(td)
+            # 1. Create source video with LOUD 1200Hz original audio + dubbed Khmer clip with 320Hz audio
+            src_vid = td_p / "src_1200hz.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=black:s=160x120:d=2.0",
+                    "-f", "lavfi", "-i", "sine=frequency=1200:sample_rate=44100:duration=2.0",
+                    "-c:v", "libx264", "-c:a", "aac", "-shortest", str(src_vid),
+                ],
+                check=True,
+            )
+            dub_wav = td_p / "dub_320hz.wav"
+            sr = 44100
+            t = np.linspace(0, 1.4, int(sr * 1.4), dtype=np.float32)
+            pcm = (np.sin(2 * np.pi * 320 * t) * 0.4 * 32767).astype(np.int16)
+            with wave.open(str(dub_wav), "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(np.column_stack((pcm, pcm)).tobytes())
+
+            # 2. Build preview with bgm_volume=0.0 even when stale edits["orig_volume"]=0.45 exists -> original 1200Hz MUST be 0!
+            prev_mp4 = td_p / "_tmp_preview.mp4"
+            MediaEngine.build_fast_preview_video(
+                video_path=str(src_vid),
+                segments=[{"id": 1, "start_ms": 200, "end_ms": 1600, "final_start_ms": 200, "final_end_ms": 1600, "tts_audio_path": str(dub_wav)}],
+                out_preview_mp4=str(prev_mp4),
+                bgm_volume=0.0,
+                voice_gain=2.0,
+                edits={"keep_bgm_only": 0, "mute_original_audio": 0, "orig_volume": 0.45},
+            )
+            self.assertTrue(prev_mp4.exists() and prev_mp4.stat().st_size > 2000)
+
+            # Decode preview audio to PCM and verify via FFT: 320Hz dubbed voice present, 1200Hz original audio ABSENT!
+            check_wav = td_p / "prev_decoded.wav"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(prev_mp4), "-vn", "-ar", "44100", "-ac", "1", str(check_wav)],
+                check=True,
+            )
+            with wave.open(str(check_wav), "rb") as wf:
+                samples = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+            # Analyze window [0.4s .. 1.4s] where both 1200Hz source and 320Hz dub overlap
+            seg_arr = samples[int(0.4 * sr) : int(1.4 * sr)]
+            freqs = np.fft.rfftfreq(len(seg_arr), 1.0 / sr)
+            spec = np.abs(np.fft.rfft(seg_arr))
+            energy_dub_320 = float(np.max(spec[(freqs >= 290) & (freqs <= 350)]))
+            energy_orig_1200 = float(np.max(spec[(freqs >= 1170) & (freqs <= 1230)]))
+            self.assertGreater(energy_dub_320, 500.0, "Dubbed 320Hz voice must be clearly audible in preview!")
+            self.assertLess(
+                energy_orig_1200,
+                energy_dub_320 * 0.02,
+                f"Original 1200Hz audio bled into dubbed preview! orig={energy_orig_1200:.1f} vs dub={energy_dub_320:.1f}",
+            )
+
+            # 3. Verify MainWindow Keep BGM Only toggle ON -> OFF resets bgm_slider=0 & mute_original_audio=1,
+            #    and touching an unrelated Inspector setting does NOT accidentally enable Keep BGM Only!
+            win = self._new_main_window(td_p)
+            try:
+                pid = win.db.create_project("prev_mute_test", str(src_vid), "voice")
+                win.project_id = pid
+                win.video_path = str(src_vid)
+                win._sync_db_to_inspector_and_controls()
+                self.assertFalse(win.btn_keep_bgm_only.isChecked())
+
+                # Toggle unrelated Inspector setting -> Keep BGM Only must stay OFF!
+                tabs = win.integrated_inspector.inspector_tabs
+                tabs.chk_zoom.setChecked(not tabs.chk_zoom.isChecked())
+                self.app.processEvents()
+                self.assertFalse(win.btn_keep_bgm_only.isChecked())
+
+                # Toggle Keep BGM Only ON -> bumps slider to 35%; toggle OFF -> resets slider to 0% & mutes original!
+                with patch.object(win, "_rebuild_smooth_preview"):
+                    win._on_toggle_keep_bgm_only(True)
+                    self.assertEqual(win.bgm_slider.value(), 35)
+                    win._on_toggle_keep_bgm_only(False)
+                    self.assertEqual(win.bgm_slider.value(), 0)
+                    ed_after = win.db.get_project_edits(pid)
+                    self.assertEqual(int(ed_after.get("keep_bgm_only", 0)), 0)
+                    self.assertEqual(int(ed_after.get("mute_original_audio", 0)), 1)
+            finally:
+                self._cleanup_window(win)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

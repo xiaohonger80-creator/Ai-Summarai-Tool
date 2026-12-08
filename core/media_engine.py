@@ -1168,10 +1168,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         ff_threads = str(min(2, hw["ffmpeg_threads"]))
         channels = cls._probe_audio_channels(video_path)
 
-        stereo_af = "pan=stereo|c0=c0-c1|c1=c1-c0,highpass=f=120,lowpass=f=14000,dynaudnorm"
+        # Never run dynaudnorm on vocal-cancelled signal — it would amplify leftover Chinese speech reverb back to 0dB!
+        stereo_af = "pan=stereo|c0=c0-c1|c1=c1-c0,highpass=f=120,lowpass=f=13000,equalizer=f=1100:t=h:w=1800:g=-12,volume=0.55"
         # Note: FFmpeg stereotools mlev valid range is [0.015625, 64] -> use 0.016 (-36dB center vocal cut)
-        mono_fallback_af = "aformat=channel_layouts=stereo,stereotools=mlev=0.016:slev=1.2,highpass=f=120,lowpass=f=14000,dynaudnorm"
-        safe_notch_af = "highpass=f=120,lowpass=f=14000,equalizer=f=1200:t=h:w=1800:g=-14,dynaudnorm"
+        mono_fallback_af = "aformat=channel_layouts=stereo,stereotools=mlev=0.016:slev=1.1,highpass=f=120,lowpass=f=13000,equalizer=f=1100:t=h:w=1800:g=-14,volume=0.50"
+        safe_notch_af = "highpass=f=120,lowpass=f=13000,equalizer=f=1200:t=h:w=2000:g=-18,volume=0.45"
 
         def _run_extract(af_chain: str):
             cmd = [
@@ -1756,8 +1757,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 bgm_volume = orig_v if orig_v > 0.01 else 0.35
             edits["mute_original_audio"] = 0
         else:
-            if edits.get("orig_volume") is not None and bgm_volume <= 0.001:
-                bgm_volume = float(edits["orig_volume"])
+            # Never resurrect stale edits['orig_volume'] when caller explicitly requested muted/0.0 original audio!
             if bool(edits.get("mute_original_audio", 0)) or bool(edits.get("dubbed_no_orig_audio", 0)) or bgm_volume <= 0.001:
                 bgm_volume = 0.0
                 edits["orig_volume"] = 0.0
@@ -1897,10 +1897,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 extracted_bgm = cls._get_or_extract_clean_bgm(video_path, work_dir)
                 if extracted_bgm and Path(extracted_bgm).exists():
                     bgm_source_path = extracted_bgm
-            final_inputs.extend(["-i", bgm_source_path])
-            final_filters.append(f"[{idx}:a]aresample=44100:async=1,volume={bgm_volume:.2f}[obgm]")
-            bgm_labels.append("[obgm]")
-            idx += 1
+                else:
+                    # NEVER fall back to raw unfiltered original speech when Keep BGM Only extraction fails!
+                    bgm_source_path = ""
+            if bgm_source_path:
+                final_inputs.extend(["-i", bgm_source_path])
+                final_filters.append(f"[{idx}:a]aresample=44100:async=1,volume={bgm_volume:.2f}[obgm]")
+                bgm_labels.append("[obgm]")
+                idx += 1
 
         if has_custom_bgm:
             # ប្រើ -stream_loop -1 ដើម្បីចាក់ភ្លេង BGM វិលជុំរហូតដល់ចប់វីដេអូ (ទោះ 5 ម៉ោងក៏ដោយ!)

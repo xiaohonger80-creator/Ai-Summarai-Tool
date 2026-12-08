@@ -219,7 +219,7 @@ class InspectorTabs(QTabWidget):
 
         self.combo_vocal = QComboBox()
         self.combo_vocal.addItems(EngineRegistry.list_engines("separation"))
-        self._select_combo_text(self.combo_vocal, self._settings.get("vocal_removal_engine", "FFmpeg Vocal Suppression"))
+        self._select_combo_text(self.combo_vocal, self._settings.get("vocal_removal_engine", "Duck Original Audio -18dB"))
         self.combo_vocal.currentIndexChanged.connect(self._emit_changed)
         f_audio.addRow("Vocal / BGM:", self.combo_vocal)
 

@@ -534,6 +534,10 @@ class MainWindow(QMainWindow):
             self._bg_pixmap = QPixmap(str(bg_candidate))
 
         self._build_ui()
+        if hasattr(self, "video_editor") and hasattr(self.video_editor, "player"):
+            self.video_editor.player.playbackStateChanged.connect(
+                lambda st: self.row_player.stop() if st == QMediaPlayer.PlayingState else None
+            )
         try:
             apply_app_palette(QApplication.instance(), self.db.get_setting("ui_theme", "capcut"))
         except Exception:
@@ -3814,17 +3818,23 @@ class MainWindow(QMainWindow):
         bgm_vol = round(self.bgm_slider.value() / 100.0, 2)
         if keep_bgm_only and bgm_vol <= 0.01:
             bgm_vol = 0.35
+        elif not keep_bgm_only and bgm_vol <= 0.01:
+            bgm_vol = 0.0
 
         def task(emit):
             msg_pv = "🎼 កំពុងបំបាត់សំឡេងនិយាយដើម & អាប់ដេត Clean BGM Preview..." if keep_bgm_only else "កំពុងអាប់ដេតសំឡេង Preview (-c:v copy)..."
             emit(40, msg_pv)
+            ed_for_prev = self.db.get_project_edits(self.project_id)
+            if not keep_bgm_only and bgm_vol <= 0.001:
+                ed_for_prev["mute_original_audio"] = 1
+                ed_for_prev["orig_volume"] = 0.0
             MediaEngine.build_fast_preview_video(
                 self.video_path,
                 segs,
                 tmp_mp4,
                 bgm_volume=bgm_vol,
                 voice_gain=2.2,
-                edits=self.db.get_project_edits(self.project_id),
+                edits=ed_for_prev,
                 sfx_events=self.db.get_sfx_events(self.project_id),
             )
             return (
@@ -4298,6 +4308,10 @@ class MainWindow(QMainWindow):
             edits_now = self.db.get_project_edits(self.project_id)
             keep_bgm_only_flag = bool(edits_now.get("keep_bgm_only", 0))
             eff_prev_bgm = max(0.35, round(self.bgm_slider.value() / 100.0, 2)) if keep_bgm_only_flag else 0.0
+            if not keep_bgm_only_flag:
+                edits_now["mute_original_audio"] = 1
+                edits_now["orig_volume"] = 0.0
+                self.db.update_project_edits(self.project_id, mute_original_audio=1, orig_volume=0.0)
             if self.video_path and Path(self.video_path).exists():
                 emit(94, "កំពុងអាប់ដេតសំឡេងខ្មែរក្នុង Video Preview (-c:v copy)...")
                 try:
@@ -4710,13 +4724,18 @@ class MainWindow(QMainWindow):
                     emit(94, "កំពុងអាប់ដេតសំឡេងក្នុង Video Preview...")
                     try:
                         tmp_mp4 = str(Path(f"data/workspace/proj_{self.project_id}") / "_tmp_preview.mp4")
+                        gap_ed = self.db.get_project_edits(self.project_id)
+                        gap_keep_bgm = bool(gap_ed.get("keep_bgm_only", 0))
+                        if not gap_keep_bgm:
+                            gap_ed["mute_original_audio"] = 1
+                            gap_ed["orig_volume"] = 0.0
                         gap_hub.run_preview_stage(
                             video_path=self.video_path,
                             segments=self.db.get_segments(self.project_id),
                             out_preview_mp4=tmp_mp4,
-                            bgm_volume=0.0,
+                            bgm_volume=0.35 if gap_keep_bgm else 0.0,
                             voice_gain=2.2,
-                            edits=self.db.get_project_edits(self.project_id),
+                            edits=gap_ed,
                             sfx_events=self.db.get_sfx_events(self.project_id),
                             emit_cb=lambda m: emit(98, m),
                             cancel_event=self._cancel_event,
@@ -4817,8 +4836,15 @@ class MainWindow(QMainWindow):
         self.lbl_bgm_val.setText(f"{value}%")
         self.db.set_setting("bgm_volume_pct", str(value))
         # ប្តូរកម្រិតសំឡេងដើមលើ Video Preview ភ្លាមៗ (0% = ស្ងាត់សំឡេងចិនដើមទាំងស្រុង!)
+        vol_f = round(max(0.0, min(1.0, value / 100.0)), 2)
+        mute_flag = 1 if value <= 0 else 0
         if hasattr(self, "video_editor"):
             self.video_editor.set_original_volume(value)
+            if hasattr(self.video_editor, "edits"):
+                self.video_editor.edits["orig_volume"] = vol_f
+                self.video_editor.edits["mute_original_audio"] = mute_flag
+        if self.project_id:
+            self.db.update_project_edits(self.project_id, orig_volume=vol_f, mute_original_audio=mute_flag)
 
     # =========================================================================
     # FEATURE 1: SERIES PROFILE & CHARACTER VOICE MEMORY
@@ -5310,15 +5336,25 @@ class MainWindow(QMainWindow):
             self.lbl_bgm_val.setText("35%")
             self.db.set_setting("bgm_volume_pct", "35")
             self.bgm_slider.blockSignals(False)
+        elif not checked:
+            # Turning OFF Keep BGM Only MUST return original audio to 0% (100% muted) so raw Chinese speech never leaks!
+            self.bgm_slider.blockSignals(True)
+            self.bgm_slider.setValue(0)
+            self.lbl_bgm_val.setText("0%")
+            self.db.set_setting("bgm_volume_pct", "0")
+            self.bgm_slider.blockSignals(False)
 
         if hasattr(self, "video_editor") and hasattr(self.video_editor, "edits"):
             self.video_editor.edits["keep_bgm_only"] = val
-            self.video_editor.edits["mute_original_audio"] = 0 if checked else (1 if self.bgm_slider.value() <= 0 else 0)
+            self.video_editor.edits["mute_original_audio"] = 0 if checked else 1
+            if not checked:
+                self.video_editor.edits["orig_volume"] = 0.0
         if self.project_id:
             self.db.update_project_edits(
                 self.project_id,
                 keep_bgm_only=val,
-                mute_original_audio=0 if checked else (1 if self.bgm_slider.value() <= 0 else 0),
+                mute_original_audio=0 if checked else 1,
+                orig_volume=0.35 if checked else 0.0,
             )
             self._rebuild_smooth_preview()
         if hasattr(self, "integrated_inspector") and not getattr(self, "_syncing_settings", False):
@@ -5450,6 +5486,9 @@ class MainWindow(QMainWindow):
                     patch["font_family"] = str(edits["sub_font_family"])
 
             self.integrated_inspector.sync_from_settings(patch)
+            self._last_synced_vocal_engine = str(
+                patch.get("vocal_removal_engine") or cur_cfg.get("vocal_removal_engine") or ""
+            ).strip()
             self._last_synced_ai_tuple = (
                 patch["ai_provider"],
                 patch["model_name"],
@@ -5533,19 +5572,31 @@ class MainWindow(QMainWindow):
                     self.db.set_setting("api_url", "built-in-smart")
                     self.db.set_setting("model", mdl or "built-in-smart")
 
-            # 4. Vocal removal engine -> Keep BGM Only button + project edits
+            # 4. Vocal removal engine -> Keep BGM Only button + project edits (only when vocal choice actually changed!)
             if "vocal_removal_engine" in cfg:
-                voc_l = str(cfg.get("vocal_removal_engine") or "").lower()
-                want_keep_bgm = ("duck" not in voc_l) and bool(voc_l)
-                if hasattr(self, "btn_keep_bgm_only"):
-                    self.btn_keep_bgm_only.blockSignals(True)
-                    self.btn_keep_bgm_only.setChecked(want_keep_bgm)
-                    self.btn_keep_bgm_only.blockSignals(False)
-                if self.project_id:
-                    val = 1 if want_keep_bgm else 0
-                    self.db.update_project_edits(self.project_id, keep_bgm_only=val)
-                    if hasattr(self, "video_editor") and hasattr(self.video_editor, "edits"):
-                        self.video_editor.edits["keep_bgm_only"] = val
+                cur_voc_str = str(cfg.get("vocal_removal_engine") or "").strip()
+                prev_voc_str = getattr(self, "_last_synced_vocal_engine", None)
+                if cur_voc_str != prev_voc_str:
+                    self._last_synced_vocal_engine = cur_voc_str
+                    voc_l = cur_voc_str.lower()
+                    want_keep_bgm = ("duck" not in voc_l) and bool(voc_l)
+                    if hasattr(self, "btn_keep_bgm_only"):
+                        self.btn_keep_bgm_only.blockSignals(True)
+                        self.btn_keep_bgm_only.setChecked(want_keep_bgm)
+                        self.btn_keep_bgm_only.blockSignals(False)
+                    if self.project_id:
+                        val = 1 if want_keep_bgm else 0
+                        self.db.update_project_edits(
+                            self.project_id,
+                            keep_bgm_only=val,
+                            mute_original_audio=0 if want_keep_bgm else 1,
+                            orig_volume=0.35 if want_keep_bgm else 0.0,
+                        )
+                        if hasattr(self, "video_editor") and hasattr(self.video_editor, "edits"):
+                            self.video_editor.edits["keep_bgm_only"] = val
+                            self.video_editor.edits["mute_original_audio"] = 0 if want_keep_bgm else 1
+                            if not want_keep_bgm:
+                                self.video_editor.edits["orig_volume"] = 0.0
 
             # 5. Default voice strictly Male / Female -> DB kh_voice_label
             if cfg.get("default_voice"):
@@ -7378,9 +7429,13 @@ class MainWindow(QMainWindow):
                 try:
                     emit(88, "កំពុងអាប់ដេតសំឡេងខ្មែរថ្មីចូល Video Preview...")
                     ed_now = self.db.get_project_edits(self.project_id)
-                    bgm_v = round(self.bgm_slider.value() / 100.0, 2) if hasattr(self, "bgm_slider") else 0.0
-                    if bool(ed_now.get("keep_bgm_only", 0)) and bgm_v <= 0.01:
-                        bgm_v = 0.35
+                    keep_bgm_row = bool(ed_now.get("keep_bgm_only", 0))
+                    if keep_bgm_row:
+                        bgm_v = max(0.35, round(self.bgm_slider.value() / 100.0, 2)) if hasattr(self, "bgm_slider") else 0.35
+                    else:
+                        bgm_v = 0.0
+                        ed_now["mute_original_audio"] = 1
+                        ed_now["orig_volume"] = 0.0
                     MediaEngine.build_fast_preview_video(
                         self.video_path,
                         self.db.get_segments(self.project_id),
